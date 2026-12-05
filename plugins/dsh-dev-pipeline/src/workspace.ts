@@ -130,29 +130,60 @@ function packageScripts(workspace: string): Record<string, string> {
   }
 }
 
+const NESTED_APP_DIRS = ['frontend', 'front', 'web', 'client', 'backend', 'back', 'server', 'api', 'src']
+
+function pythonRunner(): string {
+  const order = process.platform === 'win32' ? ['python', 'python3'] : ['python3', 'python']
+  for (const bin of order) {
+    if (which(bin)) return bin
+  }
+  return ''
+}
+
+function pytestConfigured(dir: string): boolean {
+  if (!existsSync(dir)) return false
+  if (
+    existsSync(join(dir, 'pytest.ini')) ||
+    existsSync(join(dir, 'tests')) ||
+    existsSync(join(dir, 'test'))
+  ) {
+    return true
+  }
+  const text = safeRead(join(dir, 'pyproject.toml'), 32_000)
+  return /\[tool\.pytest/i.test(text)
+}
+
+function projectHasPytest(workspace: string): boolean {
+  if (pytestConfigured(workspace)) return true
+  return NESTED_APP_DIRS.some((name) => pytestConfigured(join(workspace, name)))
+}
+
+function pushNodeScripts(out: string[], dir: string): void {
+  if (!existsSync(join(dir, 'package.json'))) return
+  const stack = detectStack(dir)
+  if (!stack.includes('node')) return
+  const runner = stack.includes('pnpm') ? 'pnpm' : stack.includes('yarn') ? 'yarn' : 'npm'
+  if (!which(runner)) return
+  const scripts = packageScripts(dir)
+  for (const name of ['test', 'typecheck', 'lint']) {
+    if (!scripts[name]) continue
+    const cmd = `${runner} run ${name}`
+    if (!out.includes(cmd)) out.push(cmd)
+  }
+}
+
 export function detectValidationCommands(workspace: string): string[] {
   const out: string[] = []
   const stack = detectStack(workspace)
-  const scripts = packageScripts(workspace)
+  pushNodeScripts(out, workspace)
+  for (const name of NESTED_APP_DIRS) pushNodeScripts(out, join(workspace, name))
 
-  if (stack.includes('node')) {
-    const runner = stack.includes('pnpm') ? 'pnpm' : stack.includes('yarn') ? 'yarn' : 'npm'
-    if (which(runner)) {
-      for (const name of ['test', 'typecheck', 'lint']) {
-        if (scripts[name]) out.push(`${runner} run ${name}`)
-      }
-    }
-  }
   if (stack.includes('maven') && which('mvn')) out.push('mvn -q test')
   if (stack.includes('gradle') && which('gradle')) out.push('gradle test --console=plain')
   if (stack.includes('go') && which('go')) out.push('go test ./...')
-  if (stack.includes('python')) {
-    const hasTests =
-      existsSync(join(workspace, 'tests')) ||
-      existsSync(join(workspace, 'test')) ||
-      existsSync(join(workspace, 'pytest.ini'))
-    if (hasTests && which('python3')) out.push('python3 -m pytest -q')
-    else if (hasTests && which('python')) out.push('python -m pytest -q')
+  if (projectHasPytest(workspace)) {
+    const bin = pythonRunner()
+    if (bin) out.push(`${bin} -m pytest -q`)
   }
   if (stack.includes('rust') && which('cargo')) out.push('cargo test --quiet')
   return [...new Set(out)].slice(0, 5)

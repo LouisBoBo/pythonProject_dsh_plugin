@@ -1,4 +1,4 @@
-/** 十步注册表：顺序固定，与 STEP_IDS 一一对应。 */
+/** 步骤注册表：顺序固定，与 STEP_IDS 一一对应。 */
 
 import { STEP_SKILLS, STEP_TITLES, type StepContext, type StepDefinition, type StepResult } from '../types.js'
 import { runStep1 } from './step1.js'
@@ -11,6 +11,7 @@ import { runStep7 } from './step7.js'
 import { runStep8 } from './step8.js'
 import { runStep9 } from './step9.js'
 import { runStep10 } from './step10.js'
+import { runStep11 } from './step11.js'
 
 const RUNNERS: Record<string, (sc: StepContext) => Promise<StepResult>> = {
   '1': runStep1,
@@ -23,6 +24,7 @@ const RUNNERS: Record<string, (sc: StepContext) => Promise<StepResult>> = {
   '8': runStep8,
   '9': runStep9,
   '10': runStep10,
+  '11': runStep11,
 }
 
 export const STEPS: StepDefinition[] = Object.entries(RUNNERS).map(([id, run]) => {

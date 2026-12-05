@@ -1,6 +1,17 @@
-/** 宿主 LLM：不读 WorkBuddy 的 config.yaml，走 ctx.llm。 */
+/**
+ * 流水线里的 PRD / 计划 / 复核：
+ * 先走 Cursor SDK（对话写码 :18791 /api/cursor-chat/complete），
+ * SDK 不可用时再用宿主网关模型。空的账号提供方不能挡住 zr-gateway。
+ */
 
 import type { PipelineConfig, PipelineCtx } from './types.js'
+
+export interface LlmProgress {
+  /** narration=旁白仍在生成；json=已进入结构化结果阶段 */
+  phase: 'narration' | 'json'
+  /** 当前已生成的旁白文本（可能以未完成的一行结尾） */
+  narration: string
+}
 
 export interface LlmOptions {
   system?: string
@@ -8,6 +19,88 @@ export interface LlmOptions {
   signal?: AbortSignal
   maxTokens?: number
   temperature?: number
+  /** 要求模型先输出几行可展示的中文旁白，再输出 JSON。 */
+  narration?: boolean
+  /** 流式旁白/阶段回调；网关路径逐字回调，Cursor 回退只在结束时给整稿。 */
+  onProgress?: (progress: LlmProgress) => void
+  /** 成功解析后回传旁白整行，用于写入时间轴。 */
+  onNarration?: (lines: string[]) => void
+}
+
+const NARRATION_RULE = [
+  '',
+  '',
+  '输出顺序（必须遵守）：',
+  '1. 先输出 2～5 行中文分析，每行以「· 」开头，每行不超过 40 字；只写判断，不写客套话。',
+  '2. 然后单独输出一行 ---JSON---。',
+  '3. 最后只输出要求的 JSON 对象；JSON 之后不要任何内容。',
+].join('\n')
+
+const JSON_MARK =
+  /(?:^|\r?\n)[ \t]*(?:-{2,}\s*JSON\s*-{2,}|\*{2,}\s*JSON\s*\*{2,}|={2,}\s*JSON\s*={2,})[ \t]*(?:\r?\n|$)/i
+
+interface JsonMark {
+  index: number
+  length: number
+}
+
+function findJsonMark(text: string): JsonMark | null {
+  const match = JSON_MARK.exec(String(text || ''))
+  if (!match) return null
+  return { index: match.index, length: match[0].length }
+}
+
+/** 模型漏写分隔线时，用首个独立的 `{`/`[` 行判断 JSON 已开始。 */
+function findJsonBody(text: string): JsonMark | null {
+  const match = /(?:^|\r?\n)[ \t]*(?=[\{\[])/.exec(String(text || ''))
+  if (!match) return null
+  return { index: match.index, length: match[0].length }
+}
+
+function cleanNarrationLines(text: string): string[] {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^```/.test(line))
+    .map((line) => line.replace(/^[·•*\-–—]\s*/, '').trim())
+    .filter(Boolean)
+    .slice(0, 8)
+}
+
+/** 兼容模型漏写分隔线：把首个 `{`/`[` 之前的内容当旁白。 */
+export function splitNarratedText(text: string): { narration: string[]; json: string } {
+  const raw = String(text || '')
+  const mark = findJsonMark(raw)
+  if (mark) {
+    return {
+      narration: cleanNarrationLines(raw.slice(0, mark.index)),
+      json: raw.slice(mark.index + mark.length).trim(),
+    }
+  }
+  const lines = raw.split(/\r?\n/)
+  const jsonLine = lines.findIndex((line) => /^\s*[\{\[]/.test(line))
+  if (jsonLine > 0) {
+    return {
+      narration: cleanNarrationLines(lines.slice(0, jsonLine).join('\n')),
+      json: lines.slice(jsonLine).join('\n').trim(),
+    }
+  }
+  return { narration: [], json: raw.trim() }
+}
+
+/** 流式展示时藏掉可能正在生成的尾部分隔线。 */
+function visibleNarration(raw: string): string {
+  const mark = findJsonMark(raw)
+  if (mark) return raw.slice(0, mark.index)
+  const lineStart = raw.lastIndexOf('\n')
+  if (lineStart < 0) {
+    return /^[ \t]*(?:-{1,2}|\*{1,2}|={1,2}|JSON)[ \t]*$/i.test(raw) && raw.length < 24 ? '' : raw
+  }
+  const tail = raw.slice(lineStart + 1)
+  if (/^[ \t]*(?:-{1,2}|\*{1,2}|={1,2}|JSON)[ \t]*$/i.test(tail) && tail.length < 24) {
+    return raw.slice(0, lineStart)
+  }
+  return raw
 }
 
 interface ResolvedModel {
@@ -16,6 +109,18 @@ interface ResolvedModel {
 }
 
 let cachedModel: ResolvedModel | null = null
+
+/** zr-gateway 优先。账号型提供方排后面，空列表时跳过。 */
+export function gatewayRank(providerId: string): number {
+  const id = String(providerId || '').trim().toLowerCase()
+  if (id === 'zr-gateway' || id.includes('zr-gateway')) return 3
+  if (id.includes('gateway')) return 2
+  return 0
+}
+
+export function rankProviderIds(ids: string[]): string[] {
+  return [...ids].sort((a, b) => gatewayRank(b) - gatewayRank(a) || a.localeCompare(b))
+}
 
 export async function resolveModel(
   ctx: PipelineCtx,
@@ -27,23 +132,25 @@ export async function resolveModel(
   if (cachedModel && !cfg.llm.provider && !cfg.llm.model) return cachedModel
 
   const providers = ctx.llm.listProviders()
-  if (!providers.length) {
-    throw new Error('宿主没有可用的 LLM 提供方；请先在 DSH 设置里配置模型')
+  const ordered = rankProviderIds(
+    providers.map((item) => String(item.id || '').trim()).filter(Boolean),
+  )
+  if (!ordered.length) {
+    throw new Error('宿主没有可用的 LLM 提供方；请到 WorkBuddy 系统配置确认网关模型')
   }
-  const provider =
-    (cfg.llm.provider && providers.find((p) => p.id === cfg.llm.provider)?.id) ||
-    providers[0].id
-  let model = cfg.llm.model
-  if (!model) {
+  const skipped: string[] = []
+  for (const provider of ordered) {
     const models = await ctx.llm.listModels(provider)
-    const first = models.find((m) => m.id)?.id
-    if (!first) {
-      throw new Error(`提供方 ${provider} 没有可用模型；请在设置里选择默认模型`)
+    const model = models.map((item) => String(item.id || '').trim()).find(Boolean) || ''
+    if (model) {
+      cachedModel = { provider, model }
+      return cachedModel
     }
-    model = first
+    skipped.push(provider)
   }
-  cachedModel = { provider, model }
-  return cachedModel
+  throw new Error(
+    `网关没有可用模型（已跳过空提供方 ${skipped.join('、')}）。请到 WorkBuddy 系统配置确认 zr-gateway`,
+  )
 }
 
 function userMessage(prompt: string): Record<string, unknown> {
@@ -55,7 +162,26 @@ function userMessage(prompt: string): Record<string, unknown> {
   }
 }
 
-export async function completeText(
+async function completeViaCursor(cfg: PipelineConfig, opts: LlmOptions): Promise<string> {
+  const base = String(cfg.cursorChatBase || 'http://127.0.0.1:18791').replace(/\/$/, '')
+  const res = await fetch(`${base}/api/cursor-chat/complete`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      system: opts.system || '',
+      prompt: opts.prompt,
+    }),
+    signal: opts.signal,
+  })
+  const body = (await res.json().catch(() => ({}))) as { ok?: boolean; text?: string; detail?: string }
+  const text = String(body.text || '').trim()
+  if (!res.ok || body.ok === false || !text) {
+    throw new Error(body.detail || `Cursor SDK HTTP ${res.status}`)
+  }
+  return text
+}
+
+async function completeViaGateway(
   ctx: PipelineCtx,
   cfg: PipelineConfig,
   opts: LlmOptions,
@@ -63,6 +189,23 @@ export async function completeText(
   const { provider, model } = await resolveModel(ctx, cfg)
   let text = ''
   let failure = ''
+  let phase: 'narration' | 'json' = 'narration'
+  let lastProgress = 0
+
+  const pushProgress = () => {
+    if (!opts.onProgress || !opts.narration) return
+    if (phase === 'json') return
+    const mark = findJsonMark(text) || findJsonBody(text)
+    if (mark) {
+      phase = 'json'
+      opts.onProgress({ phase: 'json', narration: text.slice(0, mark.index) })
+      return
+    }
+    const now = Date.now()
+    if (now - lastProgress < 60) return
+    lastProgress = now
+    opts.onProgress({ phase: 'narration', narration: visibleNarration(text) })
+  }
 
   const stream = ctx.llm.stream({
     provider,
@@ -76,10 +219,15 @@ export async function completeText(
 
   for await (const chunk of stream) {
     const type = String(chunk.type || '')
-    if (type === 'text-delta') text += String(chunk.text || '')
-    else if (type === 'block-end') {
+    if (type === 'text-delta') {
+      text += String(chunk.text || '')
+      pushProgress()
+    } else if (type === 'block-end') {
       const block = chunk.block as { type?: string; text?: string } | undefined
-      if (block?.type === 'text' && !text) text += String(block.text || '')
+      if (block?.type === 'text' && !text) {
+        text += String(block.text || '')
+        pushProgress()
+      }
     } else if (type === 'finish') {
       const reason = chunk.reason as { kind?: string; failure?: { message?: string } } | undefined
       if (reason?.kind === 'error' || reason?.kind === 'aborted') {
@@ -88,10 +236,18 @@ export async function completeText(
     }
   }
 
-  if (failure) throw new Error(`模型调用失败：${failure}`)
+  if (failure) throw new Error(`网关 ${provider}/${model} 调用失败：${failure}`)
   const out = text.trim()
-  if (!out) throw new Error('模型返回为空')
+  if (!out) throw new Error(`网关 ${provider}/${model} 返回为空`)
   return out
+}
+
+export async function completeText(
+  ctx: PipelineCtx,
+  cfg: PipelineConfig,
+  opts: LlmOptions,
+): Promise<string> {
+  return completeViaGateway(ctx, cfg, opts)
 }
 
 export function parseJsonLoose<T>(text: string): T {
@@ -113,6 +269,46 @@ export async function completeJson<T>(
   cfg: PipelineConfig,
   opts: LlmOptions,
 ): Promise<T> {
-  const text = await completeText(ctx, cfg, opts)
-  return parseJsonLoose<T>(text)
+  const errors: string[] = []
+  const callOpts: LlmOptions = opts.narration
+    ? { ...opts, system: [opts.system, NARRATION_RULE].filter(Boolean).join('\n') }
+    : opts
+  const finish = (text: string): T => {
+    const split = splitNarratedText(text)
+    if (opts.onNarration && split.narration.length) opts.onNarration(split.narration)
+    return parseJsonLoose<T>(split.json)
+  }
+
+  // 要流式旁白时优先走网关：只有网关能逐字回调。失败再回退 Cursor SDK。
+  if (opts.narration && process.env.DSH_PIPELINE_SELF_TEST !== '1') {
+    try {
+      return finish(await completeViaGateway(ctx, cfg, callOpts))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      errors.push(`网关：${message.slice(0, 240)}`)
+    }
+    try {
+      return finish(await completeViaCursor(cfg, callOpts))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      errors.push(`Cursor SDK：${message.slice(0, 240)}`)
+      throw new Error(errors.join('；'))
+    }
+  }
+
+  if (process.env.DSH_PIPELINE_SELF_TEST !== '1') {
+    try {
+      return finish(await completeViaCursor(cfg, callOpts))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      errors.push(`Cursor SDK：${message.slice(0, 240)}`)
+    }
+  }
+  try {
+    return finish(await completeViaGateway(ctx, cfg, callOpts))
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    errors.push(message)
+    throw new Error(errors.join('；'))
+  }
 }

@@ -4,6 +4,7 @@ export const DEFAULT_BASE = 'http://127.0.0.1:18791'
 export const HITL_CONFIRM_ACTION = 'cursor-chat.confirm'
 export const HITL_CANCEL_ACTION = 'cursor-chat.cancel'
 export const API_PREFIX = '/api/cursor-chat'
+export const PROTOCOL_VERSION = 1
 export const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'blocked_no_runner'])
 
 export interface ProbeResult {
@@ -12,6 +13,23 @@ export interface ProbeResult {
   detail: string
   cursor_key_configured: boolean
   wrong_service?: boolean
+  version_mismatch?: boolean
+  protocol_version?: number
+  protocol_warning?: string
+}
+
+export interface CursorTranscriptItem {
+  id: string
+  kind: string
+  at?: string
+  text?: string
+  name?: string
+  path?: string
+  pattern?: string
+  command?: string
+  tool_status?: string
+  snippet?: string
+  streaming?: boolean
 }
 
 export interface CursorJob {
@@ -24,7 +42,133 @@ export interface CursorJob {
   synced_files?: string[]
   deferred_files?: string[]
   assistant_text?: string
+  thinking_text?: string
+  transcript?: CursorTranscriptItem[]
   updated_at?: string
+  pipeline_run_id?: string
+  pipeline_epic_id?: string
+  pipeline_step_id?: string
+}
+
+function optionalTranscript(raw: Record<string, unknown>): CursorTranscriptItem[] | undefined {
+  const value = raw.transcript
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value)) throw schemaError('写码 Job 的 transcript 不是数组')
+  const out: CursorTranscriptItem[] = []
+  for (const item of value.slice(-240)) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as Record<string, unknown>
+    const id = typeof row.id === 'string' ? row.id.trim() : ''
+    const kind = typeof row.kind === 'string' ? row.kind.trim() : ''
+    if (!id || !kind) continue
+    const text = (key: string) => (typeof row[key] === 'string' ? String(row[key]) : undefined)
+    out.push({
+      id,
+      kind,
+      at: text('at'),
+      text: text('text'),
+      name: text('name'),
+      path: text('path'),
+      pattern: text('pattern'),
+      command: text('command'),
+      tool_status: text('tool_status'),
+      snippet: text('snippet'),
+      streaming: row.streaming === true,
+    })
+  }
+  return out
+}
+
+const EDIT_TOOL = /edit|write|apply|patch|replace|update/i
+const DELETE_TOOL = /delete|remove/i
+
+function toolPath(item: CursorTranscriptItem): string {
+  return String(item.path || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+}
+
+/**
+ * 进行中的写码还没有快照 diff，changed_files 会一直是空的。
+ * 这时只数 transcript 里已经点名路径的编辑/删除工具。读、搜、命令不算改动。
+ * 快照已经写入 changed_files / deleted_files 后，以那两份为准。
+ */
+export function liveWrittenPaths(job: CursorJob): { changed: string[]; deleted: string[] } {
+  const ledgerChanged = (job.changed_files || []).map((item) => item.trim()).filter(Boolean)
+  const ledgerDeleted = (job.deleted_files || []).map((item) => item.trim()).filter(Boolean)
+  if (ledgerChanged.length > 0 || ledgerDeleted.length > 0) {
+    return { changed: [...new Set(ledgerChanged)], deleted: [...new Set(ledgerDeleted)] }
+  }
+  const changed: string[] = []
+  const deleted: string[] = []
+  for (const item of job.transcript || []) {
+    if (item.kind !== 'tool') continue
+    const status = String(item.tool_status || '').trim().toLowerCase()
+    if (status === 'error' || status === 'failed' || status === 'cancelled') continue
+    const path = toolPath(item)
+    if (!path) continue
+    const name = String(item.name || '')
+    const isDelete = DELETE_TOOL.test(name) && !EDIT_TOOL.test(name)
+    const isEdit = EDIT_TOOL.test(name)
+    if (!isDelete && !isEdit) continue
+    const drop = (list: string[]) => {
+      const index = list.indexOf(path)
+      if (index >= 0) list.splice(index, 1)
+    }
+    if (isDelete) {
+      drop(changed)
+      if (!deleted.includes(path)) deleted.push(path)
+    } else {
+      drop(deleted)
+      if (!changed.includes(path)) changed.push(path)
+    }
+  }
+  return { changed, deleted }
+}
+
+/** 把 Cursor transcript 的工具动作转成时间轴能读懂的一句中文。 */
+export function describeCursorItem(item: CursorTranscriptItem): string {
+  const name = String(item.name || '').toLowerCase()
+  const path = String(item.path || item.pattern || '')
+  const command = String(item.command || '')
+  if (command) return `执行 ${command}`
+  if (/read/.test(name)) return `读取 ${path || '文件'}`
+  if (/edit|write|apply|patch|replace|update/.test(name)) return `修改 ${path || '文件'}`
+  if (/delete|remove/.test(name)) return `删除 ${path || '文件'}`
+  if (/grep|search/.test(name)) return `搜索 ${path || '代码'}`
+  if (/glob|list|find/.test(name)) return `查找 ${path || '文件'}`
+  if (/todo|plan/.test(name)) return '更新任务计划'
+  if (/shell|terminal|exec|run|command/.test(name)) return `执行 ${command || '命令'}`
+  if (path) return `${item.name || '工具'} ${path}`
+  return item.name ? `执行 ${item.name}` : '执行操作'
+}
+
+export interface ProtocolAssessment {
+  ok: boolean
+  seen?: number
+  warning?: string
+  detail: string
+}
+
+/** 旧服务不声明版本时只警告；声明了但不是本端版本则拒绝。 */
+export function assessProtocol(value: unknown): ProtocolAssessment {
+  if (value === undefined || value === null || value === '') {
+    return {
+      ok: true,
+      detail: '',
+      warning: '写码服务未声明 protocol_version，按旧版继续；本次写码可能无法按 run_id 对上账本',
+    }
+  }
+  if (value === PROTOCOL_VERSION) {
+    return { ok: true, seen: PROTOCOL_VERSION, detail: '' }
+  }
+  const shown = typeof value === 'number' || typeof value === 'string' ? String(value).slice(0, 40) : typeof value
+  return {
+    ok: false,
+    seen: typeof value === 'number' ? value : undefined,
+    detail: `写码服务协议版本不一致（对方 ${shown}，本端 ${PROTOCOL_VERSION}），已停止第 5 步`,
+  }
 }
 
 export class CursorHttpError extends Error {
@@ -32,12 +176,84 @@ export class CursorHttpError extends Error {
   network: boolean
   detail: string
 
-  constructor(message: string, status = 0, network = false) {
+  schema: boolean
+
+  constructor(message: string, status = 0, network = false, schema = false) {
     super(message)
     this.name = 'CursorHttpError'
     this.status = status
     this.network = network
+    this.schema = schema
     this.detail = message
+  }
+}
+
+function schemaError(detail: string): CursorHttpError {
+  return new CursorHttpError(detail, 200, false, true)
+}
+
+function optionalString(raw: Record<string, unknown>, key: string): string | undefined {
+  const value = raw[key]
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') {
+    throw schemaError(`写码 Job 的 ${key} 不是字符串`)
+  }
+  const text = value.trim()
+  return text || undefined
+}
+
+function optionalStringList(raw: Record<string, unknown>, key: string): string[] | undefined {
+  const value = raw[key]
+  if (value === undefined || value === null) return undefined
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw schemaError(`写码 Job 的 ${key} 不是字符串数组`)
+  }
+  return value
+}
+
+/** 只接受带 id、status 的 Job。缺字段或 id 对不上请求时拒绝，不把伪造响应当成写码结果。 */
+export function parseCursorJob(payload: unknown, requestedId: string): CursorJob {
+  const root = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+  const raw =
+    root.job && typeof root.job === 'object' ? (root.job as Record<string, unknown>) : root
+  const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+  const status = typeof raw.status === 'string' ? raw.status.trim() : ''
+  if (!id || !status) throw schemaError('写码 Job 响应缺少 id 或 status')
+  if (requestedId && id !== requestedId) throw schemaError('写码 Job 响应 id 与请求不一致')
+  const job: CursorJob = { id, status }
+  const detail = optionalString(raw, 'detail')
+  const workspace = optionalString(raw, 'workspace')
+  const assistant = optionalString(raw, 'assistant_text')
+  const thinking = optionalString(raw, 'thinking_text')
+  const transcript = optionalTranscript(raw)
+  const updated = optionalString(raw, 'updated_at')
+  const pipelineRun = optionalString(raw, 'pipeline_run_id')
+  const pipelineEpic = optionalString(raw, 'pipeline_epic_id')
+  const pipelineStep = optionalString(raw, 'pipeline_step_id')
+  const changed = optionalStringList(raw, 'changed_files')
+  const deleted = optionalStringList(raw, 'deleted_files')
+  const synced = optionalStringList(raw, 'synced_files')
+  const deferred = optionalStringList(raw, 'deferred_files')
+  if (detail) job.detail = detail
+  if (workspace) job.workspace = workspace
+  if (assistant) job.assistant_text = assistant
+  if (thinking) job.thinking_text = thinking
+  if (transcript) job.transcript = transcript
+  if (updated) job.updated_at = updated
+  if (pipelineRun) job.pipeline_run_id = pipelineRun
+  if (pipelineEpic) job.pipeline_epic_id = pipelineEpic
+  if (pipelineStep) job.pipeline_step_id = pipelineStep
+  if (changed) job.changed_files = changed
+  if (deleted) job.deleted_files = deleted
+  if (synced) job.synced_files = synced
+  if (deferred) job.deferred_files = deferred
+  return job
+}
+
+export function assertRunLink(job: CursorJob, runId: string): void {
+  if (!job.pipeline_run_id || !runId) return
+  if (job.pipeline_run_id !== runId) {
+    throw schemaError(`写码 Job 属于其他任务 ${job.pipeline_run_id}`)
   }
 }
 
@@ -152,10 +368,23 @@ export async function probe(base: string, signal?: AbortSignal): Promise<ProbeRe
       detail: String(cfg.data.detail || `配置读取失败 HTTP ${cfg.status}`),
     }
   }
+  const protocol = assessProtocol(cfg.data.protocol_version)
+  if (!protocol.ok) {
+    return {
+      ok: false,
+      base: b,
+      cursor_key_configured: keyOk,
+      version_mismatch: true,
+      protocol_version: protocol.seen,
+      detail: protocol.detail,
+    }
+  }
   return {
     ok: true,
     base: b,
     cursor_key_configured: keyOk,
+    protocol_version: protocol.seen,
+    protocol_warning: protocol.warning,
     detail: keyOk ? '对话写码插件就绪' : '对话写码插件可达，但未配置 Cursor API Key',
   }
 }
@@ -167,21 +396,32 @@ export async function createPending(
     requirement: string
     sessionId?: string
     images?: Array<{ path: string; mimeType: string; name?: string }>
+    runId?: string
+    epicId?: string
+    stepId?: string
   },
   signal?: AbortSignal,
 ): Promise<{ confirm_token: string; image_count: number }> {
   const b = baseOf(base)
+  const body: Record<string, unknown> = {
+    workspace: opts.workspace,
+    requirement: opts.requirement,
+    protocol_version: PROTOCOL_VERSION,
+  }
+  if (opts.sessionId) body.session_id = opts.sessionId
+  if (opts.images && opts.images.length) body.images = opts.images
+  if (opts.runId) body.pipeline_run_id = opts.runId
+  if (opts.epicId) body.pipeline_epic_id = opts.epicId
+  if (opts.stepId) body.pipeline_step_id = opts.stepId
   const res = await fetchJson(
     'POST',
     `${b}${API_PREFIX}/pending`,
-    {
-      workspace: opts.workspace,
-      requirement: opts.requirement,
-      session_id: opts.sessionId || undefined,
-      images: opts.images && opts.images.length ? opts.images : undefined,
-    },
+    body,
     { timeoutMs: 30_000, signal },
   )
+  if (res.data.code === 'PROTOCOL_VERSION_MISMATCH') {
+    throw schemaError(String(res.data.detail || 'protocol_version 不一致'))
+  }
   if (res.status >= 400 || res.data.ok === false) {
     throw new Error(String(res.data.detail || `创建确认单失败 HTTP ${res.status}`))
   }
@@ -217,7 +457,7 @@ export async function issueNonce(
 
 export async function confirmStart(
   base: string,
-  opts: { confirmToken: string; nonce: string },
+  opts: { confirmToken: string; nonce: string; expectedRunId?: string },
   signal?: AbortSignal,
 ): Promise<{ job_id: string; job?: CursorJob }> {
   const b = baseOf(base)
@@ -234,8 +474,9 @@ export async function confirmStart(
   if (!jobId) throw new Error('确认开工未返回 job_id')
   const job =
     res.data.job && typeof res.data.job === 'object'
-      ? (res.data.job as CursorJob)
+      ? parseCursorJob(res.data, jobId)
       : undefined
+  if (job && opts.expectedRunId) assertRunLink(job, opts.expectedRunId)
   return { job_id: jobId, job }
 }
 
@@ -243,6 +484,7 @@ export async function getJob(
   base: string,
   jobId: string,
   signal?: AbortSignal,
+  expectedRunId?: string,
 ): Promise<CursorJob> {
   const b = baseOf(base)
   const res = await fetchJson(
@@ -258,11 +500,8 @@ export async function getJob(
       res.network,
     )
   }
-  const job =
-    res.data.job && typeof res.data.job === 'object'
-      ? (res.data.job as CursorJob)
-      : (res.data as unknown as CursorJob)
-  if (!job.id) job.id = jobId
+  const job = parseCursorJob(res.data, jobId)
+  if (expectedRunId) assertRunLink(job, expectedRunId)
   return job
 }
 
@@ -320,6 +559,7 @@ export interface WaitJobOptions {
   signal?: AbortSignal
   onUpdate?: (job: CursorJob) => void
   pollMs?: number
+  expectedRunId?: string
 }
 
 export async function waitJob(
@@ -340,7 +580,7 @@ export async function waitJob(
     }
     let job: CursorJob
     try {
-      job = await getJob(base, jobId, opts.signal)
+      job = await getJob(base, jobId, opts.signal, opts.expectedRunId)
       networkMisses = 0
     } catch (err) {
       if (opts.signal?.aborted) {

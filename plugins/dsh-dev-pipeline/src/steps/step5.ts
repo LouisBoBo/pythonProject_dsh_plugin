@@ -5,17 +5,23 @@ import { join } from 'node:path'
 
 import {
   CursorHttpError,
+  TERMINAL,
   confirmStart,
   createPending,
+  describeCursorItem,
+  liveWrittenPaths,
   issueNonce,
   latestPending,
   probe,
   waitJob,
   HITL_CONFIRM_ACTION,
   type CursorJob,
+  type CursorTranscriptItem,
 } from '../cursorChat.js'
 import { prepareImages } from '../images.js'
 import { deltaSinceBaseline, filterScopePaths, snapshotScope } from '../scope.js'
+import { formatElapsed } from '../timeline.js'
+import { redactSecrets } from '../workspace.js'
 import type { ImplementState, StepContext, StepResult } from '../types.js'
 import { fail, getMustFix, pass, wait } from './helpers.js'
 
@@ -59,6 +65,110 @@ function buildRequirement(sc: StepContext): string {
 function asList(value: unknown, max = 500): string[] {
   if (!Array.isArray(value)) return []
   return value.map((x) => String(x || '')).filter(Boolean).slice(0, max)
+}
+
+const TRANSCRIPT_BACKLOG = 6
+const TRANSCRIPT_NOTE_CAP = 60
+const FLUSH_PER_SYNC = 2
+
+/** 取 assistant_text 最后一行压成单行，避免滑窗截断出现半句。 */
+function lastLine(text: string, max: number): string {
+  const raw = redactSecrets(String(text || '')).trim()
+  if (!raw) return ''
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const line = (lines[lines.length - 1] || raw).replace(/\s+/g, ' ')
+  return line.length > max ? line.slice(-max) : line
+}
+
+function signature(item: CursorTranscriptItem): string {
+  return `${item.kind}|${item.streaming ? '1' : '0'}|${item.tool_status || ''}|${String(item.text || '').length}`
+}
+
+/**
+ * 把写码插件的过程明细翻译成时间轴事件：
+ * 工具结束记一行「修改 xxx」，思考封口后记一行旁白；
+ * 正在进行的工具/思考只进实时态，不写账本，避免刷屏。
+ */
+function transcriptTracker(sc: StepContext): (job: CursorJob) => void {
+  const seen = new Map<string, string>()
+  const noted = new Set<string>()
+  const queue: Array<{ kind: 'think' | 'tool'; text: string }> = []
+  let primed = false
+  let completed = 0
+
+  const enqueue = (kind: 'think' | 'tool', text: string) => {
+    const line = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 240)
+    if (!line || completed + queue.length >= TRANSCRIPT_NOTE_CAP) return
+    const key = `${kind}|${line}`
+    if (noted.has(key)) return
+    noted.add(key)
+    queue.push({ kind, text: line })
+  }
+
+  const live = (patch: Parameters<StepContext['live']>[0], text: string, max = 1600) => {
+    sc.live({ ...patch, text: redactSecrets(text).slice(-max) })
+  }
+
+  const flush = (limit: number) => {
+    for (let i = 0; i < limit && queue.length > 0; i += 1) {
+      const next = queue.shift()
+      if (!next) break
+      completed += 1
+      sc.note(next.kind, next.text)
+    }
+  }
+
+  return (job) => {
+    const items = Array.isArray(job.transcript) ? job.transcript : []
+    if (items.length === 0) {
+      flush(FLUSH_PER_SYNC)
+      return
+    }
+    if (!primed) {
+      primed = true
+      for (const item of items.slice(0, Math.max(0, items.length - TRANSCRIPT_BACKLOG))) {
+        seen.set(item.id, signature(item))
+      }
+    }
+    for (const item of items) {
+      const sig = signature(item)
+      if (seen.get(item.id) === sig) continue
+      seen.set(item.id, sig)
+      if (item.kind === 'thinking') {
+        const text = String(item.text || '').trim()
+        if (!text) continue
+        if (item.streaming) live({ kind: 'thinking' }, text)
+        else enqueue('think', text)
+      } else if (item.kind === 'tool') {
+        const label = describeCursorItem(item)
+        const running =
+          item.streaming === true || /^(running|pending|start|started|progress)/i.test(item.tool_status || '')
+        if (running) {
+          live(
+            {
+              kind: 'tool',
+              name: item.name || '',
+              path: item.path || '',
+              pattern: item.pattern || '',
+              command: item.command || '',
+              tool_status: item.tool_status || 'running',
+            },
+            label,
+            400,
+          )
+        } else {
+          enqueue('tool', label)
+        }
+      } else if (item.kind === 'assistant') {
+        const text = String(item.text || '').trim()
+        if (text) live({ kind: 'assistant' }, text)
+      }
+    }
+    flush(TERMINAL.has(String(job.status || '')) ? queue.length : FLUSH_PER_SYNC)
+  }
 }
 
 function saveImplement(sc: StepContext, impl: ImplementState): void {
@@ -268,6 +378,14 @@ function infraFailure(sc: StepContext, err: unknown): StepResult {
   })
 }
 
+function schemaFailure(err: unknown): StepResult {
+  const detail = err instanceof CursorHttpError ? err.detail : String((err as Error)?.message || err)
+  return fail('写码服务响应未通过校验', detail, {
+    fatal: true,
+    evidence: { reason_code: 'PROTOCOL_JOB_SCHEMA' },
+  })
+}
+
 export async function runStep5(sc: StepContext): Promise<StepResult> {
   const cfg = sc.cfg
   const base = cfg.cursorChatBase
@@ -286,13 +404,19 @@ export async function runStep5(sc: StepContext): Promise<StepResult> {
       existing = undefined
     } else {
       sc.log(`继续等待写码 Job ${existing.job_id}`)
+      sc.live({ kind: 'status', text: '继续等待写码任务…' })
+      const track = transcriptTracker(sc)
       try {
         const job = await waitJob(base, existing.job_id, {
           timeoutMs: cfg.cursorTimeoutMs,
           signal: sc.signal,
+          expectedRunId: sc.run.id,
+          pollMs: 700,
+          onUpdate: track,
         })
         return await finalizeJob(sc, job)
       } catch (err) {
+        if (err instanceof CursorHttpError && err.schema) return schemaFailure(err)
         if (err instanceof CursorHttpError && err.network) return infraFailure(sc, err)
         throw err
       }
@@ -300,9 +424,19 @@ export async function runStep5(sc: StepContext): Promise<StepResult> {
   }
 
   let health = await probe(base, sc.signal)
-  if (!health.ok && !health.wrong_service) {
+  if (!health.ok && !health.wrong_service && !health.version_mismatch) {
     await new Promise((r) => setTimeout(r, 1200))
     health = await probe(base, sc.signal)
+  }
+  if (health.version_mismatch) {
+    return fail(health.detail, '请把流水线与对话写码服务升级到同一 protocol_version 后再跑第 5 步', {
+      fatal: true,
+      evidence: {
+        base,
+        reason_code: 'PROTOCOL_VERSION_MISMATCH',
+        protocol_version: health.protocol_version ?? null,
+      },
+    })
   }
   if (!health.ok) {
     return fail(health.detail, '写码依赖 @zhongruan/dsh-cursor-chat；未装或未启动时第 5 步无法完成', {
@@ -310,6 +444,8 @@ export async function runStep5(sc: StepContext): Promise<StepResult> {
       evidence: { base, wrong_service: Boolean(health.wrong_service) },
     })
   }
+  if (health.protocol_warning) sc.log(health.protocol_warning)
+
   if (!health.cursor_key_configured) {
     return fail(
       '对话写码插件可达，但未配置 Cursor API Key',
@@ -327,6 +463,12 @@ export async function runStep5(sc: StepContext): Promise<StepResult> {
   }
 
   const requirement = buildRequirement(sc)
+  const mustFix = getMustFix(sc.epic)
+  if (mustFix.length > 0) {
+    const round = sc.epic.artifacts.implement_fix_mandate?.round || 0
+    sc.log(`第 ${round}/${sc.run.max_fix_rounds} 轮回到写码，先处理 ${mustFix.length} 条打回`)
+    for (const line of mustFix) sc.log(line)
+  }
   const images = prepareImages(sc.epic.raw_intake.images || [])
   for (const w of images.warnings) sc.log(`附图：${w}`)
 
@@ -342,10 +484,14 @@ export async function runStep5(sc: StepContext): Promise<StepResult> {
         requirement,
         sessionId: sc.run.session_id,
         images: images.refs,
+        runId: sc.run.id,
+        epicId: sc.epic.id,
+        stepId: '5',
       },
       sc.signal,
     )
   } catch (err) {
+    if (err instanceof CursorHttpError && err.schema) return schemaFailure(err)
     return infraFailure(sc, err)
   }
   if (images.refs.length && pending.image_count < images.refs.length) {
@@ -388,10 +534,11 @@ export async function runStep5(sc: StepContext): Promise<StepResult> {
   try {
     started = await confirmStart(
       base,
-      { confirmToken: pending.confirm_token, nonce },
+      { confirmToken: pending.confirm_token, nonce, expectedRunId: sc.run.id },
       sc.signal,
     )
   } catch (err) {
+    if (err instanceof CursorHttpError && err.schema) return schemaFailure(err)
     // 响应丢失但 Job 已创建时，从 pending 表找回，避免重复开写码单。
     const recovered = await latestPending(
       base,
@@ -422,22 +569,65 @@ export async function runStep5(sc: StepContext): Promise<StepResult> {
     ended_at: '',
   })
   sc.log(`写码已开工：${started.job_id}`)
+  sc.live({ kind: 'status', text: '写码已开工，正在读取工程…' })
 
-  let lastStatus = ''
+  const codingStarted = sc.epic.artifacts.implement?.started_at || new Date().toISOString()
+  const track = transcriptTracker(sc)
+  let lastStatusKey = ''
+  let lastContentKey = ''
+  let lastLogAt = 0
+  const markSummary = (text: string) => {
+    const step = sc.run.steps.find((item) => item.step_id === sc.run.current_step)
+    if (step) step.summary = text.slice(0, 180)
+  }
+  const noteLive = (text: string) => {
+    markSummary(text)
+    sc.log(text)
+  }
   try {
     const job = await waitJob(base, started.job_id, {
       timeoutMs: cfg.cursorTimeoutMs,
       signal: sc.signal,
+      expectedRunId: sc.run.id,
+      pollMs: 700,
       onUpdate: (j) => {
-        const s = String(j.status || '')
-        if (s && s !== lastStatus) {
-          lastStatus = s
-          sc.log(`写码状态：${s}`)
+        track(j)
+        const live = liveWrittenPaths(j)
+        const changed = live.changed
+        const deleted = live.deleted
+        const newest = changed[changed.length - 1] || deleted[deleted.length - 1] || ''
+        const statusKey = `${j.status}|${changed.length}|${deleted.length}|${newest}`
+        const now = Date.now()
+        const statusChanged = statusKey !== lastStatusKey
+        const due = now - lastLogAt >= 8_000
+        if (!statusChanged && !due) return
+        lastStatusKey = statusKey
+        lastLogAt = now
+        const elapsed = formatElapsed(codingStarted, now) || '00:00'
+        const tail = lastLine(j.assistant_text || '', 80)
+        const contentKey = `${statusKey}|${newest ? '' : tail}`
+        const contentChanged = contentKey !== lastContentKey
+        lastContentKey = contentKey
+        const parts = [
+          `写码 ${j.status || 'running'}`,
+          `已用 ${elapsed}`,
+          `改动 ${changed.length}、删除 ${deleted.length}`,
+        ]
+        if (newest) parts.push(newest)
+        else if (tail && contentChanged) parts.push(tail)
+        const text = parts.join(' · ')
+        if (contentChanged || statusChanged) {
+          noteLive(text)
+        } else {
+          // 内容没变：只刷新实时行与步骤摘要，不再追加事件，避免同一句每 8 秒刷满时间轴。
+          markSummary(text)
+          sc.live({ kind: 'status', text })
         }
       },
     })
     return await finalizeJob(sc, job)
   } catch (err) {
+    if (err instanceof CursorHttpError && err.schema) return schemaFailure(err)
     if (err instanceof CursorHttpError && err.network) {
       // 保留 job_id，下一轮可直接继续等待；仅 infra 失败不占打回轮次。
       return infraFailure(sc, err)

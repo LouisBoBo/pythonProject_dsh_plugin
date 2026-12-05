@@ -6,6 +6,7 @@ import { fail, pass } from './helpers.js'
 
 export async function runStep3(sc: StepContext): Promise<StepResult> {
   try {
+    sc.live({ kind: 'status', text: '正在扫描工程目录…' })
     const pack = profileWorkspace(sc.epic.workspace)
     sc.epic.context_pack = pack
     sc.save()

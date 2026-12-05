@@ -43,7 +43,7 @@ export async function runStep2(sc: StepContext): Promise<StepResult> {
   }
 
   const system =
-    '你是需求分析师。只输出 JSON，不要解释。' +
+    '你是需求分析师。先用「· 」开头的 2～4 行中文简要说明判断，再按约定输出 JSON。' +
     '严格依据用户原话，不要套用任何行业模板，不要发明用户未点名的菜单或页面。'
   const prompt = [
     '把下面的需求整理成 PRD-lite。',
@@ -70,6 +70,7 @@ export async function runStep2(sc: StepContext): Promise<StepResult> {
 
   let raw: RawPrd
   let degraded = ''
+  sc.live({ kind: 'status', text: '正在理解需求，提炼 PRD-lite…' })
   try {
     raw = await completeJson<RawPrd>(sc.ctx, sc.cfg, {
       system,
@@ -77,6 +78,17 @@ export async function runStep2(sc: StepContext): Promise<StepResult> {
       signal: sc.signal,
       maxTokens: 1600,
       temperature: 0.2,
+      narration: true,
+      onProgress: (progress) => {
+        if (progress.phase === 'narration') {
+          sc.live({ kind: 'thinking', text: progress.narration })
+        } else {
+          sc.live({ kind: 'status', text: '正在整理 PRD 字段…' })
+        }
+      },
+      onNarration: (lines) => {
+        for (const line of lines) sc.note('think', line)
+      },
     })
   } catch (err) {
     raw = deterministicPrd(text)

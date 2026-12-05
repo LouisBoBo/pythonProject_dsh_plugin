@@ -1,26 +1,40 @@
 /** 第 6 步：机器验证 · 只认 PASS/FAIL。 */
 
 import { runCommand } from '../exec.js'
-import { redactSecrets } from '../workspace.js'
+import { detectValidationCommands, redactSecrets } from '../workspace.js'
 import type { StepContext, StepResult, ValidateCommandResult } from '../types.js'
-import { fail, pass, skip } from './helpers.js'
+import { commitBlockedByValidation, issueValidateWaiver, VALIDATE_UNVERIFIED, waiverCovers } from '../validateGate.js'
+import { resolveValidationCommands } from './step4.js'
+import { fail, pass } from './helpers.js'
 
 const COMMAND_TIMEOUT = 15 * 60 * 1000
 
 export async function runStep6(sc: StepContext): Promise<StepResult> {
   const plan = sc.epic.plan
-  const commands = (plan?.validations || []).filter(Boolean).slice(0, 6)
+  const commands = resolveValidationCommands(sc.cfg.validateCommands, [
+    ...(plan?.validations || []),
+    ...detectValidationCommands(sc.epic.workspace),
+  ])
   if (commands.length === 0) {
-    const state = { commands: [], verdict: 'skipped' as const, summary: '没有可执行的验证命令' }
-    sc.epic.artifacts.validate = state
+    if (waiverCovers(sc.epic)) {
+      sc.epic.artifacts.validate = { commands: [], verdict: 'exempt', summary: '验证豁免已批准' }
+      sc.save()
+      return pass('机器验证已按审批凭证豁免', '', { reason_code: 'VALIDATE_EXEMPT' })
+    }
+    issueValidateWaiver(sc.run, sc.epic)
+    sc.epic.artifacts.validate = { commands: [], verdict: 'unverified', summary: '未验证：没有验证命令' }
     sc.save()
-    return skip('跳过机器验证：计划里没有验证命令', '可在工程 .dsh/dev-pipeline.json 配置 validateCommands')
+    return fail('未验证：没有验证命令，不能进入提交', VALIDATE_UNVERIFIED, {
+      fatal: true,
+      evidence: { reason_code: VALIDATE_UNVERIFIED },
+    })
   }
 
   const results: ValidateCommandResult[] = []
   for (const command of commands) {
     if (sc.signal.aborted) throw new Error('已取消')
     sc.log(`验证：${command}`)
+    sc.live({ kind: 'status', text: `正在执行：${command}` })
     const out = await runCommand(command, {
       cwd: sc.epic.workspace,
       timeoutMs: COMMAND_TIMEOUT,

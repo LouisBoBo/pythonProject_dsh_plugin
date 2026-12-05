@@ -4,9 +4,11 @@ import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { currentBranch, git, gitRemote, isGitRepo, stagedFiles } from '../exec.js'
+import { POLICY_WRITE_PHASE_FORBIDDEN } from '../policy.js'
 import { deltaSinceBaseline, filterScopePaths, sanitizeRelPath } from '../scope.js'
 import { diffForReview, scanSecrets } from '../workspace.js'
 import type { CommitState, StepContext, StepResult } from '../types.js'
+import { commitBlockedByValidation, VALIDATE_FAILED } from '../validateGate.js'
 import { fail, pass, skip } from './helpers.js'
 
 const MAX_COMMIT_FILES = 150
@@ -29,7 +31,39 @@ function saveCommit(sc: StepContext, state: CommitState): void {
   sc.save()
 }
 
+/** 没有新差异时保留已有提交。清掉 sha 会让第 9 步跳过评审并继续部署。 */
+function unchangedCommit(sc: StepContext, summary: string): StepResult {
+  const previous = sc.epic.artifacts.commit
+  if (previous?.sha) return skip(summary, '', { sha: previous.sha, pushed: previous.pushed })
+  saveCommit(sc, {
+    sha: '',
+    message: '',
+    pushed: false,
+    files: [],
+    soft_skip: true,
+    summary,
+  })
+  return skip(summary)
+}
+
 export async function runStep8(sc: StepContext): Promise<StepResult> {
+  const unverified = commitBlockedByValidation(sc.epic)
+  if (unverified) {
+    const lead = unverified === VALIDATE_FAILED ? '验证未通过，拒绝提交' : '未验证，拒绝提交'
+    return fail(`${lead}（${unverified}）`, unverified, {
+      fatal: true,
+      evidence: { reason_code: unverified },
+    })
+  }
+
+  const commitGate = sc.guardDelivery('commit')
+  if (!commitGate.ok) {
+    return fail(`写码阶段拒绝 commit（${commitGate.reason_code}）`, commitGate.reason_code, {
+      fatal: true,
+      evidence: { reason_code: commitGate.reason_code },
+    })
+  }
+
   const ws = sc.epic.workspace
   if (!(await isGitRepo(ws))) {
     saveCommit(sc, {
@@ -97,15 +131,7 @@ export async function runStep8(sc: StepContext): Promise<StepResult> {
         { evidence: { reported } },
       )
     }
-    saveCommit(sc, {
-      sha: '',
-      message: '',
-      pushed: false,
-      files: [],
-      soft_skip: true,
-      summary: '本次写码没有可提交的实际改动',
-    })
-    return skip('本次写码没有可提交的实际改动')
+    return unchangedCommit(sc, '本次写码没有可提交的实际改动')
   }
 
   if (candidates.length > MAX_COMMIT_FILES) {
@@ -139,6 +165,7 @@ export async function runStep8(sc: StepContext): Promise<StepResult> {
     })
   }
 
+  sc.live({ kind: 'status', text: `正在暂存 ${candidates.length} 个文件…` })
   for (const group of chunk(candidates, 100)) {
     const added = await git(['add', '-A', '--', ...group], ws, { signal: sc.signal })
     if (added.exit_code !== 0) {
@@ -148,23 +175,20 @@ export async function runStep8(sc: StepContext): Promise<StepResult> {
   const staged = await git(['diff', '--cached', '--quiet', '--', ...candidates], ws, {
     signal: sc.signal,
   })
-  if (staged.exit_code === 0) {
-    saveCommit(sc, {
-      sha: '',
-      message: '',
-      pushed: false,
-      files: candidates,
-      soft_skip: true,
-      summary: '改动已在暂存区或与 HEAD 一致，无需新提交',
-    })
-    return skip('没有新的改动需要提交')
-  }
+  if (staged.exit_code === 0) return unchangedCommit(sc, '没有新的改动需要提交')
 
   const message = commitMessage(sc)
+  sc.live({ kind: 'status', text: `正在提交 ${candidates.length} 个文件…` })
   // --only 只提交点名的路径；用户原有 staged 改动保持原状，不会被顺手带走。
   const commit = await git(['commit', '--only', '-m', message, '--', ...candidates], ws, {
     signal: sc.signal,
   })
+  if (commit.reason_code === POLICY_WRITE_PHASE_FORBIDDEN) {
+    return fail(`写码阶段拒绝 commit（${commit.reason_code}）`, commit.reason_code, {
+      fatal: true,
+      evidence: { reason_code: commit.reason_code },
+    })
+  }
   if (commit.exit_code !== 0) {
     return fail('git commit 失败', commit.output.slice(0, 3000), { fatal: true })
   }
@@ -187,10 +211,40 @@ export async function runStep8(sc: StepContext): Promise<StepResult> {
       notes.push('当前处于分离头指针，未推送')
     } else {
       sc.log(`推送 ${branch} → origin`)
+      sc.live({ kind: 'status', text: `正在推送 ${branch} → origin…` })
+      const pushGate = sc.guardDelivery('push')
+      if (!pushGate.ok) {
+        saveCommit(sc, {
+          sha,
+          message,
+          pushed: false,
+          files: candidates,
+          soft_skip: false,
+          summary: `写码阶段拒绝 push（${pushGate.reason_code}）`,
+        })
+        return fail(`写码阶段拒绝 push（${pushGate.reason_code}）`, pushGate.reason_code, {
+          fatal: true,
+          evidence: { reason_code: pushGate.reason_code, sha },
+        })
+      }
       const push = await git(['push', '-u', 'origin', branch], ws, {
         timeoutMs: 5 * 60 * 1000,
         signal: sc.signal,
       })
+      if (push.reason_code === POLICY_WRITE_PHASE_FORBIDDEN) {
+        saveCommit(sc, {
+          sha,
+          message,
+          pushed: false,
+          files: candidates,
+          soft_skip: false,
+          summary: `写码阶段拒绝 push（${push.reason_code}）`,
+        })
+        return fail(`写码阶段拒绝 push（${push.reason_code}）`, push.reason_code, {
+          fatal: true,
+          evidence: { reason_code: push.reason_code, sha },
+        })
+      }
       if (push.exit_code === 0) {
         pushed = true
       } else {
@@ -228,4 +282,23 @@ export async function runStep8(sc: StepContext): Promise<StepResult> {
     ignored: ignored.length,
     stale_staged: staleStaged.length,
   })
+}
+
+/** 只撤销当前 HEAD 上、流水线自己记下的那一次提交。 */
+export async function revertRecordedCommit(workspace: string, sha: string): Promise<string> {
+  if (!/^[0-9a-f]{40}$/i.test(sha)) return 'COMMIT_SHA_INVALID'
+  const head = await git(['rev-parse', 'HEAD'], workspace)
+  if (head.exit_code !== 0 || head.stdout.trim() !== sha) return 'COMMIT_NOT_HEAD'
+  const out = await git(['revert', '--no-edit', sha], workspace)
+  if (out.exit_code !== 0) return 'COMMIT_REVERT_FAILED'
+  return ''
+}
+
+/** 只撤掉刚刚对这个提交做出的 revert，把 HEAD 和文件放回该提交。 */
+export async function undoRevertCommit(workspace: string, sha: string): Promise<boolean> {
+  if (!/^[0-9a-f]{40}$/i.test(sha)) return false
+  const out = await git(['reset', '--hard', sha], workspace)
+  if (out.exit_code !== 0) return false
+  const head = await git(['rev-parse', 'HEAD'], workspace)
+  return head.exit_code === 0 && head.stdout.trim() === sha
 }

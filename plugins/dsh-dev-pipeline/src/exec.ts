@@ -2,6 +2,8 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 
+import { classifyDelivery, notifyDeliveryRefusal, pickEnv, POLICY_WRITE_PHASE_FORBIDDEN, refusalCode } from './policy.js'
+
 export interface ExecResult {
   command: string
   exit_code: number | null
@@ -9,6 +11,7 @@ export interface ExecResult {
   stdout: string
   stderr: string
   output: string
+  reason_code?: string
 }
 
 const MAX_CAPTURE = 200_000
@@ -22,7 +25,19 @@ interface RunOpts {
   cwd: string
   timeoutMs?: number
   env?: NodeJS.ProcessEnv
+  /**
+   * 传入时不再继承全部 process.env，只保留基线变量和这份名单。
+   * 不传则保持原行为（git / 验证命令仍继承宿主环境）。
+   */
+  envAllowlist?: readonly string[]
   signal?: AbortSignal
+}
+
+function childEnv(opts: RunOpts): NodeJS.ProcessEnv {
+  if (opts.envAllowlist) {
+    return { ...pickEnv(process.env, opts.envAllowlist), ...(opts.env || {}) }
+  }
+  return { ...process.env, ...(opts.env || {}) }
 }
 
 function shellArgv(command: string): { bin: string; args: string[] } {
@@ -47,7 +62,7 @@ function spawnCapture(
 
     const child = spawn(bin, args, {
       cwd: opts.cwd,
-      env: { ...process.env, ...(opts.env || {}) },
+      env: childEnv(opts),
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -98,7 +113,28 @@ function spawnCapture(
   })
 }
 
+function deniedDelivery(reason = POLICY_WRITE_PHASE_FORBIDDEN): ExecResult {
+  return {
+    command: '',
+    exit_code: null,
+    timed_out: false,
+    stdout: '',
+    stderr: '',
+    output: '',
+    reason_code: reason,
+  }
+}
+
+function blockSpawn(action: 'commit' | 'push' | 'pr' | 'deploy'): ExecResult | null {
+  const code = refusalCode(action)
+  if (!code) return null
+  notifyDeliveryRefusal(action)
+  return deniedDelivery(code)
+}
+
 export function runCommand(command: string, opts: RunOpts): Promise<ExecResult> {
+  const blocked = blockSpawn('deploy')
+  if (blocked) return Promise.resolve(blocked)
   const { bin, args } = shellArgv(command)
   return spawnCapture(command, bin, args, opts)
 }
@@ -108,6 +144,11 @@ export function runBinary(
   args: string[],
   opts: RunOpts,
 ): Promise<ExecResult> {
+  const action = classifyDelivery(bin, args)
+  if (action) {
+    const blocked = blockSpawn(action)
+    if (blocked) return Promise.resolve(blocked)
+  }
   return spawnCapture([bin, ...args].join(' '), bin, args, opts)
 }
 

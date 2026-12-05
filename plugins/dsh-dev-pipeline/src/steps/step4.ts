@@ -1,9 +1,12 @@
 /** 第 4 步：规划实现 · validation-first。 */
 
 import { completeJson } from '../llm.js'
+import { safeCommand } from '../policy.js'
 import type { Plan, StepContext, StepResult } from '../types.js'
 import { detectValidationCommands } from '../workspace.js'
 import { fail, getMustFix, pass } from './helpers.js'
+
+export { safeCommand } from '../policy.js'
 
 interface RawPlan {
   problem?: unknown
@@ -18,16 +21,6 @@ function asList(v: unknown, max: number): string[] {
     .map((x) => String(x || '').trim())
     .filter(Boolean)
     .slice(0, max)
-}
-
-/** 验证命令只允许单条可执行，拒绝串联、管道、替换与重定向。 */
-export function safeCommand(command: string): string {
-  const cmd = String(command || '').trim()
-  if (!cmd) return ''
-  if (cmd.length > 300) return ''
-  if (/[;&|`<>\n\r]/.test(cmd)) return ''
-  if (cmd.includes('$(')) return ''
-  return cmd
 }
 
 const ALLOWED_VALIDATION: RegExp[] = [
@@ -59,6 +52,11 @@ function sanitizePath(raw: string): string {
   return p.slice(0, 240)
 }
 
+/** 验证命令只来自工程配置和栈探测。模型给出的命令不进入可执行列表。 */
+export function resolveValidationCommands(configured: string[], detected: string[], _modelSuggested: string[] = []): string[] {
+  return mergeCommands(configured, detected)
+}
+
 function mergeCommands(...groups: string[][]): string[] {
   const out: string[] = []
   for (const group of groups) {
@@ -86,7 +84,7 @@ export async function runStep4(sc: StepContext): Promise<StepResult> {
   const mustFix = getMustFix(sc.epic)
 
   const system =
-    '你是实现规划师。只输出 JSON，不要解释，不要写代码。' +
+    '你是实现规划师。先用「· 」开头的 2～4 行中文说明规划判断，再按约定输出 JSON，不要写代码。' +
     '规划必须落在给定工程目录内，优先复用现有结构，改动越小越好。'
   const prompt = [
     '把 PRD 转成 validation-first 的实现计划。',
@@ -120,6 +118,7 @@ export async function runStep4(sc: StepContext): Promise<StepResult> {
 
   let raw: RawPlan = {}
   let degraded = ''
+  sc.live({ kind: 'status', text: '正在规划改动路径与验证方式…' })
   try {
     raw = await completeJson<RawPlan>(sc.ctx, sc.cfg, {
       system,
@@ -127,6 +126,17 @@ export async function runStep4(sc: StepContext): Promise<StepResult> {
       signal: sc.signal,
       maxTokens: 1800,
       temperature: 0.2,
+      narration: true,
+      onProgress: (progress) => {
+        if (progress.phase === 'narration') {
+          sc.live({ kind: 'thinking', text: progress.narration })
+        } else {
+          sc.live({ kind: 'status', text: '正在整理实现计划…' })
+        }
+      },
+      onNarration: (lines) => {
+        for (const line of lines) sc.note('think', line)
+      },
     })
   } catch (err) {
     degraded = `模型规划不可用，已用保守计划：${String(err)}`
@@ -143,7 +153,7 @@ export async function runStep4(sc: StepContext): Promise<StepResult> {
     if (mustFix.length) changes.unshift(`先修复：${mustFix.join('；')}`)
   }
 
-  const validations = mergeCommands(
+  const validations = resolveValidationCommands(
     configured,
     detected,
     asList(raw.validations, 5).filter(isAllowedValidationCommand),

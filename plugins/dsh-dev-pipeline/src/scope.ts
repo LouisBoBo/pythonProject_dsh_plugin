@@ -1,12 +1,15 @@
 /** 变更范围：路径净化、库/二进制过滤、写码前后基线对齐。 */
 
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { copyFileSync, existsSync, lstatSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
 
+import { readCheckpointBlob } from './checkpoint.js'
 import { gitStatus, git, isGitRepo } from './exec.js'
 import type { ScopeBaseline } from './types.js'
 import { insideWorkspace } from './workspace.js'
+
+const CONTENT_SHA = /^[a-f0-9]{40}$/
 
 const DB_NAMES = new Set(['erp.db', 'data.db', 'app.db'])
 const DB_SUFFIXES = ['.db', '.sqlite', '.sqlite3', '.db-journal', '.db-wal', '.db-shm']
@@ -160,4 +163,149 @@ export async function deltaSinceBaseline(
   }
   delta.all = [...new Set([...delta.changed, ...delta.deleted])]
   return delta
+}
+
+/** 基线里有内容指纹的文件，当前内容对不上的路径。 */
+export function baselineDrift(workspace: string, baseline: ScopeBaseline): string[] {
+  const bad: string[] = []
+  for (const [rel, want] of Object.entries(baseline.paths)) {
+    if (!CONTENT_SHA.test(want)) continue
+    const safe = sanitizeRelPath(workspace, rel)
+    if (!safe || hashPath(resolve(workspace, safe)) !== want) bad.push(safe || rel)
+  }
+  return bad
+}
+
+export interface RestoreReport {
+  restored: string[]
+  deleted: string[]
+  skipped: string[]
+  mismatched: string[]
+}
+
+function realInside(workspace: string, abs: string): boolean {
+  try {
+    const root = realpathSync(resolve(workspace))
+    const real = realpathSync(abs)
+    return real === root || real.startsWith(`${root}${sep}`)
+  } catch {
+    return false
+  }
+}
+
+function parentInside(workspace: string, abs: string): boolean {
+  try {
+    const root = realpathSync(resolve(workspace))
+    const parent = realpathSync(dirname(abs))
+    return parent === root || parent.startsWith(`${root}${sep}`)
+  } catch {
+    return false
+  }
+}
+
+/** 只删除工程内的普通文件，不跟随符号链接，不删目录。 */
+function removeNewFile(workspace: string, rel: string): boolean {
+  const safe = sanitizeRelPath(workspace, rel)
+  if (!safe) return false
+  const abs = resolve(workspace, safe)
+  if (!insideWorkspace(workspace, safe)) return false
+  let st: ReturnType<typeof lstatSync>
+  try {
+    st = lstatSync(abs)
+  } catch {
+    return false
+  }
+  if (st.isSymbolicLink() || !st.isFile()) return false
+  if (!realInside(workspace, abs)) return false
+  unlinkSync(abs)
+  return true
+}
+
+/** 把内容写回工程内的普通文件。已存在的符号链接不覆盖。 */
+function writeRestoredFile(workspace: string, rel: string, body: Buffer): boolean {
+  const safe = sanitizeRelPath(workspace, rel)
+  if (!safe) return false
+  const abs = resolve(workspace, safe)
+  if (!insideWorkspace(workspace, safe) || !parentInside(workspace, abs)) return false
+  if (existsSync(abs)) {
+    try {
+      const st = lstatSync(abs)
+      if (st.isSymbolicLink() || !st.isFile()) return false
+    } catch {
+      return false
+    }
+    if (!realInside(workspace, abs)) return false
+  }
+  const tmp = join(dirname(abs), `.restore-${process.pid}.tmp`)
+  writeFileSync(tmp, body)
+  copyFileSync(tmp, abs)
+  unlinkSync(tmp)
+  return true
+}
+
+/**
+ * 按基线把这次改动收回。
+ * 基线里有内容、但现在对不上的文件会写回，包括已经提交、工作区干净的文件。
+ * 本次新增的文件只在 git 增量里删除。不在基线里的文件不动。
+ */
+export async function restoreScope(
+  workspace: string,
+  baseline: ScopeBaseline,
+  opts: { dryRun?: boolean; dataRoot: string; checkpointId: string },
+): Promise<RestoreReport> {
+  const report: RestoreReport = { restored: [], deleted: [], skipped: [], mismatched: [] }
+  const current = await deltaSinceBaseline(workspace, baseline)
+  for (const rel of current.all) {
+    const safe = sanitizeRelPath(workspace, rel)
+    if (!safe || isDbOrBinaryPath(safe)) {
+      report.skipped.push(rel)
+      continue
+    }
+    const want = baseline.paths[safe] ?? baseline.paths[rel]
+    if (want === undefined) {
+      if (opts.dryRun || removeNewFile(workspace, safe)) report.deleted.push(safe)
+      else report.skipped.push(safe)
+      continue
+    }
+    if (!CONTENT_SHA.test(want)) {
+      report.skipped.push(safe)
+      continue
+    }
+    const blob = readCheckpointBlob(opts.dataRoot, opts.checkpointId, want)
+    if (!blob) {
+      report.mismatched.push(safe)
+      continue
+    }
+    if (opts.dryRun) {
+      report.restored.push(safe)
+      continue
+    }
+    if (!writeRestoredFile(workspace, safe, blob) || hashPath(resolve(workspace, safe)) !== want) {
+      report.mismatched.push(safe)
+      continue
+    }
+    report.restored.push(safe)
+  }
+  for (const [rel, want] of Object.entries(baseline.paths)) {
+    if (!CONTENT_SHA.test(want)) continue
+    const safe = sanitizeRelPath(workspace, rel)
+    if (!safe || isDbOrBinaryPath(safe)) continue
+    if (current.all.includes(safe) || current.all.includes(rel)) continue
+    if (hashPath(resolve(workspace, safe)) === want) continue
+    const blob = readCheckpointBlob(opts.dataRoot, opts.checkpointId, want)
+    if (!blob) {
+      report.mismatched.push(safe)
+      continue
+    }
+    if (opts.dryRun) {
+      report.restored.push(safe)
+      continue
+    }
+    if (!writeRestoredFile(workspace, safe, blob) || hashPath(resolve(workspace, safe)) !== want) {
+      report.mismatched.push(safe)
+      continue
+    }
+    report.restored.push(safe)
+  }
+  return report
 }
