@@ -1,0 +1,505 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PortraitError } from './types.js'
+import { ensurePortrait, formatPortrait, onPortraitReady, readPortrait } from './portrait.js'
+import { openPackagedRelease, projectDeskView, submitProjectDeploy } from './deskView.js'
+import {
+  attachPortraitDocLifecycle,
+  portraitDocHtml,
+  portraitDocMeta,
+  portraitDocPath,
+} from './portraitDoc.js'
+
+function assert(cond: unknown, msg: string): void {
+  if (!cond) throw new Error(msg)
+}
+
+function assertCode(run: () => void, code: string): void {
+  try {
+    run()
+  } catch (err) {
+    assert(err instanceof PortraitError && err.code === code, `expected ${code}, got ${String(err)}`)
+    return
+  }
+  throw new Error(`expected ${code}`)
+}
+
+function write(path: string, content: string): void {
+  mkdirSync(join(path, '..'), { recursive: true })
+  writeFileSync(path, content)
+}
+
+function junya(root: string): void {
+  write(
+    join(root, '06.CoreServer', 'Plugins', 'CI.Server.Plugins.UD.JYDZ', 'CI.Server.Plugins.UD.JYDZ.csproj'),
+    '<Project />',
+  )
+  write(
+    join(root, '06.CoreServer', 'Plugins', 'CI.Server.Plugins.UD.JYDZ', 'obj', 'Debug', 'nope.csproj'),
+    '<Project />',
+  )
+  write(join(root, '30.Web', 'Plugins', 'CI.Web.Plugins.UD.JYDZ', 'package.json'), '{"name":"jydz"}')
+  write(
+    join(root, '30.Web', 'Plugins', 'CI.Web.Plugins.UD.JYDZ', 'vue.config.js'),
+    "module.exports = { publicPath: '/subapp/JYDZ', output: { library: 'JYDZ' } }",
+  )
+  write(join(root, '30.Web', 'Plugins', 'CI.Web.Plugins.UD.JYDZ', 'node_modules', 'leftpad', 'package.json'), '{}')
+  write(join(root, '40.APP', 'Plugins', 'UDTEST', 'package.json'), '{"name":"udtest"}')
+}
+
+function testJunyaPortrait(): void {
+  const root = mkdtempSync(join(tmpdir(), 'desk-junya-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-data-'))
+  try {
+    junya(root)
+    const first = ensurePortrait(root + '\\', {
+      dataRoot,
+      now: new Date('2026-12-03T01:00:00.000Z'),
+    })
+    assert(first.matched && first.portrait, 'matched three ends')
+    const portrait = first.portrait!
+    assert(portrait.architecture === 'three-end-plugins', 'architecture')
+    assert(portrait.server.plugins.length === 1, 'one server plugin')
+    assert(portrait.server.plugins[0]!.assembly === 'CI.Server.Plugins.UD.JYDZ', 'assembly from csproj')
+    assert(portrait.server.plugins[0]!.artifact === 'CI.Server.Plugins.UD.JYDZ.dll', 'dll name')
+    assert(portrait.web.plugins[0]!.subapp === 'JYDZ', 'subapp from publicPath')
+    assert(portrait.web.plugins[0]!.public_path === '/subapp/JYDZ', 'public path')
+    assert(portrait.app.plugins[0]!.name === 'UDTEST', 'app folder name')
+    assert(portrait.app.plugins[0]!.zip === 'dist@UDTEST.zip', 'zip rule')
+    assert(portrait.app.plugins[0]!.version_type === 'RS@UDTEST', 'version type rule')
+    assert(portrait.order === 'server-first-when-server-changes', 'order rule')
+    const text = formatPortrait(portrait)
+    assert(text.includes('CI.Server.Plugins.UD.JYDZ'), 'text names server')
+    assert(text.includes('先发 Server'), 'text states order')
+    assert(!text.includes('dotnet'), 'text has no build command')
+    assert(!text.includes('npm'), 'text has no npm command')
+    assert(!JSON.stringify(portrait).includes('dotnet'), 'portrait stores no command')
+
+    const again = ensurePortrait(root, {
+      dataRoot,
+      now: new Date('2026-12-03T02:00:00.000Z'),
+    })
+    assert(again.portrait!.project_id === portrait.project_id, 'same workspace same id')
+    assert(again.portrait!.created_at === portrait.created_at, 'created_at stays')
+    assert(again.portrait!.updated_at === portrait.updated_at, 'unchanged scan does not touch updated_at')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+  }
+}
+
+function testPartialAndNone(): void {
+  const root = mkdtempSync(join(tmpdir(), 'desk-partial-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-data-'))
+  try {
+    write(join(root, '30.Web', 'Plugins', 'CI.Web.Plugins.UD.ABC', 'package.json'), '{}')
+    write(join(root, '40.APP', 'Plugins', 'StandApp', 'package.json'), '{}')
+    const partial = ensurePortrait(root, { dataRoot, now: new Date('2026-12-03T01:00:00.000Z') })
+    assert(partial.matched, 'missing server still matches')
+    assert(partial.portrait!.server.root_present === false, 'server marked absent')
+    assert(partial.portrait!.web.plugins[0]!.subapp === 'ABC', 'subapp falls back to last segment')
+    assert(formatPortrait(partial.portrait!).includes('Server：没有这一端'), 'absent lane sentence')
+
+    const plain = mkdtempSync(join(tmpdir(), 'desk-plain-'))
+    try {
+      write(join(plain, 'README.md'), 'hello')
+      const none = ensurePortrait(plain, { dataRoot })
+      assert(!none.matched && none.portrait === null, 'unrelated tree has no portrait')
+      assert(readPortrait(plain, { dataRoot }) === null, 'nothing stored')
+    } finally {
+      rmSync(plain, { recursive: true, force: true })
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+  }
+}
+
+function testRefreshKeepsReleases(): void {
+  const root = mkdtempSync(join(tmpdir(), 'desk-refresh-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-data-'))
+  try {
+    junya(root)
+    const first = ensurePortrait(root, { dataRoot, now: new Date('2026-12-03T01:00:00.000Z') })
+    const projectDir = join(dataRoot, 'projects', first.project_id)
+    const releases = join(projectDir, 'releases.jsonl')
+    writeFileSync(releases, '{"release_id":"rel-1"}\n')
+    write(join(root, '40.APP', 'Plugins', 'ExtraApp', 'package.json'), '{}')
+    rmSync(join(root, '40.APP', 'Plugins', 'UDTEST'), { recursive: true, force: true })
+    const next = ensurePortrait(root, { dataRoot, now: new Date('2026-12-03T03:00:00.000Z') })
+    assert(next.portrait!.created_at === first.portrait!.created_at, 'refresh keeps created_at')
+    assert(next.portrait!.updated_at === '2026-12-03T03:00:00.000Z', 'refresh moves updated_at')
+    const names = next.portrait!.app.plugins.map((item) => item.name).sort()
+    assert(names.join(',') === 'ExtraApp', 'plugin list replaced')
+    assert(readFileSync(releases, 'utf8') === '{"release_id":"rel-1"}\n', 'releases untouched')
+
+    rmSync(join(root, '06.CoreServer'), { recursive: true, force: true })
+    rmSync(join(root, '30.Web'), { recursive: true, force: true })
+    rmSync(join(root, '40.APP'), { recursive: true, force: true })
+    const gone = ensurePortrait(root, { dataRoot, now: new Date('2026-12-03T04:00:00.000Z') })
+    assert(!gone.matched, 'roots removed')
+    assert(readPortrait(root, { dataRoot }) === null, 'portrait removed')
+    assert(readFileSync(releases, 'utf8') === '{"release_id":"rel-1"}\n', 'releases survive')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+  }
+}
+
+function testIsolation(): void {
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-data-'))
+  const alpha = mkdtempSync(join(tmpdir(), 'desk-alpha-'))
+  const beta = mkdtempSync(join(tmpdir(), 'desk-beta-'))
+  try {
+    junya(alpha)
+    write(join(beta, '06.CoreServer', 'Plugins', 'Other.Plugin', 'Other.Plugin.csproj'), '<Project />')
+    const a = ensurePortrait(alpha, { dataRoot })
+    const b = ensurePortrait(beta, { dataRoot })
+    assert(a.project_id !== b.project_id, 'different workspaces')
+    assert(readPortrait(alpha, { dataRoot })!.server.plugins[0]!.assembly === 'CI.Server.Plugins.UD.JYDZ', 'alpha stays')
+    assert(readPortrait(beta, { dataRoot })!.web.root_present === false, 'beta has no web')
+    const child = join(alpha, '30.Web')
+    const childResult = ensurePortrait(child, { dataRoot })
+    assert(!childResult.matched, 'child workspace does not inherit')
+    assert(readPortrait(alpha, { dataRoot })!.project_id === a.project_id, 'parent portrait remains')
+  } finally {
+    rmSync(dataRoot, { recursive: true, force: true })
+    rmSync(alpha, { recursive: true, force: true })
+    rmSync(beta, { recursive: true, force: true })
+  }
+}
+
+function testRejectsAndSkipsLinks(): void {
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-data-'))
+  const root = mkdtempSync(join(tmpdir(), 'desk-link-'))
+  const outside = mkdtempSync(join(tmpdir(), 'desk-out-'))
+  try {
+    assertCode(() => ensurePortrait('', { dataRoot }), 'directory_invalid')
+    assertCode(() => ensurePortrait('relative\\project', { dataRoot }), 'directory_invalid')
+    write(join(root, '06.CoreServer', 'Plugins', 'Real.Plugin', 'Real.Plugin.csproj'), '<Project />')
+    write(join(outside, 'Evil', 'package.json'), '{}')
+    const link = join(root, '30.Web', 'Plugins', 'Evil')
+    mkdirSync(join(root, '30.Web', 'Plugins'), { recursive: true })
+    let linked = false
+    try {
+      symlinkSync(join(outside, 'Evil'), link, 'junction')
+      linked = true
+    } catch {
+      linked = false
+    }
+    const saved = ensurePortrait(root, { dataRoot })
+    assert(saved.matched, 'real server plugin still matches')
+    if (linked) {
+      assert(saved.portrait!.web.plugins.length === 0, 'symlink plugin is ignored')
+      assert(!JSON.stringify(saved.portrait).includes('Evil'), 'outside name stays out')
+    }
+  } finally {
+    rmSync(dataRoot, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outside, { recursive: true, force: true })
+  }
+}
+
+function testDeskView(): void {
+  const root = mkdtempSync(join(tmpdir(), 'desk-view-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-view-data-'))
+  try {
+    junya(root)
+    write(
+      join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.Development.json'),
+      '{ "AgileConfig": { "env": "DEV", "secret": "do-not-show", "nodes": "http://10.0.0.8:5001,http://user:pass@10.0.0.9:5001" } }',
+    )
+    write(
+      join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.json'),
+      '{ "DBS": [{ "ConnId": "MainDB", "DBType": 1, "Enabled": true, "Connection": "Server=secret-host;Database=CIMOM;Password=secret-db" }] }',
+    )
+    const projectDir = join(dataRoot, 'projects')
+    const view = projectDeskView(root, {
+      dataRoot,
+      now: new Date('2026-12-03T01:00:00.000Z'),
+      changedFiles: [
+        '06.CoreServer/Plugins/CI.Server.Plugins.UD.JYDZ/Controllers/A.cs',
+        'README.md',
+      ],
+    })
+    assert(view.ok && view.code === 'ok', 'desk shows matched project')
+    assert(view.can_deploy === false, 'deploy stays off')
+    assert(view.status === '可以部署', 'changed plugin can be offered')
+    assert(view.portrait_rows.length === 3, 'portrait has three ends')
+    assert(view.portrait_rows[0]!.plugins === '1 个插件', 'portrait counts plugins')
+    assert(view.basics.some((row) => row.label === '架构' && row.value === '三端插件'), 'basic architecture')
+    assert(view.environments[0]!.name === '开发' && view.environments[0]!.server === '10.0.0.8:5001、10.0.0.9:5001', 'env server')
+    assert(view.databases[0]!.database === 'CIMOM' && view.databases[0]!.kind === 'SQL Server', 'database name')
+    assert(view.deployable.length === 1 && view.deployable[0]!.name === 'CI.Server.Plugins.UD.JYDZ', 'only changed plugin')
+    assert(view.lanes[0]!.plugins[0]!.name === 'CI.Server.Plugins.UD.JYDZ', 'server name')
+    assert(view.lanes[1]!.plugins[0]!.name === 'JYDZ', 'web subapp')
+    assert(view.lanes[2]!.plugins[0]!.detail.includes('dist@UDTEST.zip'), 'app zip')
+    assert(view.lanes[2]!.plugins[0]!.detail.includes('RS@UDTEST'), 'app version type')
+    const packed = JSON.stringify(view)
+    assert(!packed.includes(root), 'desk hides workspace path')
+    assert(!packed.includes('dotnet') && !packed.includes('npm'), 'desk hides commands')
+    assert(!packed.includes('secret-db') && !packed.includes('secret-host') && !packed.includes('do-not-show') && !packed.includes('user:pass'), 'desk hides secrets')
+    const id = view.project_id
+    mkdirSync(join(projectDir, id), { recursive: true })
+    writeFileSync(
+      join(projectDir, id, 'releases.jsonl'),
+      '{"at":"2026-12-03T02:00:00.000Z","ok":true,"log":"secret-log"}\nnot-json\n',
+    )
+    const again = projectDeskView(root, { dataRoot })
+    assert(again.releases.length === 1, 'one release')
+    assert(again.releases[0]!.result === '已部署', 'success label')
+    assert(again.releases[0]!.at === '12月3日 10:00', 'release time is local')
+    assert(!again.releases[0]!.at.includes('T') && !again.releases[0]!.can_open, 'old row is not a package to open')
+    assert(!JSON.stringify(again).includes('secret-log'), 'release log stays out')
+    const plain = mkdtempSync(join(tmpdir(), 'desk-view-plain-'))
+    try {
+      write(join(plain, 'README.md'), 'hello')
+      const none = projectDeskView(plain, { dataRoot })
+      assert(none.code === 'not_matched', 'plain tree')
+      assert(none.status === '这个项目还不能部署', 'plain status')
+      assert(none.lanes.length === 0, 'no lanes')
+    } finally {
+      rmSync(plain, { recursive: true, force: true })
+    }
+    const missing = projectDeskView('', { dataRoot })
+    assert(missing.code === 'directory_invalid', 'empty workspace')
+    assert(missing.status === '当前会话还没有工作区', 'empty status')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+  }
+}
+
+async function testDeployHandoff(): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), 'desk-deploy-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-deploy-data-'))
+  try {
+    junya(root)
+    const changedFiles = ['40.APP/Plugins/UDTEST/src/pages/index.js', 'README.md']
+    let calls = 0
+    const handed = await submitProjectDeploy(root, {
+      dataRoot,
+      now: new Date('2026-12-03T03:00:00.000Z'),
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      handoff: (release) => {
+        calls += 1
+        assert(release.end === 'App' && release.name === 'UDTEST', 'handoff names the plugin')
+        assert(release.files.length === 1 && release.files[0] === changedFiles[0], 'handoff keeps plugin files')
+        assert(!('command' in release), 'handoff has no command')
+        return { ok: false, status: 'failed', result: '不能部署' }
+      },
+    })
+    assert(handed.ok === false && handed.result === '不能部署', 'deploy does not claim success')
+    assert(calls === 1, 'execution is asked once')
+    const view = projectDeskView(root, { dataRoot, changedFiles })
+    assert(view.releases.length === 1, 'one release recorded')
+    assert(view.releases[0]!.result === '打包失败：这一端暂时不能按三端规则打包', 'failure stays on the page')
+    const packed = JSON.stringify(view) + JSON.stringify(handed)
+    assert(!packed.includes(root), 'deploy reply hides the workspace')
+    assert(!packed.includes('dotnet') && !packed.includes('npm'), 'deploy reply hides commands')
+    const missed = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'Server',
+      name: 'CI.Server.Plugins.UD.JYDZ',
+      handoff: () => {
+        throw new Error('should not be called')
+      },
+    })
+    assert(missed.result === '这次还没有改到可部署的插件', 'untouched plugin is not deployed')
+    assert(projectDeskView(root, { dataRoot, changedFiles }).releases.length === 1, 'miss does not add a release')
+    const down = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      handoff: () => {
+        throw new Error('offline')
+      },
+    })
+    assert(down.result === '执行端没有响应', 'offline execution is a failure')
+    const after = projectDeskView(root, { dataRoot, changedFiles })
+    assert(after.releases.length === 2, 'offline attempt is recorded')
+    assert(after.releases[1]!.result === '打包失败：对话写码未响应', 'offline reason is fixed')
+    assert(!JSON.stringify(after).includes('offline'), 'execution error text stays out')
+    let releaseGate: (value: { ok: boolean; status: string; result: string }) => void = () => {}
+    const waiting = submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      handoff: () => new Promise((resolve) => { releaseGate = resolve }),
+    })
+    const busy = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      handoff: () => {
+        throw new Error('second')
+      },
+    })
+    assert(busy.result === '正在部署', 'one deploy at a time')
+    releaseGate({ ok: true, status: 'packaged', result: '已打包' })
+    const finished = await waiting
+    assert(finished.ok === true && finished.result === '已打包' && finished.reason === '已打包，尚未上传', 'package is not an upload')
+    const packedView = projectDeskView(root, { dataRoot, changedFiles })
+    assert(packedView.releases[packedView.releases.length - 1]!.result === '已打包，尚未上传', 'package is recorded')
+    assert(!packedView.releases.some((item) => item.result === '已部署'), 'nothing is marked deployed')
+    const poisoned = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      handoff: () => ({ ok: true, status: 'succeeded', result: 'secret-host' }),
+    })
+    assert(poisoned.result !== '已部署' && poisoned.reason !== '已部署', 'unknown success is not a deploy')
+    const finalView = projectDeskView(root, { dataRoot, changedFiles })
+    assert(!JSON.stringify(finalView).includes('secret-host'), 'execution text stays out of the page')
+    assert(finalView.releases.length === 4, 'busy click writes nothing')
+    assert(finalView.releases[finalView.releases.length - 2]!.target === '开发', 'omitted choice stays on development')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+  }
+}
+
+async function testDeployTarget(): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), 'desk-target-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-target-data-'))
+  try {
+    junya(root)
+    const changedFiles = ['40.APP/Plugins/UDTEST/src/pages/index.js']
+    write(
+      join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.Development.json'),
+      '{ "AgileConfig": { "nodes": "http://10.1.1.1:5001" } }',
+    )
+    const missing = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      target: '正式',
+      handoff: () => { throw new Error('production missing') },
+    })
+    assert(missing.reason === '这个项目没有生产环境', 'production requires a production environment')
+    assert(projectDeskView(root, { dataRoot, changedFiles }).releases.length === 0, 'missing production writes nothing')
+    const junk = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      target: '10.2.2.2:5001',
+      handoff: () => { throw new Error('junk target') },
+    })
+    assert(junk.reason === '不能按这个环境部署', 'only known environments are accepted')
+    assert(!JSON.stringify(junk).includes('10.2.2.2'), 'rejected target is not echoed')
+    write(
+      join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.Production.json'),
+      '{ "AgileConfig": { "nodes": "http://10.2.2.2:5001" } }',
+    )
+    const prod = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      target: '生产',
+      handoff: (release) => {
+        assert(release.target === '正式', 'production switch names the formal environment')
+        assert(!JSON.stringify(release).includes('10.2.2.2') && !JSON.stringify(release).includes('10.1.1.1'), 'handoff has no server address')
+        return { ok: true, status: 'packaged', result: '已打包' }
+      },
+    })
+    assert(prod.reason === '已打包到正式，尚未上传', 'production package is still local')
+    const view = projectDeskView(root, { dataRoot, changedFiles })
+    assert(view.releases[0]!.target === '正式', 'release records the formal environment')
+    assert(view.releases[0]!.plugin === 'App UDTEST', 'release names the plugin')
+    assert(view.releases[0]!.can_open === true, 'a package can be opened')
+    assert(/^rel_[a-f0-9]{16}$/.test(view.releases[0]!.release_id), 'open id stays opaque')
+    assert(/^\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/.test(view.releases[0]!.at), 'release time is local')
+    assert(view.releases[0]!.result === '已打包，尚未上传', 'result stays the package sentence')
+    assert(!JSON.stringify(view.releases).includes('10.2.2.2'), 'release row hides the server')
+    let opened = ''
+    const shown = await openPackagedRelease(root, view.releases[0]!.release_id, {
+      dataRoot,
+      open: async (id) => {
+        opened = id
+        return { ok: true, result: '已打开', path: root }
+      },
+    })
+    assert(shown.result === '已打开' && opened === view.releases[0]!.release_id, 'open uses the release id')
+    assert(!JSON.stringify(shown).includes(root), 'open reply hides the path')
+    const blocked = await openPackagedRelease(root, 'rel_' + 'a'.repeat(16), {
+      dataRoot,
+      open: () => { throw new Error('should not open') },
+    })
+    assert(blocked.result === '安装包暂时打不开', 'unknown package stays closed')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+  }
+}
+
+function testPortraitDoc(): void {
+  const root = mkdtempSync(join(tmpdir(), 'desk-doc-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-doc-data-'))
+  attachPortraitDocLifecycle()
+  try {
+    junya(root)
+    write(
+      join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.Development.json'),
+      '{ "AgileConfig": { "nodes": "http://10.1.1.1:5001", "secret": "do-not-show" } }',
+    )
+    write(
+      join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.json'),
+      '{ "DBS": [{ "ConnId": "MainDB", "DBType": 1, "Enabled": true, "Connection": "Server=secret-host;Database=CIMOM;Password=secret-db" }] }',
+    )
+    const first = ensurePortrait(root, { dataRoot })
+    assert(first.matched && first.portrait, 'portrait is written for the workspace')
+    const file = portraitDocPath(dataRoot, first.project_id)
+    assert(existsSync(file), 'portrait doc stays in the project ledger')
+    const meta = portraitDocMeta(root, { dataRoot })
+    assert(meta.matched && meta.name === '项目画像.html' && meta.project_id === first.project_id, 'meta follows the workspace')
+    const html = portraitDocHtml(root, { dataRoot })
+    assert(html && html.includes('项目画像与打包部署说明'), 'doc title')
+    assert(html!.includes('CI.Server.Plugins.UD.JYDZ') && html!.includes('UDTEST'), 'doc lists plugins')
+    assert(html!.includes('先上 Server') || html!.includes('先 Server'), 'doc states order')
+    assert(html!.includes('已打包，尚未上传'), 'doc explains local package')
+    assert(html!.includes('10.1.1.1:5001') && html!.includes('CIMOM'), 'doc shows safe env facts')
+    assert(!html!.includes('secret-db') && !html!.includes('secret-host') && !html!.includes('do-not-show'), 'doc hides secrets')
+    assert(!html!.includes(root.replace(/\\/g, '/')) && !html!.includes('dotnet build'), 'doc hides path and build command')
+    assert(readFileSync(file, 'utf8').includes('项目画像与打包部署说明'), 'ledger file matches the page')
+    const view = projectDeskView(root, { dataRoot })
+    assert(view.portrait_doc.available && view.portrait_doc.name === '项目画像.html', 'desk exposes the portrait doc')
+    const plain = mkdtempSync(join(tmpdir(), 'desk-doc-plain-'))
+    try {
+      write(join(plain, 'README.md'), 'hello')
+      assert(portraitDocMeta(plain, { dataRoot }).matched === false, 'plain folder has no portrait doc')
+      assert(portraitDocHtml(plain, { dataRoot }) === null, 'plain folder renders nothing')
+    } finally {
+      rmSync(plain, { recursive: true, force: true })
+    }
+  } finally {
+    onPortraitReady(null)
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+  }
+}
+
+async function main(): Promise<void> {
+  testJunyaPortrait()
+  testPartialAndNone()
+  testRefreshKeepsReleases()
+  testIsolation()
+  testRejectsAndSkipsLinks()
+  testDeskView()
+  await testDeployHandoff()
+  await testDeployTarget()
+  testPortraitDoc()
+  console.log('[agent-context project desk] ok')
+}
+
+main()

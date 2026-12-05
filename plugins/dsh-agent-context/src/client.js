@@ -321,6 +321,27 @@ window.__ModuleLoader__.load({
       ])
     }
 
+    function IcoChevronRight() {
+      return h(
+        'svg',
+        {
+          xmlns: 'http://www.w3.org/2000/svg',
+          viewBox: '0 0 24 24',
+          width: 14,
+          height: 14,
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: '2',
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+          focusable: 'false',
+          style: { display: 'block' },
+        },
+        h('path', { d: 'M9 6l6 6-6 6' }),
+      )
+    }
+
     function tile(ico, className) {
       return h('span', { className: 'acx-ico' + (className ? ' ' + className : ''), 'aria-hidden': 'true' }, ico)
     }
@@ -337,7 +358,22 @@ window.__ModuleLoader__.load({
         props.onClick = opts.onClick
         if (opts.disabled) props.disabled = true
       }
-      return h(tag, props, tile(opts.ico, opts.icoClass), h('span', { className: 'acx-item-label' }, opts.label))
+      return h(
+        tag,
+        props,
+        tile(opts.ico, opts.icoClass),
+        h('span', { className: 'acx-item-label' }, opts.label),
+        opts.chevron
+          ? h(
+              'span',
+              {
+                'aria-hidden': 'true',
+                style: { marginLeft: 'auto', color: '#8e8e93', display: 'inline-flex', flex: '0 0 auto' },
+              },
+              opts.chevron,
+            )
+          : null,
+      )
     }
 
     function copyText(text) {
@@ -1689,6 +1725,9 @@ window.__ModuleLoader__.load({
       var momDocsState = useState([])
       var momDocs = momDocsState[0]
       var setMomDocs = momDocsState[1]
+      var portraitOutState = useState(null)
+      var portraitOut = portraitOutState[0]
+      var setPortraitOut = portraitOutState[1]
       var ccReadyState = useState(null)
       var ccReady = ccReadyState[0]
       var setCcReady = ccReadyState[1]
@@ -1864,6 +1903,36 @@ window.__ModuleLoader__.load({
                 })
             } else if (!stopped) {
               setMomDocs([])
+            }
+
+            if (ws) {
+              fetch(
+                'http://127.0.0.1:18794/api/project-desk/portrait-meta?workspace=' +
+                  encodeURIComponent(ws),
+                { cache: 'no-store' },
+              )
+                .then(function (r) {
+                  return r.json()
+                })
+                .then(function (d) {
+                  if (stopped) return
+                  if (d && d.ok && d.matched) {
+                    setPortraitOut({
+                      name: String(d.name || '项目画像.html'),
+                      title: String(d.title || '项目画像'),
+                      href:
+                        'http://127.0.0.1:18794/api/project-desk/portrait-doc?workspace=' +
+                        encodeURIComponent(ws),
+                    })
+                  } else {
+                    setPortraitOut(null)
+                  }
+                })
+                .catch(function () {
+                  if (!stopped) setPortraitOut(null)
+                })
+            } else if (!stopped) {
+              setPortraitOut(null)
             }
           }
 
@@ -2194,6 +2263,14 @@ window.__ModuleLoader__.load({
       })
 
       var outputRows = []
+      if (portraitOut && portraitOut.href) {
+        outputRows.push({
+          name: portraitOut.name || '项目画像.html',
+          kind: 'html',
+          href: portraitOut.href,
+          title: portraitOut.title || '项目画像',
+        })
+      }
       var synced = (latestJob && latestJob.synced_files) || []
       synced.slice(0, 12).forEach(function (p) {
         var name = basename(p)
@@ -2541,6 +2618,15 @@ window.__ModuleLoader__.load({
                 React.Fragment,
                 null,
                 itemRow({
+                  ico: IcoFile(''),
+                  label: '项目管理',
+                  chevron: IcoChevronRight(),
+                  title: '打开当前工作区的项目管理页',
+                  onClick: function () {
+                    openProjectDesk(workspace, sessionId)
+                  },
+                }),
+                itemRow({
                   ico: IcoGit(),
                   label: changeLabel,
                   title:
@@ -2626,7 +2712,7 @@ window.__ModuleLoader__.load({
                   ico: IcoFile(row.kind),
                   icoClass: fileIcoClass(row.kind),
                   label: row.name,
-                  title: row.path || row.name,
+                  title: row.title || row.path || row.name,
                   onClick: row.href
                     ? function () {
                         try {
@@ -2682,12 +2768,402 @@ window.__ModuleLoader__.load({
       )
     }
 
+    var DESK_PANEL = 'agent-context-project-desk'
+    var DESK_API = 'http://127.0.0.1:18794/api/project-desk'
+    var deskBus = { workspace: '', sessionId: '', listeners: [] }
+    var deskRemoves = []
+
+    function setDeskWorkspace(path, sessionId) {
+      deskBus.workspace = String(path || '')
+      deskBus.sessionId = String(sessionId || '')
+      deskBus.listeners.forEach(function (fn) {
+        try { fn() } catch (err) {}
+      })
+    }
+
+    function useDeskWorkspace() {
+      var pair = useState(deskBus.workspace)
+      useEffect(function () {
+        function onChange() { pair[1](deskBus.workspace) }
+        deskBus.listeners.push(onChange)
+        return function () {
+          deskBus.listeners = deskBus.listeners.filter(function (fn) { return fn !== onChange })
+        }
+      }, [])
+      return pair[0]
+    }
+
+    function ensureDeskCss() {
+      if (typeof document === 'undefined') return
+      ;['acx-desk-css', 'acx-desk-css-v2', 'acx-desk-css-v3', 'acx-desk-css-v4', 'acx-desk-css-v5', 'acx-desk-css-v6', 'acx-desk-css-v7'].forEach(function (id) {
+        var prev = document.getElementById(id)
+        if (prev) prev.remove()
+      })
+      if (document.getElementById('acx-desk-css-v8')) return
+      var style = document.createElement('style')
+      style.id = 'acx-desk-css-v8'
+      style.textContent = [
+        '.acx-desk{box-sizing:border-box;height:100%;overflow:auto;padding:0 28px 48px;color:#1f2328;font:inherit;background:#f6f7f9}',
+        'body[data-ds-dark-theme] .acx-desk{color:#e8e8e8;background:#1a1a1a}',
+        '.acx-desk-bar{position:sticky;top:0;z-index:3;display:flex;align-items:flex-start;gap:16px;margin:0 -28px 16px;padding:20px 28px 14px;background:#f6f7f9}',
+        'body[data-ds-dark-theme] .acx-desk-bar{background:#1a1a1a}',
+        '.acx-desk-back{height:32px;padding:0 12px;border:1px solid rgba(31,35,40,.16);border-radius:8px;background:#fff;color:inherit;font:inherit;font-size:13px;cursor:pointer;flex:0 0 auto}',
+        '.acx-desk-back:hover{background:#f3f4f6}',
+        'body[data-ds-dark-theme] .acx-desk-back{background:#2c2c2e;border-color:rgba(255,255,255,.12)}',
+        'body[data-ds-dark-theme] .acx-desk-back:hover{background:#3a3a3c}',
+        '.acx-desk-title{flex:1;min-width:0}',
+        '.acx-desk-title h1{margin:0;font-size:22px;font-weight:600;line-height:1.3}',
+        '.acx-desk-status{margin:4px 0 0;font-size:13px;color:#57606a}',
+        'body[data-ds-dark-theme] .acx-desk-status{color:#a1a1aa}',
+        '.acx-desk-deploy{height:32px;padding:0 16px;border:1px solid rgba(31,35,40,.16);border-radius:8px;background:#fff;color:inherit;font:inherit;font-size:13px;flex:0 0 auto}',
+        '.acx-desk-deploy:disabled{cursor:default;opacity:.5}',
+        '.acx-desk-deploy:not(:disabled){cursor:pointer;background:#185fa5;border-color:#185fa5;color:#fff}',
+        'body[data-ds-dark-theme] .acx-desk-deploy{background:#2c2c2e;border-color:rgba(255,255,255,.12)}',
+        '.acx-desk-card{margin:0 0 14px;background:#fff;border:1px solid rgba(31,35,40,.08);border-radius:12px;overflow:hidden;box-shadow:0 1px 2px rgba(31,35,40,.04)}',
+        'body[data-ds-dark-theme] .acx-desk-card{background:#242426;border-color:rgba(255,255,255,.08);box-shadow:none}',
+        '.acx-desk-card-hd{display:flex;align-items:baseline;gap:10px;padding:12px 16px;border-bottom:1px solid rgba(31,35,40,.06)}',
+        'body[data-ds-dark-theme] .acx-desk-card-hd{border-bottom-color:rgba(255,255,255,.08)}',
+        '.acx-desk-card-hd h2{margin:0;font-size:15px;font-weight:600}',
+        '.acx-desk-count{font-size:12px;color:#6e7781}',
+        '.acx-desk-note{margin-left:auto;font-size:12px;color:#6e7781;text-align:right}',
+        '.acx-desk-table{width:100%;border-collapse:collapse;font-size:13px}',
+        '.acx-desk-cols{table-layout:fixed}',
+        '.acx-desk-cols .acx-c1{width:16%}',
+        '.acx-desk-cols .acx-c2{width:16%}',
+        '.acx-desk-cols .acx-c3{width:22%}',
+        '.acx-desk-cols .acx-c5{width:88px}',
+        '.acx-desk-cols th:last-child,.acx-desk-cols td:last-child{text-align:right}',
+        '.acx-desk-cols td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.acx-desk-cols td:last-child{overflow:visible}',
+        '.acx-desk-table th{text-align:left;font-weight:500;color:#6e7781;background:#f6f8fa;padding:8px 16px;border-bottom:1px solid rgba(31,35,40,.06)}',
+        'body[data-ds-dark-theme] .acx-desk-table th{background:#2c2c2e;color:#a1a1aa;border-bottom-color:rgba(255,255,255,.08)}',
+        '.acx-desk-table td{padding:9px 16px;border-bottom:1px solid rgba(31,35,40,.05);vertical-align:middle}',
+        'body[data-ds-dark-theme] .acx-desk-table td{border-bottom-color:rgba(255,255,255,.06)}',
+        '.acx-desk-table tbody tr:last-child td{border-bottom:0}',
+        '.acx-desk-table tbody tr:hover td{background:rgba(24,95,165,.04)}',
+        'body[data-ds-dark-theme] .acx-desk-table tbody tr:hover td{background:rgba(255,255,255,.04)}',
+        '.acx-desk-empty{padding:14px 16px;color:#6e7781;font-size:13px}',
+        '.acx-desk-loading{margin:0 0 12px;color:#6e7781;font-size:13px}',
+        '.acx-desk-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}',
+        '@media (max-width:860px){.acx-desk-grid{grid-template-columns:1fr}}',
+        '.acx-desk-row-btn{box-sizing:border-box;min-width:52px;height:28px;padding:0 10px;border:1px solid #185fa5;border-radius:8px;background:#185fa5;color:#fff;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}',
+        '.acx-desk-row-btn:hover{background:#134e86}',
+        '.acx-desk-row-btn.is-confirm{background:#9a6700;border-color:#9a6700}',
+        '.acx-desk-row-btn.is-quiet{background:#fff;color:#185fa5}',
+        'body[data-ds-dark-theme] .acx-desk-row-btn.is-quiet{background:#2c2c2e;color:#79b8ff}',
+        '.acx-desk-reason{display:block;margin-top:4px;color:#9a6700;font-size:12px}',
+        '.acx-desk-env-switch{margin-left:auto;display:inline-flex;align-items:center;gap:8px;color:#6e7781;font-size:12px}',
+        '.acx-desk-env-switch .is-current{color:#1f2328;font-weight:600}',
+        'body[data-ds-dark-theme] .acx-desk-env-switch .is-current{color:#f5f5f5}',
+        '.acx-desk-switch{position:relative;width:40px;height:22px;padding:0;border:0;border-radius:999px;background:#d0d7de;cursor:pointer}',
+        '.acx-desk-switch.is-on{background:#185fa5}',
+        '.acx-desk-switch:disabled{opacity:.45;cursor:default}',
+        '.acx-desk-switch-knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s ease}',
+        '.acx-desk-switch.is-on .acx-desk-switch-knob{left:20px}',
+        '.acx-desk-picked td{background:rgba(24,95,165,.08)}',
+        'body[data-ds-dark-theme] .acx-desk-picked td{background:rgba(88,166,255,.14)}',
+      ].join('')
+      document.head.appendChild(style)
+    }
+
+    function closeProjectDesk() {
+      var ctx = deskCtx
+      if (!ctx || !ctx.layout || typeof ctx.layout.selectPanel !== 'function') return
+      try { ctx.layout.selectPanel(null) } catch (errClose) {}
+    }
+
+    function deskTable(headers, rows, paired) {
+      return h('table', { className: paired ? 'acx-desk-table acx-desk-cols' : 'acx-desk-table' },
+        paired ? h('colgroup', null,
+          h('col', { className: 'acx-c1' }),
+          h('col', { className: 'acx-c2' }),
+          h('col', { className: 'acx-c3' }),
+          h('col', { className: 'acx-c4' }),
+          h('col', { className: 'acx-c5' }),
+        ) : null,
+        h('thead', null, h('tr', null, headers.map(function (header) { return h('th', { key: header }, header) }))),
+        h('tbody', null, rows),
+      )
+    }
+
+    function deskCard(title, body, note) {
+      return h('section', { className: 'acx-desk-card' },
+        h('div', { className: 'acx-desk-card-hd' },
+          h('h2', null, title),
+          !note ? null : (typeof note === 'string' ? h('span', { className: 'acx-desk-note' }, note) : note),
+        ),
+        body,
+      )
+    }
+
+    function ProjectDeskPanel() {
+      var workspace = useDeskWorkspace()
+      var state = useState({ loading: false, view: null, error: '' })
+      var viewState = state[0]
+      var setViewState = state[1]
+      var reloadState = useState(0)
+      var reload = reloadState[0]
+      var setReload = reloadState[1]
+      var busyState = useState({})
+      var deployingMap = busyState[0]
+      var setDeployingMap = busyState[1]
+      var envPick = useState(false)
+      var production = envPick[0]
+      var setProduction = envPick[1]
+      var confirmState = useState('')
+      var confirmKey = confirmState[0]
+      var setConfirmKey = confirmState[1]
+      useEffect(function () { setProduction(false) }, [workspace])
+      useEffect(function () {
+        if (!workspace) {
+          setViewState({ loading: false, view: null, error: '' })
+          return undefined
+        }
+        var cancelled = false
+        setViewState({ loading: true, view: null, error: '' })
+        fetch(DESK_API + '?workspace=' + encodeURIComponent(workspace) + '&session_id=' + encodeURIComponent(deskBus.sessionId || ''))
+          .then(function (res) { return res.json() })
+          .then(function (body) {
+            if (!cancelled) setViewState({ loading: false, view: body, error: '' })
+          })
+          .catch(function () {
+            if (!cancelled) setViewState({ loading: false, view: null, error: '项目管理页面暂时打不开' })
+          })
+        return function () { cancelled = true }
+      }, [workspace, reload])
+      var view = viewState.view
+      var notice = useState('')
+      var deployNotice = notice[0]
+      var setDeployNotice = notice[1]
+      var basics = view && Array.isArray(view.basics) ? view.basics : []
+      var portraitRows = view && Array.isArray(view.portrait_rows) ? view.portrait_rows : []
+      var environments = view && Array.isArray(view.environments) ? view.environments : []
+      var databases = view && Array.isArray(view.databases) ? view.databases : []
+      var deployable = view && Array.isArray(view.deployable) ? view.deployable : []
+      var releases = view && Array.isArray(view.releases) ? view.releases : []
+      var formal = production && environments.some(function (item) { return item.name === '正式' })
+      return h('div', { className: 'acx-desk' },
+        h('div', { className: 'acx-desk-bar' },
+          h('button', { type: 'button', className: 'acx-desk-back', onClick: closeProjectDesk }, '返回'),
+          h('div', { className: 'acx-desk-title' },
+            h('h1', null, (view && view.name) || '项目管理'),
+            h('p', { className: 'acx-desk-status' },
+              !workspace ? '当前会话还没有工作区' : (viewState.error || (view && view.status) || ''),
+            ),
+          ),
+          view && view.portrait_doc && view.portrait_doc.available
+            ? h('button', {
+                type: 'button',
+                className: 'acx-desk-back',
+                onClick: function () {
+                  try {
+                    window.open(
+                      DESK_API + '/portrait-doc?workspace=' + encodeURIComponent(workspace || ''),
+                      '_blank',
+                      'noopener,noreferrer',
+                    )
+                  } catch (errOpenDoc) {}
+                },
+              }, '打开项目画像')
+            : null,
+        ),
+        viewState.loading ? h('p', { className: 'acx-desk-loading' }, '正在读取项目') : null,
+        view ? deskCard(
+          '项目画像',
+          portraitRows.length
+            ? deskTable(['端', '插件', '产物', '状态'], portraitRows.map(function (row) {
+                return h('tr', { key: row.end },
+                  h('td', null, row.end),
+                  h('td', null, row.plugins),
+                  h('td', null, row.artifact),
+                  h('td', null, row.state),
+                )
+              }))
+            : h('div', { className: 'acx-desk-empty' }, '还没有项目画像'),
+          basics.filter(function (row) { return row.label === '项目' || row.label === '架构' })
+            .map(function (row) { return row.value })
+            .filter(Boolean)
+            .join(' · '),
+        ) : null,
+        view ? h('div', { className: 'acx-desk-grid' },
+          deskCard('环境', environments.length
+            ? deskTable(['环境', '服务器'], environments.map(function (row) {
+                var picked = (production && environments.some(function (item) { return item.name === '正式' }) ? '正式' : '开发')
+                return h('tr', { key: row.name, className: row.name === picked ? 'acx-desk-picked' : '' },
+                  h('td', null, row.name),
+                  h('td', null, row.server),
+                )
+              }))
+            : h('div', { className: 'acx-desk-empty' }, '还没有登记环境'),
+            (function () {
+              var canProduction = environments.some(function (row) { return row.name === '正式' })
+              var on = production && canProduction
+              return h('div', { className: 'acx-desk-env-switch' },
+                h('span', { className: on ? '' : 'is-current' }, '开发'),
+                h('button', {
+                  type: 'button',
+                  className: 'acx-desk-switch' + (on ? ' is-on' : ''),
+                  role: 'switch',
+                  'aria-checked': on ? 'true' : 'false',
+                  disabled: !canProduction,
+                  onClick: function () {
+                    if (!canProduction) return
+                    setConfirmKey('')
+                    setProduction(function (value) { return !value })
+                  },
+                }, h('span', { className: 'acx-desk-switch-knob' })),
+                h('span', { className: on ? 'is-current' : '' }, '生产'),
+              )
+            })(),
+          ),
+          deskCard('数据库', databases.length
+            ? deskTable(['名称', '类型', '库名'], databases.map(function (row) {
+                return h('tr', { key: row.name }, h('td', null, row.name), h('td', null, row.kind), h('td', null, row.database))
+              }))
+            : h('div', { className: 'acx-desk-empty' }, '还没有登记数据库')),
+        ) : null,
+        view ? deskCard('本次可部署', deployable.length
+          ? h('div', null,
+              deployNotice ? h('div', { className: 'acx-desk-empty' }, deployNotice) : null,
+              deskTable(['端', '插件', '产物', '改动', '操作'], deployable.map(function (row) {
+                return h('tr', { key: row.end + ':' + row.name },
+                  h('td', null, row.end),
+                  h('td', null, row.name),
+                  h('td', null, row.artifact),
+                  h('td', null, String(row.file_count || 0) + ' 个文件'),
+                  h('td', null, (function () {
+                    var key = row.end + ':' + row.name
+                    var rowBusy = !!deployingMap[key]
+                    return h('button', {
+                    type: 'button',
+                    className: 'acx-desk-row-btn' + (formal && confirmKey === key ? ' is-confirm' : ''),
+                    disabled: rowBusy,
+                    onClick: function () {
+                      if (deployingMap[key]) return
+                      if (formal && confirmKey !== key) {
+                        setConfirmKey(key)
+                        setDeployNotice('将为正式环境打包，不会上传到服务器。再点一次确认。')
+                        return
+                      }
+                      setConfirmKey('')
+                      setDeployingMap(function (cur) {
+                        var next = {}
+                        for (var k in cur) if (Object.prototype.hasOwnProperty.call(cur, k)) next[k] = cur[k]
+                        next[key] = true
+                        return next
+                      })
+                      setDeployNotice('')
+                      fetch(DESK_API + '/deploy', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          workspace: workspace,
+                          session_id: deskBus.sessionId || '',
+                          end: row.end,
+                          name: row.name,
+                          target: formal ? '正式' : '开发',
+                          cursor_chat_base: cursorBase(),
+                        }),
+                      })
+                        .then(function (res) { return res.json() })
+                        .then(function (body) {
+                          setDeployNotice(
+                            (body && (body.reason || body.result)) ||
+                              '对话写码未响应：请确认已启用「对话写码」并完全退出客户端再开',
+                          )
+                          setReload(function (n) { return n + 1 })
+                        })
+                        .catch(function () {
+                          setDeployNotice('对话写码未响应：请确认已启用「对话写码」并完全退出客户端再开')
+                        })
+                        .then(function () {
+                          setDeployingMap(function (cur) {
+                            var next = {}
+                            for (var k in cur) {
+                              if (Object.prototype.hasOwnProperty.call(cur, k) && k !== key) next[k] = cur[k]
+                            }
+                            return next
+                          })
+                        })
+                    },
+                  }, rowBusy ? '打包中' : (formal && confirmKey === key ? '确认打包' : '打包'))
+                  })()),
+                )
+              }), true)
+            )
+          : h('div', { className: 'acx-desk-empty' }, '这次还没有改到可部署的插件')) : null,
+        view ? deskCard('发布记录', releases.length
+          ? deskTable(['时间', '环境', '插件', '结果', '操作'], releases.map(function (item, index) {
+              return h('tr', { key: item.release_id || String(index) },
+                h('td', null, item.at || '未记时间'),
+                h('td', null, item.target || '未记录'),
+                h('td', null, item.plugin || '未记录'),
+                h('td', null, item.result || '已记录'),
+                h('td', null, item.can_open ? h('button', {
+                  type: 'button',
+                  className: 'acx-desk-row-btn is-quiet',
+                  onClick: function () {
+                    fetch(DESK_API + '/open', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        workspace: workspace,
+                        release_id: item.release_id || '',
+                        cursor_chat_base: cursorBase(),
+                      }),
+                    })
+                      .then(function (res) { return res.json() })
+                      .then(function (body) {
+                        setDeployNotice(body && body.result === '已打开' ? '已打开' : '安装包暂时打不开')
+                      })
+                      .catch(function () { setDeployNotice('安装包暂时打不开') })
+                  },
+                }, '打开') : null),
+              )
+            }), true)
+          : h('div', { className: 'acx-desk-empty' }, '还没有发布记录')) : null,
+      )
+    }
+
+    function openProjectDesk(path, sessionId) {
+      var ctx = deskCtx
+      if (!ctx || !ctx.layout || typeof ctx.layout.selectPanel !== 'function') return
+      var active = ''
+      try {
+        active = ctx.layout.panelInfo && typeof ctx.layout.panelInfo.getSnapshot === 'function'
+          ? String(ctx.layout.panelInfo.getSnapshot().activePanelId || '')
+          : ''
+      } catch (err) {}
+      if (active === DESK_PANEL) {
+        try { ctx.layout.selectPanel(null) } catch (errClose) {}
+        return
+      }
+      setDeskWorkspace(path, sessionId)
+      try { ctx.layout.selectPanel(DESK_PANEL) } catch (errOpen) {}
+    }
+
+    var deskCtx = null
+
+    function registerProjectDesk(ctx) {
+      deskCtx = ctx
+      ensureDeskCss()
+      ctx.slots.inject('main', function () {
+        var remove = ctx.slots.register({ name: 'main', key: DESK_PANEL }, ProjectDeskPanel)
+        if (typeof remove === 'function') deskRemoves.push(remove)
+      })
+    }
+
     function apply(ctx) {
       if (!ctx || !ctx.slots || typeof ctx.slots.inject !== 'function') {
         console.error('[agent-context] 无 slots，无法注册右侧任务上下文')
         return
       }
       ensureCss()
+      try {
+        registerProjectDesk(ctx)
+      } catch (eDesk) {
+        console.warn('[agent-context] 项目管理页未挂上', eDesk)
+      }
       // 启动清一次历史残留；之后只在卸载时再清，不做周期扫描
       scrubFrameWidthDamage()
       scrubLayoutDamage()
@@ -3046,6 +3522,9 @@ window.__ModuleLoader__.load({
         }, ms)
       })
       return function () {
+        deskRemoves.forEach(function (fn) {
+          try { fn() } catch (eDeskOff) {}
+        })
         try {
           document.removeEventListener('click', onHostToggleClick, true)
           document.removeEventListener('click', onPanelInteraction, true)
