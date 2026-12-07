@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html data-page-node-id="O9H3zBXufa8SAMvGw7zsD3" lang="zh-CN">
+<head data-page-node-id="nfEamAC7A8wAiqwl0EDMxH">
+<script data-page-node-id="Kqa9Q4RAjGMBiJfLx3A5hi" src="/page/page_comm/inject.js"></script>
+<meta data-page-node-id="c86KQGW8g0aKvzu3yf4yBd" charset="UTF-8">
+<meta data-page-node-id="XQryZjTw4hooDZZSV36u3l" content="width=device-width, initial-scale=1" name="viewport">
+<title data-page-node-id="7oMd3DQlEo2KNVIvQIFgar" data-pnid-children="Go2mtAxaxs91Pkg9Ts68NN">骏亚电子 · Server / Web / App 打包与部署流程图（新人版）</title>
+<style data-page-node-id="t7duEteiRNub579VEym1u9" data-pnid-children="YUnKN4RvtsJkBMFO4PrH7l">
+:root{
+  --font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei","PingFang SC","Hiragino Sans GB",Arial,sans-serif;
+  --font-mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+  --color-background-primary:#ffffff;
+  --color-background-secondary:#fafbfc;
+  --color-background-tertiary:#f1f3f5;
+  --color-text-primary:#1f2328;
+  --color-text-secondary:#5f6b7a;
+  --color-text-info:#185fa5;
+  --color-border-tertiary:rgba(31,35,40,.12);
+}
+*{box-sizing:border-box}
+body{margin:0;background:#eef1f5;color:var(--color-text-primary);font-family:var(--font-sans);font-size:14px;line-height:1.7}
+.page{max-width:1080px;margin:0 auto;padding:36px 40px 64px;background:#fff;min-height:100vh}
+header.top{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;border-bottom:2px solid #185fa5;padding-bottom:18px;margin-bottom:22px}
+h1{font-size:25px;font-weight:500;line-height:1.35;margin:0 0 8px}
+.sub{font-size:13px;color:var(--color-text-secondary);margin:0}
+.lead{font-size:14px;margin:14px 0 0;padding:12px 16px;background:#eaf3fb;border-left:3px solid #185fa5;border-radius:0 8px 8px 0}
+.print-btn{flex:0 0 auto;font-family:var(--font-sans);font-size:12px;padding:7px 13px;border:1px solid #b5d4f4;border-radius:8px;background:#e6f1fb;color:#0c447c;cursor:pointer}
+.print-btn:hover{background:#d3e5f8}
+.toc{font-size:13px;background:var(--color-background-secondary);border:1px solid var(--color-border-tertiary);border-radius:10px;padding:12px 18px;margin-bottom:30px}
+.toc b{font-weight:500;margin-right:10px}
+.toc a{color:#185fa5;text-decoration:none;margin-right:18px;white-space:nowrap}
+.toc a:hover{text-decoration:underline}
+section{margin-bottom:38px;scroll-margin-top:16px}
+h2{font-size:19px;font-weight:500;margin:0 0 6px;padding-bottom:8px;border-bottom:1px solid #e3e8ee}
+h3{font-size:15px;font-weight:500;margin:22px 0 8px}
+h2 .num{display:inline-block;font-size:12px;font-weight:400;color:#185fa5;background:#e6f1fb;border-radius:6px;padding:2px 8px;margin-right:10px;vertical-align:2px}
+.desc{font-size:13px;color:var(--color-text-secondary);margin:8px 0 16px}
+.figure{border:1px solid #e3e8ee;border-radius:12px;padding:18px 16px;background:#fff;overflow-x:auto;margin:16px 0 8px}
+.figure svg{display:block;width:100%;max-width:960px;height:auto;margin:0 auto}
+.caption{font-size:12px;color:var(--color-text-secondary);text-align:center;margin:0 0 18px}
+table{width:100%;border-collapse:collapse;font-size:12.5px;margin:12px 0 18px}
+th,td{border:1px solid #e3e8ee;padding:8px 10px;text-align:left;vertical-align:top}
+th{background:#f4f7fa;font-weight:500;color:#0c447c;white-space:nowrap}
+tbody tr:nth-child(even){background:#fafbfc}
+code{font-family:var(--font-mono);font-size:11.5px;color:#185fa5;background:#f1f3f5;padding:1px 5px;border-radius:4px;word-break:break-word}
+.note{font-size:13px;background:#eaf3fb;border-left:3px solid #185fa5;border-radius:0 8px 8px 0;padding:10px 14px;margin:14px 0}
+.warn{font-size:13px;background:#fff7e8;border-left:3px solid #ba7517;border-radius:0 8px 8px 0;padding:10px 14px;margin:14px 0}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0 8px}
+.mini{border:1px solid #e3e8ee;border-radius:10px;padding:12px 14px;background:#fafbfc}
+.mini b{display:block;font-size:13px;font-weight:500;color:#0c447c;margin-bottom:4px}
+.mini span{font-size:12px;color:var(--color-text-secondary)}
+.card{border:1px solid var(--color-border-tertiary);border-radius:12px;background:var(--color-background-secondary);padding:12px 16px;margin-bottom:10px}
+.hd{font-size:14px;font-weight:500;margin:0 0 6px}
+.hd span{font-size:11px;font-weight:400;color:var(--color-text-secondary);margin-left:8px}
+.row{display:flex;gap:10px;padding:5px 0;border-top:1px solid var(--color-border-tertiary)}
+.k{flex:0 0 78px;font-size:12px;color:var(--color-text-secondary)}
+.v{flex:1;min-width:0;font-size:12px;word-break:break-word}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+ol,ul{margin:4px 0;padding-left:20px}
+li{font-size:12.5px;margin:4px 0}
+.tip{font-size:11.5px;color:var(--color-text-secondary);margin-top:8px}
+.chk{list-style:none;padding-left:0}
+.chk li{padding-left:22px;position:relative}
+.chk li:before{content:"";position:absolute;left:2px;top:7px;width:10px;height:10px;border:1px solid #85b7eb;border-radius:2px}
+footer{border-top:1px solid #e3e8ee;padding-top:16px;margin-top:40px;font-size:12px;color:var(--color-text-secondary)}
+footer p{margin:4px 0}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+@media(max-width:820px){.page{padding:24px 18px 48px}.cards{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}header.top{flex-direction:column}}
+@media print{
+  @page{size:A4;margin:12mm}
+  body{background:#fff}
+  .page{max-width:none;padding:0;min-height:0}
+  .no-print{display:none !important}
+  .figure,.card,table,.mini,.note,.warn{break-inside:avoid}
+  h2,h3{break-after:avoid}
+  .figure{border-color:#d3d8de;padding:8px}
+  .figure svg{max-width:100%}
+}
+</style>
+</head>
+<body data-page-node-id="gXE2k1TYS1REZYGO5LJ23B">
+<div data-page-node-id="nR53S61DZVWDilLcA62T8G" class="page">
+
+<header data-page-node-id="tXnn59h38gSZyDu9vEIFbY" class="top">
+  <div data-page-node-id="cYUuljkcWS3y3FusLdMCnY">
+    <h1 data-page-node-id="RIqbntByc4maCy80Mafyqn"><!--pnid:MxQSHiIvg4ufCpjfKdwUVI-->骏亚电子 · Server / Web / App 打包与部署流程图</h1>
+    <p data-page-node-id="cL5T16gTRrNQCi2lfSFVCz" class="sub"><!--pnid:ZbVpuqWuHpmjPeSFrf6hg4-->新人入门版　｜　依据《项目架构说明》整理　｜　2026-12-03</p>
+  </div>
+  <button data-page-node-id="BeTaIaV9OBgdy02Xps4ZDE" class="print-btn no-print" onclick="window.print()"><!--pnid:OBjia7UdDnSQpHVsuumurR-->打印 / 存为 PDF</button>
+</header>
+
+<p data-page-node-id="X9j68AgRm2fCjbDa6gzZXE" class="lead"><!--pnid:VKomOcRQi9m7XpoIjo7VL0-->一句话记住全局：<b data-page-node-id="4oVuKC5C9lWtrjwMZyZlBR"><!--pnid:EKris4kbx2R3zZkPNbyF1z-->后端出接口，Web / App 出页面</b><!--pnid:9d9aVr1RjEnfxVaDcOoN0b-->；三端各自独立打包、独立部署，但 Web 与 App 的页面代码不共用，且都请求同一套 CI.Server 的 <code data-page-node-id="Y8W7mKTpidxBgyz0g0iUDj" data-pnid-children="c5Zp92p6F95VltH3HTdzJ4">/api/...</code><!--pnid:qo9C31WQcET2KrXTWSnTTk--> 接口。</p>
+
+<nav data-page-node-id="kXlUw7HGEpg3fBtNm0BEHi" class="toc no-print">
+  <b data-page-node-id="EIyhysJiyFlh1Rt15IYXHy"><!--pnid:Zb4IKr1OWXzOsMslGVCD8k-->目录</b>
+  <a data-page-node-id="ykw8R7zKdrfBDNBn7XiZ3f" href="#s0"><!--pnid:COuTT4mQu4c4Xbxb0C7NLj-->一分钟速记</a>
+  <a data-page-node-id="pARsFtqmcmDyaO21kPdhWx" href="#s1"><!--pnid:2VI96mQNO2prG5xB1fFaep-->一、三端打包与部署全景</a>
+  <a data-page-node-id="iglVjIK3bDmFZ3xnzvi8vR" href="#s2"><!--pnid:EXSwuGmIErQm55iEY1kh7O-->二、发版顺序判断</a>
+  <a data-page-node-id="4CmiJ7dM2H7tEB2xtXNX8g" href="#s3"><!--pnid:M6qcwYnGo89cvCOZ5EgZGk-->三、新人操作速查卡</a>
+  <a data-page-node-id="H4svQeJNlSByKM4x6JIqOC" href="#s4"><!--pnid:dWvKa5kZ1DTrEvTxnthNNH-->四、附录 · 检查清单与故障速查</a>
+</nav>
+
+<section data-page-node-id="7cCL1oJ0p1YNpf52qhpYD2" id="s0">
+  <h2 data-page-node-id="2gVeyk23ZJHRK8FFkMUQgK"><span data-page-node-id="o2BHC1qwEskMKbxQfnTsyt" class="num"><!--pnid:02asCDxbKnXEL0EH8RzfsA-->速记</span><!--pnid:H5S8LF2dGcKwWpoqLc5hUq-->一分钟看懂，四条铁律</h2>
+  <div data-page-node-id="2AxnvZSJaMrwpzeyjN4k7b" class="cards">
+    <div data-page-node-id="SaUq7qsgixAkRoNpYkW9T4" class="mini"><b data-page-node-id="m1rn6HxD5C2yexKsxoV9tj"><!--pnid:6kvfd0XNSnMuoBWsKljH5C-->1　先分清三端</b><span data-page-node-id="caoOE78USjN12tq70myRkd"><!--pnid:fFUMIz3VYM1PyUfen5zhBQ-->Server 出接口，Web / App 出页面。页面代码不共用，接口尽量共用。</span></div>
+    <div data-page-node-id="R5C7mLaplB8beXm86IibxX" class="mini"><b data-page-node-id="G8zSV1227RQdUETVIyvTYO"><!--pnid:bCXl0Gi6pykDNSM2Wc7Md0-->2　产物形态不同</b><span data-page-node-id="iAgw3bwmou0rSWEefD3vGR"><!--pnid:Aorf11RwUpKrwmSgGoCLpK-->DLL ≠ zip ≠ dist 目录。这是新人第一道坎。</span></div>
+    <div data-page-node-id="ou98EFAiSKHN9t06GkcrPk" class="mini"><b data-page-node-id="yTAWtCAtpwlfQgX85lRdCG"><!--pnid:5DQ0QvuUW75hcfpGkHT1s5-->3　发版有顺序</b><span data-page-node-id="16iBhd2SITuu1xlJ0gAIEt"><!--pnid:wWbZEV2lhhA8FSfIUJlhbr-->有后端变更时先 Server、后前端；只改前端则后端不动。</span></div>
+    <div data-page-node-id="6E6apSZscxZgmgWvysWaIE" class="mini"><b data-page-node-id="3yrYFvDyZwYAT32ycXGVjI"><!--pnid:BgddBpsRaXKLbDgwSDx7Vl-->4　环境要对齐</b><span data-page-node-id="iBaSsaIAfBT15NJjvBTeg6"><!--pnid:gXoiHuRlramAKInaiDdJGo-->前端地址必须指向你正在验证的那台后端；出问题先看 Network 和后端日志。</span></div>
+  </div>
+</section>
+
+<section data-page-node-id="E56KUH0dKtrD5P82L9IlzK" id="s1">
+  <h2 data-page-node-id="C64yJ1KlNHc5uWiGHGvugK"><span data-page-node-id="nwUyQbQSb9bHl2yxaz3sen" class="num"><!--pnid:c9EZpq3zxrsBqynsSD7ooN-->图 1</span><!--pnid:MqVRx6X2Ep2qQIow5zkfYx-->三端打包与部署全景</h2>
+  <p data-page-node-id="APpIxhEI3CqyqbW8A0fgZN" class="desc"><!--pnid:fkw0g8Jds4l9oYKls6l5Fc-->每一列是一条独立流水线，从上往下走五步：<b data-page-node-id="pgqyf8MVOu0s4rWAajQ9TN"><!--pnid:n5zgFgbtZjalygmyyRY7dm-->源码目录 → 打包命令 → 产物 → 部署动作 → 生效验证</b><!--pnid:YrmK1ZtGhIGPJQSR0Jce5k-->。绿色那一行是「产物」，三端完全不同，务必分清。</p>
+
+  <div data-page-node-id="mzbg18HyBqBm3DowsfzqLg" class="figure">
+<svg data-page-node-id="UQpZNTj2eItCe9P9N8auzT" role="img" viewBox="0 0 680 626" width="100%" xmlns="http://www.w3.org/2000/svg">
+<title data-page-node-id="M1GGaWzDIupUmjhk4p4D8h" data-pnid-children="oAflINzbZMTW5Vlzdnl49L">Server、Web、App 三端打包与部署全景流程图</title>
+<desc data-page-node-id="qrWgFIxHti5RAvWgcn2tpE"><!--pnid:Bs30Ddfm57n71GN0mFlSdV-->三条并列泳道分别展示后端插件、浏览器子应用、PDA 插件从源码目录、打包命令、产物形态、部署动作到生效验证的完整流程，底部汇合到同一套后端 API。</desc>
+<defs data-page-node-id="PzPtdhQYhM8AneXjN9bvMe">
+<marker data-page-node-id="MyVV8zzSc7O2nMvoJ48O2o" id="arrow1" markerHeight="6" markerWidth="6" orient="auto-start-reverse" refX="8" refY="5" viewBox="0 0 10 10">
+<path data-page-node-id="vPM8KiEogklgIty27e7jIU" d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+</marker>
+</defs>
+<style data-page-node-id="7Y63O5r2EZ9rjvtJsGPmDj" data-pnid-children="sEd1zrtaBjaAq8C9XNVB1B">
+.h{font:500 14px var(--font-sans);fill:#0C447C}
+.ht{font:500 13px var(--font-sans);fill:#0C447C}
+.hs{font:400 11px var(--font-sans);fill:#185FA5}
+.n{font:500 12px var(--font-sans);fill:#0C447C}
+.s{font:400 11px var(--font-sans);fill:#185FA5}
+.m{font:400 11px var(--font-mono);fill:#185FA5}
+.tn{font:500 12px var(--font-sans);fill:#085041}
+.tg{font:400 11px var(--font-mono);fill:#0F6E56}
+.tgs{font:400 11px var(--font-sans);fill:#0F6E56}
+.ft{font:400 12px var(--font-sans);fill:#444441}
+</style>
+<text data-page-node-id="G9pUVzIK9VwcUCzrJoPsXF" class="h" dominant-baseline="central" x="40" y="48"><!--pnid:yB8eXXe7j1imDjFOgnu72I-->三端打包与部署全景 · 各自独立发版，共用一套后端 API</text>
+<rect data-page-node-id="Qzw9maSgz1FsrWQbth7S8V" fill="#E6F1FB" height="44" rx="10" stroke="#185FA5" stroke-width="0.5" width="190" x="40" y="68"/>
+<text data-page-node-id="LZ9vNKglLH3uorzbvVs2jb" class="ht" dominant-baseline="central" x="52" y="84"><!--pnid:wRiHIMjpvkIQrRIqdhQQH3-->Server · 后端插件</text>
+<text data-page-node-id="5LOG0rn1tzIhhcg2dXS1gZ" class="hs" dominant-baseline="central" x="52" y="101"><!--pnid:Fu3ziivNJCNOuECjBP95JD-->出接口 · 唯一数据源</text>
+<rect data-page-node-id="F64IkmBPaPxL7NLsT41GYY" fill="#E6F1FB" height="44" rx="10" stroke="#185FA5" stroke-width="0.5" width="190" x="245" y="68"/>
+<text data-page-node-id="qTHezqHaEnEGbNBMg4VLti" class="ht" dominant-baseline="central" x="257" y="84"><!--pnid:xGrSdjSV2hd6y7ayIEGHPO-->Web · 浏览器子应用</text>
+<text data-page-node-id="8gFYLvdxNvdG30w4ckJvXb" class="hs" dominant-baseline="central" x="257" y="101"><!--pnid:HRiP7lrMqVqU5s2Ql33GBb-->Vue 2.7 · qiankun</text>
+<rect data-page-node-id="LIoMLXZSHWSTeKhQqF5roy" fill="#E6F1FB" height="44" rx="10" stroke="#185FA5" stroke-width="0.5" width="190" x="450" y="68"/>
+<text data-page-node-id="xqOh2RIFDnBQe8vsDte45k" class="ht" dominant-baseline="central" x="462" y="84"><!--pnid:qVLqNYmpebt238OSZ0OiRg-->App · PDA 插件</text>
+<text data-page-node-id="5uarsFQV1Qok7rVt8iBssr" class="hs" dominant-baseline="central" x="462" y="101"><!--pnid:yFfv9xfyV6TYd05zJIEXuC-->React 17 · umi 2</text>
+
+<rect data-page-node-id="JT5atgeen1hqP4d0yO8pq5" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="40" y="128"/>
+<text data-page-node-id="u6WX4U56rB5nwJ0B5yyPVc" class="n" dominant-baseline="central" x="52" y="144"><!--pnid:rVP75xi5mroufkwHAjrQrI-->1  源码目录</text>
+<text data-page-node-id="q8fCMKgCdSsQVEJkVFcRHq" class="m" dominant-baseline="central" x="52" y="164"><!--pnid:SShLnQGKGc4MWsoDRGDp01-->06.CoreServer/Plugins/…</text>
+<text data-page-node-id="burgOgj4slkmhlHtJWVhiU" class="s" dominant-baseline="central" x="52" y="181"><!--pnid:TVImrpJQXlVMt4iK2sM5Rb-->插件 .csproj（net6.0）</text>
+<rect data-page-node-id="Wy346brRrNJX3JbXb0LsGz" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="245" y="128"/>
+<text data-page-node-id="ukoe8BwnwONiAeoWwOo6q7" class="n" dominant-baseline="central" x="257" y="144"><!--pnid:uJQXQjRnQkMENFbDlD2OZo-->1  源码目录</text>
+<text data-page-node-id="tG1SmpBuzKph6EvqEbgU0M" class="m" dominant-baseline="central" x="257" y="164"><!--pnid:JEMLDBcAuumZHN0i9yDNm0-->30.Web/Plugins/…</text>
+<text data-page-node-id="faLU4hOUHEiioVDumv36bW" class="m" dominant-baseline="central" x="257" y="181"><!--pnid:0RBiSwOjBQGyAD6rBMsY3W-->CI.Web.Plugins.UD.JYDZ</text>
+<rect data-page-node-id="Sv0ja2mQqZmN74T2UVxMGj" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="450" y="128"/>
+<text data-page-node-id="D5aF9RM4EFLtNSSkuQY4b2" class="n" dominant-baseline="central" x="462" y="144"><!--pnid:CUiUiL8O9KgVRVngzgnKKL-->1  源码目录</text>
+<text data-page-node-id="AX3zpSOYF6ZMD7QHro1EwD" class="m" dominant-baseline="central" x="462" y="164"><!--pnid:tfUUr7hSLm8DTGKcPkreaa-->40.APP/Plugins/UDTEST</text>
+<text data-page-node-id="kluy0My3HdYceGvkqYr8K7" class="s" dominant-baseline="central" x="462" y="181"><!--pnid:4v6BO2iqyhyEhyPEpQihn3-->端口写在根目录 .env</text>
+
+<path data-page-node-id="ecmCxWZwcVqEnxSQb8JNzf" d="M135 196 L135 210" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="O90epINo2KXUQlCp9n7o7Q" d="M340 196 L340 210" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="A9oPPuEiFi24M8Glcj53By" d="M545 196 L545 210" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+
+<rect data-page-node-id="xj4S7dhG4eiCgfykCJuftE" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="40" y="212"/>
+<text data-page-node-id="nPDpDVGQ2tWGgOilTMYz8S" class="n" dominant-baseline="central" x="52" y="228"><!--pnid:EttAXOKKoht9NrFdinMKum-->2  打包命令</text>
+<text data-page-node-id="geimmcm4xBLQ4BksWin5Qu" class="m" dominant-baseline="central" x="52" y="248"><!--pnid:GDsHFVsVCZf24V7w6rC2fR-->dotnet build -c Release</text>
+<text data-page-node-id="gTvl4q1BUimB54dGXt18Ze" class="s" dominant-baseline="central" x="52" y="265"><!--pnid:AkrXkE3asYhthf5ATwIvy2-->必要时指定 -p:OutputPath</text>
+<rect data-page-node-id="vlD06PvvW8hF7JS4zVZTg3" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="245" y="212"/>
+<text data-page-node-id="dBjSHS1wfe3BPv3W7DOJFj" class="n" dominant-baseline="central" x="257" y="228"><!--pnid:EmZySgyJzar75qGVzCDXYd-->2  打包命令</text>
+<text data-page-node-id="JH5NEctHRLs1MyScWegB8A" class="s" dominant-baseline="central" x="257" y="248"><!--pnid:aTQmeTIHqk4MQh9xJMpgq1-->npm install（首次）</text>
+<text data-page-node-id="AasOtvctl0KVbskFB4FgI5" class="m" dominant-baseline="central" x="257" y="265"><!--pnid:LgdOIYObOCxi3KJ7AglfK1-->npm run build</text>
+<rect data-page-node-id="ZRpDLanlSJCarcz2makPnN" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="450" y="212"/>
+<text data-page-node-id="ujD8NY79CMnvhkQh1H9eOz" class="n" dominant-baseline="central" x="462" y="228"><!--pnid:nOjb34LqVffBiMnRjWBHCf-->2  打包命令</text>
+<text data-page-node-id="mpVGdtcMTtvMHvH6jidrom" class="m" dominant-baseline="central" x="462" y="248"><!--pnid:rOZ9QBjpZ6xvh6dsebPqwq-->npm i --legacy-peer-deps</text>
+<text data-page-node-id="cm1u6Pzc1xaphR5Dt8bDjW" class="s" dominant-baseline="central" x="462" y="265"><!--pnid:YzFuXY1KE0q1aWyORZUlP6-->npm run build（自动 zip）</text>
+
+<path data-page-node-id="wvOxaOdKB80uTTndWOYjcY" d="M135 280 L135 294" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="MxB9beFn2rGgKrF047fCfn" d="M340 280 L340 294" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="su26simXJOIhsJm5r3aMNB" d="M545 280 L545 294" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+
+<rect data-page-node-id="tXo4y8PGo4ywfhN3Vp19ph" fill="#E1F5EE" height="66" rx="8" stroke="#0F6E56" stroke-width="0.5" width="190" x="40" y="296"/>
+<text data-page-node-id="H3mjLKCoJzOVHys7WjOC83" class="tn" dominant-baseline="central" x="52" y="312"><!--pnid:EsLMngRtmfs8Su0tS3Y67l-->3  产物：DLL</text>
+<text data-page-node-id="BMorQFQgZe2CjSvTuVKQjV" class="tg" dominant-baseline="central" x="52" y="332"><!--pnid:fIfR8TmwbW9D9nLYZ8zPXf-->CI.Server.Plugins.*.dll</text>
+<text data-page-node-id="POQo8DKtgHvkYdtQIReTGO" class="tgs" dominant-baseline="central" x="52" y="349"><!--pnid:wFzq1N77lfSBFXhB5hy7eN-->+ .xml / 依赖 DLL</text>
+<rect data-page-node-id="YG2hAQaXsMBsRZuLS27KFe" fill="#E1F5EE" height="66" rx="8" stroke="#0F6E56" stroke-width="0.5" width="190" x="245" y="296"/>
+<text data-page-node-id="0n0IaNe9A5n0TJ0Z6o5Le3" class="tn" dominant-baseline="central" x="257" y="312"><!--pnid:EXVuWcWdCr65omz6VEB9Zy-->3  产物：dist 目录</text>
+<text data-page-node-id="dfiOIdMmv6UkKETFKPjATA" class="tg" dominant-baseline="central" x="257" y="332"><!--pnid:XP8b9pS32uqbV0RByddMLN-->dist/（js css img）</text>
+<text data-page-node-id="BDj4aceskbsRWLCrQltgA2" class="tg" dominant-baseline="central" x="257" y="349"><!--pnid:USuk4ruXb4ZeUzHsK3cGGg-->publicPath=/subapp/JYDZ</text>
+<rect data-page-node-id="5g7oFL7sa93mNkDM96uaL8" fill="#E1F5EE" height="66" rx="8" stroke="#0F6E56" stroke-width="0.5" width="190" x="450" y="296"/>
+<text data-page-node-id="YJjSA2j6boxMmS77JAphLV" class="tn" dominant-baseline="central" x="462" y="312"><!--pnid:h0DhYqdp2KisDirLyMl0cv-->3  产物：zip + 版本类型</text>
+<text data-page-node-id="zUgDDkZ5ZrqZ4BziSERC8Z" class="tg" dominant-baseline="central" x="462" y="332"><!--pnid:1b0cMqX4h5D7BuWy4Wu97k-->dist@UDTEST.zip</text>
+<text data-page-node-id="u3aJia9uedigynvHR0BJkF" class="tg" dominant-baseline="central" x="462" y="349"><!--pnid:r8vWZ2wjcWMWPwmpPjTo3n-->RS@UDTEST</text>
+
+<path data-page-node-id="KtJdgLldQZ2RqxL8tLH88P" d="M135 364 L135 378" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="BPoVBCxwvq4rUR3t6VmcrL" d="M340 364 L340 378" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="l0rauY5BRvI5CQBLXSyZxf" d="M545 364 L545 378" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+
+<rect data-page-node-id="VhTGhWmNuBEPa7zbeaTyUz" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="40" y="380"/>
+<text data-page-node-id="UeG5qVEEoV7THC0V28CfRT" class="n" dominant-baseline="central" x="52" y="396"><!--pnid:GbK0jzA9SxMUGttPPP7q2T-->4  部署动作</text>
+<text data-page-node-id="HX37w96tytMD49TZnz3NKI" class="s" dominant-baseline="central" x="52" y="416"><!--pnid:qBGZTy1aYKhrg49dnFIOTg-->停服务 → 备份 → 覆盖</text>
+<text data-page-node-id="VsnsZyxi6DtJxayO8JY3Au" class="s" dominant-baseline="central" x="52" y="433"><!--pnid:iiBm51n7ErujDeVR71CeV9-->宿主 Plugins/ 同名文件</text>
+<rect data-page-node-id="YpAJgCp529zWW6Sjcl05lR" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="245" y="380"/>
+<text data-page-node-id="NfxRbKYvgIFAsyhFFYNDfH" class="n" dominant-baseline="central" x="257" y="396"><!--pnid:gXrmMlaq3XlwPAVvuEQlnF-->4  部署动作</text>
+<text data-page-node-id="OJCsLyd6lHkEW8qbAl5jrg" class="s" dominant-baseline="central" x="257" y="416"><!--pnid:Gh52nPlSkmoAqCdEwnI84C-->整目录发布到 Web 宿主</text>
+<text data-page-node-id="vz5VyNbaH0W3xgoRUgLKhT" class="m" dominant-baseline="central" x="257" y="433"><!--pnid:bYIbPHmLqhoPTofhAxk4DY-->/subapp/JYDZ/</text>
+<rect data-page-node-id="STxlh6cLqm04yPotrh7njy" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="450" y="380"/>
+<text data-page-node-id="XiIiPDnVQjf13b6pru2Hhy" class="n" dominant-baseline="central" x="462" y="396"><!--pnid:jzV868JLMZbOirURVam1RV-->4  部署动作</text>
+<text data-page-node-id="tqvdrPUWpcjc9Q1ZlsxurH" class="s" dominant-baseline="central" x="462" y="416"><!--pnid:fG86i3zOkDPRqNsuqFxs05-->资源升级功能上传 zip</text>
+<text data-page-node-id="ZyTpENzq6qVFoQH9bUo4mD" class="s" dominant-baseline="central" x="462" y="433"><!--pnid:IQoZgo5ov3VHzePYTiZBLt-->填 RS@UDTEST，版本 +1</text>
+
+<path data-page-node-id="EwvYTaObIaXK17pQk2Aidy" d="M135 448 L135 462" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="hTmJzj82B4snINqEwG3ucr" d="M340 448 L340 462" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="5N45vStyfcMChLT9ihqNQE" d="M545 448 L545 462" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+
+<rect data-page-node-id="V1JozFZv49yhYihuSpsUfN" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="40" y="464"/>
+<text data-page-node-id="byq9DF0MAqnc4NNf7JhJ7J" class="n" dominant-baseline="central" x="52" y="480"><!--pnid:aiGzgeoa8V0hqJQjgRcjhS-->5  生效验证</text>
+<text data-page-node-id="X32AtBxIfrR3iPmNExtPK9" class="s" dominant-baseline="central" x="52" y="500"><!--pnid:1psetWIV3JmmlZP1EvuhH7-->重启 CI.Server</text>
+<text data-page-node-id="YEUtcHUkeKy7peSalSaDMH" class="s" dominant-baseline="central" x="52" y="517"><!--pnid:F0FdMfCcAa3Ai8fKwmrRNJ-->Swagger 直调 /api/…</text>
+<rect data-page-node-id="IGu08dlpCh0SeOCQjW4Py7" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="245" y="464"/>
+<text data-page-node-id="0fqwiqZkyYc7qf9jAAYUX8" class="n" dominant-baseline="central" x="257" y="480"><!--pnid:fid7mjbLYoHDQN3qninosK-->5  生效验证</text>
+<text data-page-node-id="tq0088gx5rvWwG4mpMW5fd" class="s" dominant-baseline="central" x="257" y="500"><!--pnid:LTfcT3gay5N3Ctgcp5TfgK-->qiankun 主应用加载</text>
+<text data-page-node-id="UcQhgae2MVpFPNk2YGPW4N" class="m" dominant-baseline="central" x="257" y="517"><!--pnid:mATAgFOuQpN4hZnAiDrd0b-->/#/EmployeeWorkHour</text>
+<rect data-page-node-id="RC52NPshLShUnlO5gswAOX" fill="#FFFFFF" height="66" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="190" x="450" y="464"/>
+<text data-page-node-id="RhCvjgeGKjzWIusY6TVJHD" class="n" dominant-baseline="central" x="462" y="480"><!--pnid:OJK5BzK3btgCDln8seTG7w-->5  生效验证</text>
+<text data-page-node-id="0kTiHDWRTmPoETWJGXlpZM" class="s" dominant-baseline="central" x="462" y="500"><!--pnid:U8F4uCMOKW15fcc4H3GXd8-->PDA 壳按版本类型下载</text>
+<text data-page-node-id="pmdXOE7D1pUHPAZIjabJ5P" class="m" dominant-baseline="central" x="462" y="517"><!--pnid:DWzIMIFqUQ6hU4IDRIpK9B-->?/App/EmployeeWorkHour</text>
+
+<path data-page-node-id="ePd7ZhmppYF1FgCFAT5kFS" d="M135 534 L135 552" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="f2Zh1e2G8zei4Sz4Ne2n3t" d="M340 534 L340 552" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="wQDVSX39DA2daMYtRdFa1s" d="M545 534 L545 552" fill="none" marker-end="url(#arrow1)" stroke="#888780" stroke-width="1.5"/>
+<rect data-page-node-id="eY02XeBsizqpcyBwzEkHLP" fill="#F1EFE8" height="30" rx="8" stroke="#D3D1C7" stroke-width="0.5" width="600" x="40" y="556"/>
+<text data-page-node-id="Fu8nDA0fmnD8kpgRuiRDfh" class="ft" dominant-baseline="central" text-anchor="middle" x="340" y="571"><!--pnid:5t3nAhYKwW2DEIFaRgkJjA-->共同终点：Web 与 App 的页面代码不共用，但都请求同一套 CI.Server 的 /api/… 接口</text>
+</svg>
+  </div>
+  <p data-page-node-id="3F19hI1bMycwt5l7BqR98J" class="caption"><!--pnid:DqbkxE7jUu4xYwHf3KAMKI-->图 1　三端并行流水线 · 绿色节点为各自产物</p>
+
+  <h3 data-page-node-id="5otwwo5ubBcRyR82miIMDG"><!--pnid:bkZ9mbGeOUe5MdHbH7ZWfR-->三端打包部署对照表</h3>
+  <table data-page-node-id="ksvVjcPSGveqae48rbq4wg">
+    <thead data-page-node-id="IUg0v14oCT52hthA2MuSUG"><tr data-page-node-id="Q3d1edMzqOmNavg0N4cmfv"><th data-page-node-id="L8ESiDynlWEssKzQdCCa2X"><!--pnid:RCwvnLiGMZEgaeCbikiiEM-->项目</th><th data-page-node-id="CCCSYvKPR4v0c8K3CloaI3"><!--pnid:ydUOdN4AYcR9BRqMvqqYiX-->打包命令</th><th data-page-node-id="0lKeHpF4hbybkJNbMWwW5A"><!--pnid:Ai5BXytlgqMUTLHqleK4Uc-->产物</th><th data-page-node-id="DFEt7mcWCpQ9MGKKXlAA1t"><!--pnid:tloISawhpj0OukEi6r2Cct-->部署到哪</th><th data-page-node-id="1GbgyL5mC43H4j8AE3VusY"><!--pnid:prDtLfcWOJf02aeWUeL6tR-->关键标识</th><th data-page-node-id="kpZIESrJY4n9sUhQpjB4kb"><!--pnid:Nj4YNBpf1DTAlmNZK46Mgu-->页面路由风格</th></tr></thead>
+    <tbody data-page-node-id="VgcKXZjGvbNRKV14xOKfAM">
+      <tr data-page-node-id="RZgXMqPlbuuUq9O7A8GNw4"><td data-page-node-id="bFjZfenvuirVUPEI7MMigy"><b data-page-node-id="3p3twYgsAcwTeDYpVtQVmT"><!--pnid:BrhBOFPUhMeGRiLFNRv4xp-->Server</b></td><td data-page-node-id="PHhS9Hd01xlKmm7u5iLJng"><code data-page-node-id="8d2DT81UHa3alWh1TaUFBh" data-pnid-children="e7ahqrWVnCGzGot9ZMXmpx">dotnet build -c Release</code></td><td data-page-node-id="eXZaH1IRAEWhdaEh7BMOUh"><code data-page-node-id="iXMxUTNz5FpjQflRYNULyX" data-pnid-children="xgTBjJqfxnL1LCyG5B0WiT">*.dll</code><!--pnid:CiBaN1gTU1R154hcKNwokZ-->（+ .xml、依赖 DLL）</td><td data-page-node-id="Eo2sUjiZqKUJ8IObrBQmro"><!--pnid:shRVdwIek0GBNLY6fIMz2U-->覆盖宿主 <code data-page-node-id="JibEcTHNRPYXJAsT3qqG8F" data-pnid-children="LrFYmLt9wXQ82reyDCWvCm">Plugins/</code><!--pnid:Z5BKj0C3s4EqKcXznmrY4S-->，需停服 / 重启</td><td data-page-node-id="YpZFIJghF6AzczALQteP78"><!--pnid:NBBeIi4uzAzko0b8GwhBNx-->插件程序集名</td><td data-page-node-id="Kwhb5uLPjz5AFYWCMpPKTE"><!--pnid:PR6B84fw8ugfKDFXkTsBHt-->REST <code data-page-node-id="qs8ggTif8aZHmLS9FjMrSy" data-pnid-children="qDAhGykGIzcbzMXvG00jAR">/api/...</code></td></tr>
+      <tr data-page-node-id="Usn1vA6Be4i1TPbCh580p4"><td data-page-node-id="p4sWmQobFyUvpGtdNmJAVK"><b data-page-node-id="vKTmLuQ4YDspo0OziNVkDt"><!--pnid:V2eLZnO0yVqPo0gNc7lsEd-->Web</b></td><td data-page-node-id="H38nOuwkcY6r7gXv3rI1nU"><code data-page-node-id="ebweaQwsOrWSFpJFRifJ8I" data-pnid-children="WB69H57x2otfiVqqQYuW1S">npm run build</code></td><td data-page-node-id="CLNsb0qxp8Nb4lPN3L9s3d"><code data-page-node-id="I6OPF7DaTPOiEgHpVeUvpg" data-pnid-children="jiaFOyg1JQZAdfNQKpKZ3Q">dist/</code><!--pnid:h5lid2ysSGLaedQJTXftnY--> 静态<b data-page-node-id="0PBgVRxgiGUE8gUSMsXDR2"><!--pnid:Tvom7YOviqWLy97Ujm2WFa-->目录</b></td><td data-page-node-id="Q35SB4On9gcVySwXjqoUjP"><!--pnid:s0DqyjlisIxXk9YlYCsPe6-->Web 宿主 <code data-page-node-id="qS8ka7Y7bmqUB2rsX4Mg4a" data-pnid-children="2wdVMXjGl0ksMLwFrUAV1p">/subapp/JYDZ/</code></td><td data-page-node-id="bkJymomjPgTHnpNuESeigc"><!--pnid:H0kW2jDnbxJ8aDWioTwjOw-->子应用名 <code data-page-node-id="s8bPvveNazD7AgSh7eCWJR" data-pnid-children="0EvXXRKnNV2nySKuTPwyK9">JYDZ</code><!--pnid:jbTED02Xmh9kMykYDgJIH9-->（UMD 库名）</td><td data-page-node-id="mJYtmPjDoKZ050LLTvlJl0"><!--pnid:GX7n4Ze6cYTxYOColAyr8u-->Hash <code data-page-node-id="ZJ610fa6XUBBroWAqNek8D" data-pnid-children="55x5ZERd4MYvn9SeoGYHvX">/#/EmployeeWorkHour</code></td></tr>
+      <tr data-page-node-id="tL2AGY2PgNg32pLU6JDHZo"><td data-page-node-id="YgXu6QsLeVPPozgtUcIeAk"><b data-page-node-id="hiJQHw0Gxrr52ZOBeIoPZT"><!--pnid:GjdT9hmm35UfmVyQg4c8bY-->App</b></td><td data-page-node-id="QKWaAKtbXyLOYmvJSXFPBv"><code data-page-node-id="Kf9Pro5NQG6gaT3BgnFsiP" data-pnid-children="Sj9IT4Knksg265gQkYREew">npm run build</code><!--pnid:GRkGJ80K98c3SxoECDcCEY-->（自动打 zip）</td><td data-page-node-id="F9n5dcAjyw6vyMDk6WhdGd"><code data-page-node-id="jfITIShBxfZoZMZaFj6n1g" data-pnid-children="e65GA3p3YaBdyOgOLkxCed">dist@UDTEST.zip</code></td><td data-page-node-id="Mhfy2SgLjBy0uLvq5OBRUx"><!--pnid:NzGNJIaPyp0BB0htDajgkq-->客户端 / APP 资源升级功能上传</td><td data-page-node-id="ZG91EOW6dXkYEXFft13GHO"><!--pnid:wyh90PvVrvar8VMc4R9IyD-->版本类型 <code data-page-node-id="bEBQ0g8qvu06OLD1FYpIXV" data-pnid-children="T3KEz5e0ZtRbRSkWTQIfPD">RS@UDTEST</code><!--pnid:Fzkt6mjPTmNExUcqy9H9Jg-->，版本号递增</td><td data-page-node-id="SC1LcHVYdVc1JIMBVk6l98"><!--pnid:6FKo2s6GZOkwE8LdGOOYLC-->查询串 <code data-page-node-id="9nDevLqRSVLFMURM3eF1Cd" data-pnid-children="P7etzP6dIxzIiTAyyFUe4t">?/App/EmployeeWorkHour</code></td></tr>
+    </tbody>
+  </table>
+  <div data-page-node-id="MXNFuDxq9y7m1X9WDoTRRF" class="note"><b data-page-node-id="Y9aaZJcbagVdBER6MGDRvS"><!--pnid:yfSmoN4At5ewkSYOgmaxGC-->App 产物命名有硬规律：</b><code data-page-node-id="G4IrEjLVZxxSt2qDxVvfv5" data-pnid-children="wEVaqINMwc0qkQjd68HOVh">dist@{名}.zip → RS@{名}</code><!--pnid:k1okjPJByxwJsJCAXNjLoe-->（如 <code data-page-node-id="tfq5U84x8zC0RfcpCJo9oX" data-pnid-children="mmSNgVEClFpxKagcUur1jg">dist@JYDZ.zip → RS@JYDZ</code><!--pnid:dDr1gwBgKdvZEu9qQ8QmlI-->、<code data-page-node-id="yxIwSFB0M8EUrASvlPB53g" data-pnid-children="nM4E6j6siPR9kQJZWVgMBc">dist@StandApp.zip → RS@StandApp</code><!--pnid:pyAfxH0eWIBIjaVHQUmWVX-->）。zip 文件名与版本类型两处必须一致，且版本号要递增，否则 PDA 壳下载不到资源。</div>
+  <div data-page-node-id="VUgwIEu8YBEm7zCdEYIp1P" class="warn"><b data-page-node-id="1Fxj1ncxLcZhlee7NxfeHq"><!--pnid:CG4R0KH03h6gCnqHR0Ukcd-->路由风格别混：</b><!--pnid:EFJizLUIaoYGwP5Fevw1EA-->Web 是 hash 路由 <code data-page-node-id="gNiFwi9jtbMpV5GcZH4Uxd" data-pnid-children="I352Q55G0c56N7PymmmA8y">/#/页面名</code><!--pnid:yGYlUp244uTY4es9ffF8I4-->，App 是 umi 老项目约定的查询串 <code data-page-node-id="mLXATIyM4F4U4204V3A6Be" data-pnid-children="DoSKDCRIBIz3f8TYWW542F">?/App/页面名</code><!--pnid:VZBoIm1KLTmyUIWrtpTzao-->，Server 是 REST <code data-page-node-id="wPng65Vlm1qLVNlFk3eAhs" data-pnid-children="fMcjCICQcOHfWQdJXeSdC2">/api/...</code><!--pnid:grrU5lsfh8F6ubi8YIfz5I-->。把 App 页面写成 hash 路由是最常见的白屏原因之一。</div>
+</section>
+
+<section data-page-node-id="kF9gxpUdVAq7NqkLnLXfVk" id="s2">
+  <h2 data-page-node-id="lHHap9qXAX7Eyfuks5pbmX"><span data-page-node-id="x44uiIsKSMTrCvUu1rR0mD" class="num"><!--pnid:tEdpMVAHHcj6qaHEsd2RsS-->图 2</span><!--pnid:wWjVwdI5MXWDfg6x4o2KOb-->发版顺序判断与验证</h2>
+  <p data-page-node-id="HmGJcepHcdOB4Ffo5AmwrW" class="desc"><!--pnid:vwIW9WxWhf0Jp3BmEuzeQe-->光知道「各自怎么发」还不够，真正让新人翻车的是发版顺序。每次发版前先回答一个问题：<b data-page-node-id="AKMiyPvYZh0mC8R1YxXNw5"><!--pnid:JOx7kfjOE95UjoYk4GXAkf-->这次改动是否涉及后端接口？</b></p>
+
+  <div data-page-node-id="plEhkxD4YXcNMT7QJuO4FX" class="figure">
+<svg data-page-node-id="wnqvnTfD7C7ZCq32oBc0DR" role="img" viewBox="0 0 680 598" width="100%" xmlns="http://www.w3.org/2000/svg">
+<title data-page-node-id="siOZ5EYcFFhr7SgIivtFIv" data-pnid-children="Mfh1UTbX7DSpAb38mYXDl9">发版顺序判断与验证流程图</title>
+<desc data-page-node-id="gTpk1dZW1bB2ftggEYWPAK"><!--pnid:pX6upOcRGsk2P9WN8C3Jcd-->从改动完成开始，判断是否涉及后端接口，分为只发前端的情况 A 和需先发后端的情况 B，两条分支最终汇合到真实页面主流程验证。</desc>
+<defs data-page-node-id="IMKpSFndPD36RVv9kC8rfq">
+<marker data-page-node-id="eSwy4YpUdtS5Tb0czOODnS" id="arrow2" markerHeight="6" markerWidth="6" orient="auto-start-reverse" refX="8" refY="5" viewBox="0 0 10 10">
+<path data-page-node-id="QW3IvKwnB7QfO80iYjmVBT" d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"/>
+</marker>
+</defs>
+<style data-page-node-id="ZzE1KiBYGlhSVd7lDaUUtB" data-pnid-children="6R0KHqJzlzUkoi0aNJHXsm">
+.q{font:500 14px var(--font-sans);fill:#0C447C}
+.lab{font:400 11px var(--font-sans);fill:#5F5E5A}
+.bh{font:500 13px var(--font-sans);fill:#0C447C}
+.bn{font:500 12px var(--font-sans);fill:#0C447C}
+.bs{font:400 11px var(--font-sans);fill:#185FA5}
+.ah{font:500 13px var(--font-sans);fill:#633806}
+.an{font:500 12px var(--font-sans);fill:#633806}
+.as{font:400 11px var(--font-sans);fill:#854F0B}
+.en{font:500 13px var(--font-sans);fill:#0C447C}
+.es{font:400 11px var(--font-sans);fill:#185FA5}
+</style>
+<rect data-page-node-id="oMDXW3dO6euw2jcaDPLTEs" fill="#E6F1FB" height="44" rx="8" stroke="#185FA5" stroke-width="0.5" width="200" x="240" y="40"/>
+<text data-page-node-id="BhyEkAClSPhEwcIEIVVw16" class="q" dominant-baseline="central" text-anchor="middle" x="340" y="62"><!--pnid:fJ0L1XPRTtY3URqYYKInv5-->改动完成，准备发版</text>
+<path data-page-node-id="5DuG1gZWpoUeuS58VoIwFp" d="M340 86 L340 104" fill="none" marker-end="url(#arrow2)" stroke="#888780" stroke-width="1.5"/>
+<rect data-page-node-id="YPupr3JxExvP0MjhrihG5i" fill="#E6F1FB" height="48" rx="8" stroke="#185FA5" stroke-width="0.5" width="260" x="210" y="108"/>
+<text data-page-node-id="da5PV0Ys9SPTDOMxVfrFXH" class="bh" dominant-baseline="central" text-anchor="middle" x="340" y="132"><!--pnid:fiugyLh0G69dasW9IJNQXN-->这次改动是否涉及后端接口？</text>
+<path data-page-node-id="0L6nefJPoEdnDctkfstrSc" d="M340 158 L340 172 L175 172 L175 182" fill="none" marker-end="url(#arrow2)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="4zkebWFVVoVqsTlSrvHR7c" d="M340 158 L340 172 L505 172 L505 182" fill="none" marker-end="url(#arrow2)" stroke="#888780" stroke-width="1.5"/>
+<text data-page-node-id="hJlXEXe8wyoiZ2qFVYRXyB" class="lab" dominant-baseline="central" text-anchor="middle" x="230" y="166"><!--pnid:sfSw8FsHVMYpL6RTf9jn0c-->否 · 接口不变</text>
+<text data-page-node-id="YKOfATBj7fVOCAUDtITtYZ" class="lab" dominant-baseline="central" text-anchor="middle" x="450" y="166"><!--pnid:zJyjdz0RDw9hgdzIyxpkUi-->是 · 新增或改接口</text>
+
+<rect data-page-node-id="cSpyCljGFfzvng2Z9soztr" fill="#FFFFFF" height="30" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="270" x="40" y="184"/>
+<text data-page-node-id="ckXpEjRsNPnW77c8JlP8gB" class="bh" dominant-baseline="central" text-anchor="middle" x="175" y="199"><!--pnid:FcOGmE5XMYCWu9SIgA3ITj-->情况 A · 只改了前端页面</text>
+<rect data-page-node-id="Sogisz1qrDUIyxJNDEYziz" fill="#FAEEDA" height="30" rx="8" stroke="#BA7517" stroke-width="0.5" width="270" x="370" y="184"/>
+<text data-page-node-id="aU8bTWYEDuxf6BJaA4QKl2" class="ah" dominant-baseline="central" text-anchor="middle" x="505" y="199"><!--pnid:igzhTsvpkj8H6kaWaXVTsn-->情况 B · 后端有变更</text>
+
+<rect data-page-node-id="qhe7YPWOCq1XnWVeTTWZp0" fill="#FFFFFF" height="52" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="270" x="40" y="226"/>
+<text data-page-node-id="EVZtNATBD287DsqMJG2scy" class="bn" dominant-baseline="central" x="54" y="244"><!--pnid:FQFEjb3qEj2NAsz6bd9Hh8-->1  只发前端产物</text>
+<text data-page-node-id="1g7FnJEWYzGN3uBTNYwffC" class="bs" dominant-baseline="central" x="54" y="263"><!--pnid:hsbI3PmpzV2aPkrUKWmbJR-->Web 的 dist/ 或 App 的 zip</text>
+<rect data-page-node-id="uW2XiH0PrtgfUjWQnmJgZm" fill="#FAEEDA" height="52" rx="8" stroke="#BA7517" stroke-width="0.5" width="270" x="370" y="226"/>
+<text data-page-node-id="1TzdxP9dSALFsQTzwpdz2f" class="an" dominant-baseline="central" x="384" y="244"><!--pnid:ZWFKsxIvUP3g3sHpuPYAeo-->1  先部署 Server DLL</text>
+<text data-page-node-id="dS775vMU7MDI9s2lPl6NDe" class="as" dominant-baseline="central" x="384" y="263"><!--pnid:8x3G5TkTUFIK0wsYqsJGNM-->覆盖宿主 Plugins，并执行新表 SQL</text>
+<path data-page-node-id="0RS1WbDr6mS4HsOHgXHmmR" d="M175 280 L175 292" fill="none" marker-end="url(#arrow2)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="H4E32yCnc5WN9UR9gpgmsw" d="M505 280 L505 292" fill="none" marker-end="url(#arrow2)" stroke="#888780" stroke-width="1.5"/>
+
+<rect data-page-node-id="SxmOMz2WYHnfBbf8fyGtTv" fill="#FFFFFF" height="52" rx="8" stroke="#B5D4F4" stroke-width="0.5" width="270" x="40" y="294"/>
+<text data-page-node-id="eFzSeOxMDSgbhoEbFfPiRu" class="bn" dominant-baseline="central" x="54" y="312"><!--pnid:hLd1ZaXuhuimO2h8bJJxBA-->2  后端完全不用动</text>
+<text data-page-node-id="1QZuQt1CcnUgKNsXvbtIaB" class="bs" dominant-baseline="central" x="54" y="331"><!--pnid:6r3rSdsKF8rOEBB7V3u0Co-->直接进入收尾验证</text>
+<rect data-page-node-id="IkZRcgVpq829zaoJJYGvLw" fill="#FAEEDA" height="52" rx="8" stroke="#BA7517" stroke-width="0.5" width="270" x="370" y="294"/>
+<text data-page-node-id="6B3hRklNLko6M33KEMWhgy" class="an" dominant-baseline="central" x="384" y="312"><!--pnid:39XOGxrsQxjAavoM24miZC-->2  重启 CI.Server</text>
+<text data-page-node-id="hLIJJLvd6BuXiSC2Ph4qS6" class="as" dominant-baseline="central" x="384" y="331"><!--pnid:hev3anA50K4nYfIvbIX3H0-->让宿主重新扫描 DLL、注册插件路由</text>
+<path data-page-node-id="g3bNv8ErsIYd6IrBcdLIHk" d="M505 348 L505 360" fill="none" marker-end="url(#arrow2)" stroke="#888780" stroke-width="1.5"/>
+
+<rect data-page-node-id="vjxe4FWlpLrzufEz89g3MQ" fill="#FAEEDA" height="52" rx="8" stroke="#BA7517" stroke-width="0.5" width="270" x="370" y="362"/>
+<text data-page-node-id="uorfP4FwQctlN4rL7F1P7J" class="an" dominant-baseline="central" x="384" y="380"><!--pnid:oDF6JofY95JNZhEvr95Hja-->3  用 Swagger 验新接口</text>
+<text data-page-node-id="z6HyQWul42qnfMaXuUnHTd" class="as" dominant-baseline="central" x="384" y="399"><!--pnid:SJZhZVwRmKCQ6wClaKlq3A-->URL 直调返回 JSON，不能是 404</text>
+<path data-page-node-id="5P4j5f0d1RZjv5doYIlFcY" d="M505 416 L505 428" fill="none" marker-end="url(#arrow2)" stroke="#888780" stroke-width="1.5"/>
+
+<rect data-page-node-id="ZWkgQogjhB20wx0jWAoZUh" fill="#FAEEDA" height="52" rx="8" stroke="#BA7517" stroke-width="0.5" width="270" x="370" y="430"/>
+<text data-page-node-id="ZqH5nOZQiOr5GbzdnQhY7e" class="an" dominant-baseline="central" x="384" y="448"><!--pnid:1UspbdQyvuxE8RYDmTNFXy-->4  再部署 Web / App</text>
+<text data-page-node-id="nzSBes95gUO323MFcqOdIF" class="as" dominant-baseline="central" x="384" y="467"><!--pnid:AuU0EnORxJyocDvzDbVWzL-->顺序反了会「本地有、服务器没有」</text>
+<path data-page-node-id="iAa92z1FncLzdEvzAfkMhS" d="M175 348 L175 506" fill="none" marker-end="url(#arrow2)" stroke="#888780" stroke-width="1.5"/>
+<path data-page-node-id="pcoiLMVIQsdKdJGewhcl8h" d="M505 484 L505 506" fill="none" marker-end="url(#arrow2)" stroke="#888780" stroke-width="1.5"/>
+
+<rect data-page-node-id="pZXc9ExDfTMgmJRfEHu2IB" fill="#E6F1FB" height="48" rx="8" stroke="#185FA5" stroke-width="0.5" width="600" x="40" y="510"/>
+<text data-page-node-id="WUV8JhgOwvfORDs3DzZFyO" class="en" dominant-baseline="central" text-anchor="middle" x="340" y="528"><!--pnid:w9fhmlbKUc6YMOA7s5vm8s-->收尾：用真实页面走一遍主流程</text>
+<text data-page-node-id="1YRH5xi61eHObHNJbzgTqL" class="es" dominant-baseline="central" text-anchor="middle" x="340" y="546"><!--pnid:g9Ls3eboXr6bYQbKLHHxYD-->核对 Network 状态码与返回体、分页，以及 DLL / zip / 子应用版本确实已更新</text>
+</svg>
+  </div>
+  <p data-page-node-id="ILF7Q8VKuMaUAwqi5EDfAD" class="caption"><!--pnid:eN9M8ZUN9X6hg5mxz1T0M9-->图 2　发版顺序判断分支 · 黄色为涉及后端变更时不可跳过的步骤</p>
+
+  <div data-page-node-id="DEv31EdNjBnaCqVFedxEly" class="warn"><b data-page-node-id="z1iFAqsws3mCV8meqqNIEn"><!--pnid:01WCbqXfqaswrWhmFfhG30-->为什么覆盖 DLL 后必须重启？</b><!--pnid:uF4N0nRZEP5E0N75KHRe8i-->CI.Server 是插件化宿主，只有启动时才会读取配置、连接 Redis / 数据库、扫描 <code data-page-node-id="Ql6Y8umU8zWs56U1yZf911" data-pnid-children="F2j6hk8k0YJpQCdgAUnxU6">Plugins</code><!--pnid:15zUw0n99tgCyWx9cY5XdA--> 目录中的业务 DLL 并把各插件 Controller 注册到路由。不重启，新接口就不会出现。文档里的经典故障「本地有接口、服务器没有」，根因基本都是只发了前端、漏发 DLL 或没重启。</div>
+
+  <h3 data-page-node-id="T3UCnX6bCNUwiMuJkr0amW"><!--pnid:mw5X9jnxphc0euI8D0HCqq-->怎么判断「要不要改后端」</h3>
+  <table data-page-node-id="GRc9WG9lbsbcDbPPMSFejO">
+    <thead data-page-node-id="nJ21XHV03vbRTCyOS3BV27"><tr data-page-node-id="4uCqw862qaEC4kPpIbKcDZ"><th data-page-node-id="0TnZuE5tWYd5PxyXT3tnbo"><!--pnid:qXivYANJcw1DGc42fxcdeD-->改动场景</th><th data-page-node-id="8pkdXM1s7zZtVMdPDvmnNq"><!--pnid:ltP78FkQMeHWHh9Rf3uysF-->是否改 Server</th><th data-page-node-id="Ohk6RqTPVMNHnskM9FUzfh"><!--pnid:tI3bn7jdAsxg4WQkvSo4Ix-->是否改 Web / App</th></tr></thead>
+    <tbody data-page-node-id="DptUg1ukGau5m9g8OOJlBe">
+      <tr data-page-node-id="80KOVBuMZOd3bj2dL9A1U3"><td data-page-node-id="fycSrB9LL48hW2738TNqWm"><!--pnid:TqpKSJM4SKPyfLU6LRc84N-->只改样式 / 筛选项展示</td><td data-page-node-id="LAHrah0Wzt5zkiRnUxvJ9O"><!--pnid:Ozr1KEx64mbLMow6pl4yIy-->否</td><td data-page-node-id="OCqR6uUZr2oB0JkPqNsRho"><!--pnid:OVuuujBf6RTODGiXHTVPdD-->是</td></tr>
+      <tr data-page-node-id="iXNND75cxqPWoKVABkJ4WA"><td data-page-node-id="WYMVFnSrXyaftthWl5zAvy"><!--pnid:TAjXlZpRRPu1KInojyy4eq-->已有接口可满足需求</td><td data-page-node-id="i3IQA4zEzRVZl6SPwokVzA"><!--pnid:eRWD1RUmwPC06TlE7DTGJj-->否</td><td data-page-node-id="dweFjbKMI2JQDw5dTwozoa"><!--pnid:SsN5kdOy4ToWhPi19n1nNM-->是</td></tr>
+      <tr data-page-node-id="TecHT77CEFdOsp01m00i8X"><td data-page-node-id="YWl7H7ieSjMxMGdpwzYMSk"><!--pnid:JbuBZXZZ6dEbrSGc2hzreh-->新表 / 新查询 / 改入参出参</td><td data-page-node-id="kmBh7kDtoOav6fARDr4Zab"><!--pnid:vpyvNRKbdKbTjcSuo0LVn6-->是</td><td data-page-node-id="ymollj8vyxS93qANGGk5uO"><!--pnid:Dvh7FG4a2mO6Fv2oWNiqFG-->通常也要</td></tr>
+    </tbody>
+  </table>
+  <div data-page-node-id="vFqt4tppBSaz92ALrJvGJ0" class="note"><!--pnid:6XAvP08DQTdLCrvO7rCbTq-->原则：<b data-page-node-id="S0fVDMFyVg0nhKA1Mo2nn2"><!--pnid:499hhFh3QDkPED8N1HcIhy-->先打通 API，再写页面。</b><!--pnid:0R3yPdHpFpSvRknxHyJhuj-->开发前先搜后端有没有现成 Controller / 路由，用 Swagger 或 Postman 验通，再动前端。</div>
+</section>
+
+<section data-page-node-id="lhVGcdSpT6q3kfHsb9Hs6M" id="s3">
+  <h2 data-page-node-id="AZc3P9tXiMcv7dIPRMHPy5"><span data-page-node-id="e5bkkkO646wvYZNbw44f41" class="num"><!--pnid:PC3eZC3FMVOaLnaTaV3BbT-->图 3</span><!--pnid:EddoZhnnspPzvaFS5YbYoQ-->新人操作速查卡</h2>
+  <p data-page-node-id="wfKj0GXom1k41uNLJqATGJ" class="desc"><!--pnid:1BCxlm8f4efkBb4NFMYTnb-->把图里省略的完整路径、命令、端口和坑补齐，可以照着一行行敲。</p>
+
+  <div data-page-node-id="6Zz3fUwGTupZXGWmcmVoqC" class="card">
+    <div data-page-node-id="gjNYHpC5LobNpWA0IUBYHM" class="hd"><!--pnid:C8ElBhGeYz0H5rxjQTvkcG-->Server · 后端插件 <span data-page-node-id="vhhQBWCGjqvGD53NKWzOmo"><!--pnid:whyQBQ4PVzCRETZON2vXJK-->产物是 DLL，不是压缩包</span></div>
+    <div data-page-node-id="3o3aWT4RLvTL9ZIgaWYPK6" class="row"><div data-page-node-id="WlA6RonKMN9MnRxPnTMM9T" class="k"><!--pnid:H3uRM0Czfodney6oKbiwvn-->源码目录</div><div data-page-node-id="B9psSFOHJsqjGtR5gJZu7H" class="v"><code data-page-node-id="oYhtSkjE5LlcIqNSCzSAHl" data-pnid-children="9YLsuxr4En8QkmEILUCCOB">06.CoreServer\Plugins\CI.Server.Plugins.UD.JYDZ</code></div></div>
+    <div data-page-node-id="gPC8SUJLn30BcIihT0gh4r" class="row"><div data-page-node-id="NN8DjEgSwKiS0KvzR0UDZa" class="k"><!--pnid:cRVXFt3J74b6dwvyN4yQ9N-->打包命令</div><div data-page-node-id="6iO3nhI9zAmgmsXidJA71n" class="v"><code data-page-node-id="DOcYU2EXHl1USSN1Xg7X8C" data-pnid-children="20ymUhz3BxNzLp1XjqZA2F">dotnet build -c Release</code><!--pnid:B6i7Sg01TtMcFYDAwd4rid-->　若 csproj 里旧的 BaseOutputPath 指向失效盘符，追加 <code data-page-node-id="x8an6Id8MUjSQWaqNMcoMs" data-pnid-children="N1NcZr9BcW8Pe3XeiHVZw6">-p:OutputPath="…\Release Assemblies\Plugins\"</code></div></div>
+    <div data-page-node-id="mIPUvcYcPreFakQ0ZYSQ6f" class="row"><div data-page-node-id="Kq8TuF7IhHeiKruJ6vGy8r" class="k"><!--pnid:RTvsmEQhJxTKslLeRGm6gJ-->产物位置</div><div data-page-node-id="PKVWY9yjvNPEci9hRMFH4e" class="v"><code data-page-node-id="8zygw5pZeLM19bhUNyqj0b" data-pnid-children="QTpg7Z5505IiYp0N3ZIutE">06.CoreServer\Release Assemblies\Plugins\</code><!--pnid:XOMBjvifIvxX9FFRdNKo4V-->　关键文件 <code data-page-node-id="1uTDUg1CxK6PTxe8O1rp8P" data-pnid-children="OTnCjCCKaXO48PYX4N8lNM">CI.Server.Plugins.UD.JYDZ.dll</code><!--pnid:Nk1c7OrMzLgmYYEXSniE37-->，另有 .xml 注释与依赖 DLL</div></div>
+    <div data-page-node-id="TK3LRAdqFCLXLorVGYWeiF" class="row"><div data-page-node-id="eDUNrqeLnMzjFW9UKbQ11F" class="k"><!--pnid:bFxCcjrrHkzeUAxUAaRspD-->部署六步</div><div data-page-node-id="JkbYQ1M1vjGnsF4QcCEF0J" class="v"><!--pnid:e1zsDBXZa2EGXdYqXA8Tdx-->停止 CI.Server → 备份旧 DLL → 覆盖同名文件 → 执行新表 SQL（或确认 CodeFirst 建表）→ 启动服务 → Swagger 验接口</div></div>
+    <div data-page-node-id="PkiRrSLZK4PRc5KlUFUgcD" class="row"><div data-page-node-id="BkoYYBXKLGt6ZJcrUOikSo" class="k"><!--pnid:WwB2PThWAiy7zKJgk9VsIN-->本地启动</div><div data-page-node-id="bkbQuCJnqCmL3dvFFfKMfY" class="v"><code data-page-node-id="J8JD03SgQKkvfZEP3SBINF" data-pnid-children="CcDt8daWqBmqj3ElETffq5">cd "…\Release Assemblies"</code><!--pnid:SCDaUoHXzwqj6IBSOvJlUb--> 后执行 <code data-page-node-id="Zo6kuhT1xnicvvjm9xbTke" data-pnid-children="jAadJ4JepePsZKfPVzAN5K">.\CI.Server.exe --ENVIRONMENT Development</code><!--pnid:MPRw7kG6FJ1HocErpZUtwA-->　路径含空格必须加引号</div></div>
+    <div data-page-node-id="fAzltjuAzTQkb1L0EKTbAQ" class="row"><div data-page-node-id="EBzdzGDkEVENoJeNVHxwpM" class="k"><!--pnid:KEhLrG6mE4UO7MpoN9oge3-->前置依赖</div><div data-page-node-id="ynfok4vhruF1o1Q8ret4Ij" class="v"><!--pnid:z8YIKIZWp15i4BXBgQHgjK-->先起 Redis <code data-page-node-id="DJQ7EUAf0vUK9WuqPfUD7i" data-pnid-children="vTm0eH5EA13DPsgOIBZAvw">127.0.0.1:6379</code><!--pnid:Q8ey0ArAAqkXgaUzyQmI9L-->，否则启动即崩；端口见 <code data-page-node-id="yCam94xHEf8zH07DJTwtRn" data-pnid-children="Ej8TnxUc7cQddCqZbIoyDz">Config/service.info.json</code><!--pnid:Xmixd7XrCf0RCzAcXoVLVs-->（示例 6683），文档页 <code data-page-node-id="nG2NtQiEPxG9K2CkQUrNpv" data-pnid-children="YYvmkBg44E5qutnrrLQX4B">/swagger/index.html</code></div></div>
+  </div>
+
+  <div data-page-node-id="9x7QTlzMjojhmxHRJaTc9A" class="card">
+    <div data-page-node-id="mbDGG3lURQcu7vg1UP0Oh6" class="hd"><!--pnid:7dZE9aniyGl3JWqVNb9cl2-->Web · 浏览器子应用 <span data-page-node-id="mkJ1oqYWFwdkqelT2M4IwZ"><!--pnid:IQIS23UDPNmnrVGu8UxlUD-->产物是 dist 目录</span></div>
+    <div data-page-node-id="7R3L2lm8mMNOWHfao6MUcn" class="row"><div data-page-node-id="UUlUjPTb3OD0l6WzfExhRs" class="k"><!--pnid:w97m8xycIxftdqoTZRtEVp-->源码目录</div><div data-page-node-id="AU1imxFjswOpyPULKV8I2N" class="v"><code data-page-node-id="eHGlEeltR4IrlYtJ96X3Vb" data-pnid-children="XSXsGkHsxHA3cG5tgzBOxi">30.Web\Plugins\CI.Web.Plugins.UD.JYDZ</code></div></div>
+    <div data-page-node-id="1AYTojYh9YLvDmQdgyT1Hh" class="row"><div data-page-node-id="pb2VPG70mOZ3p60AaCRUGr" class="k"><!--pnid:Ixe1aYGORybrvaboQf5ys4-->打包命令</div><div data-page-node-id="AJmsNLJZRDcrniUu8aAZCK" class="v"><code data-page-node-id="RXUkdVWGEK4EGNbZKZNc41" data-pnid-children="vQc7HCZDOuHoQo3vdSWgyc">npm install</code><!--pnid:Pr22F3LUFsBi4OAm3A1AUW-->（首次）→ <code data-page-node-id="9KKjWTJdjxrbxGg16ceTwi" data-pnid-children="EhxUxtZjp5vn0Ncw53cTNd">npm run build</code></div></div>
+    <div data-page-node-id="CrJfvMhIQVCUJz7eWXADqL" class="row"><div data-page-node-id="wgQCsF5A0iSEBn0hJth4yJ" class="k"><!--pnid:AEmIUGYGAM0XgSODXyBOCX-->产物位置</div><div data-page-node-id="55pigXMXd6vnpyTJjhgnIz" class="v"><code data-page-node-id="XAb0SarrMsF6rNj2CpbYXe" data-pnid-children="UlYmU2VrmUeXRtSE7nQsc8">dist/</code><!--pnid:0VfoafuNU923LSNUf5F2lL-->，内含 js / css / img / static / favicon.ico；生产 <code data-page-node-id="CdP2t3sMkUD0eCjKdxgM5P" data-pnid-children="2xZBMroGFhSw1oXrThYwmz">publicPath=/subapp/JYDZ</code><!--pnid:y6ltfap7QzpIgXkxRw9rAN-->，以 UMD 库名 <code data-page-node-id="nGD6gJGNaj655HQpjzjHqF" data-pnid-children="gOJ0HfLIGxknQ0RRWBSAmy">JYDZ</code><!--pnid:7iBJC9n1dC5p4VVCbkLnsJ--> 暴露给 qiankun</div></div>
+    <div data-page-node-id="0gNOb5B1ROSnsHWpK4Xah6" class="row"><div data-page-node-id="uL6Sb5bpN8uLueGQTE8o7L" class="k"><!--pnid:0mGFOAO8GpMH9rrzVFyfXv-->部署方式</div><div data-page-node-id="iEdX1QfbQoL9NGQGBGbIIZ" class="v"><!--pnid:BKplFvcZE1cz86beg5kohA-->把 dist 内容整目录发布到 Web 宿主 <code data-page-node-id="QcTcVuPGF4GLnLHiWoZIJj" data-pnid-children="4O4GaqIHyVLRiuizQ6fEPu">/subapp/JYDZ/</code><!--pnid:xYDo6o1yXmLHfQmGmgQEDG--> → 主应用注册加载 → 菜单进入 <code data-page-node-id="lpTsfoJlFrQXJStn1N3WNZ" data-pnid-children="F9vpVzcHzkdeK4Fli6Z1KW">/#/EmployeeWorkHour</code></div></div>
+    <div data-page-node-id="aYevI6kRz3LtljZd7hsTNi" class="row"><div data-page-node-id="sI1CUcajoRxvEmiHgAP0mi" class="k"><!--pnid:w8iuP1NWbE2Z99Fqz1g6oy-->后端指向</div><div data-page-node-id="Pfk6pSdvjNDVjBegESie4E" class="v"><code data-page-node-id="AirMMFFckY3NS5oJeVyJPG" data-pnid-children="glmZ8EVK7OjtyEUD5sFSaM">src/config/index.js</code><!--pnid:maIaKYRJy7IU0K7VAUXoYT--> 的 <code data-page-node-id="uvfVCogbHHHrH4X7wYQV4w" data-pnid-children="eivWz9OUHwwwm7BBBC5dXs">baseUrl</code><!--pnid:qJg4KcfF1Hy0qIda21lNdI-->：本机 <code data-page-node-id="XXqvMDBR6ZnGy1IiCj67DF" data-pnid-children="rkeKgGpgyo19HO95Nq7ZDg">http://127.0.0.1:6683/</code><!--pnid:ivDW1NYBkVSCOCFoZ7xbRZ-->，公司内网 <code data-page-node-id="X1SkDy9NQ9EiAJGAcX3Tge" data-pnid-children="QK0UA4bEZ86OUXtE7tiyVM">http://192.168.64.84:6682/</code></div></div>
+    <div data-page-node-id="esqZkejwS10QOozNLm43QE" class="row"><div data-page-node-id="eIs04wmXO0oC2SxsvyfyWR" class="k"><!--pnid:TLQAgq2HlHwD4sqIXwuBMA-->本地开发</div><div data-page-node-id="UTClu1Xiq7MTBeFeFTlygk" class="v"><code data-page-node-id="RcAi5C6NlHbDkyIVXHw1Bx" data-pnid-children="RnM53qUxIMU0xj6CjcVCFB">npm run dev</code><!--pnid:7tU9m6KfwQbYSCOAKWaR9E-->，默认端口 <code data-page-node-id="6SYX0HZdpecI6IrqtImYWL" data-pnid-children="DEP7wWZU9Nd9Ua8ideANoR">10013</code></div></div>
+  </div>
+
+  <div data-page-node-id="gmvcgcYZvVxbEuPmzBCVo0" class="card">
+    <div data-page-node-id="vWZ1ndP9LPwc0wf5VUTDID" class="hd"><!--pnid:teQuBijkEVwVwkFS1lPtAj-->App · PDA 插件 <span data-page-node-id="Bqx605Qz1CKZQARYcnw62U"><!--pnid:UqO5s5GVakn5juktyhtu8A-->产物是 zip，且必须配版本类型</span></div>
+    <div data-page-node-id="qJfNrpNLA4S6gJXEKMqgFm" class="row"><div data-page-node-id="8fs1KCN7neSWoKRXF1g2Ws" class="k"><!--pnid:488wLpBR8IX71wQaPqzgSE-->源码目录</div><div data-page-node-id="Cy7fmwbmGxhqEMbkTtaTmh" class="v"><code data-page-node-id="NXOZZsszFff16eqArRiL54" data-pnid-children="rLDzGfsTYqxEdmQA7LTPi5">40.APP\Plugins\UDTEST</code><!--pnid:5INqn0wrpKf5ewoMLT4W6t-->，端口在插件根目录 <code data-page-node-id="Z8GWisblXcOUtVTtrk5Gv4" data-pnid-children="tQibFcpDardpBpTfrGSBJy">.env</code><!--pnid:5JeSd5OP4N1zHr5wPD9wAO--> 的 <code data-page-node-id="ZrVEuIBFDB94mI7A3gPo40" data-pnid-children="VEtlhFxFTMtpPnBiyPnnOm">PORT=</code></div></div>
+    <div data-page-node-id="X2mEillqEgDE0h8fngqhhz" class="row"><div data-page-node-id="pG7kHTre137rqdt4WMzZfk" class="k"><!--pnid:xgUdXsV4otQsRNM3uiVDso-->打包命令</div><div data-page-node-id="iT8zOq6YGjROQtZ5lenN0Q" class="v"><code data-page-node-id="ZxGTAUpH1UZqE0waybLanc" data-pnid-children="ogvol3MEVxnxO0uZYCfs1T">npm install --legacy-peer-deps</code><!--pnid:QzNaBzM9fXzP5EC4ScvX99-->（首次或依赖变更）→ <code data-page-node-id="uFPb5BlLEcbkOiG4nTUNha" data-pnid-children="eLow1Jvfo3qmHIKvAmddAW">npm run build</code><!--pnid:TgrOrqmDjz0eepcC6qSuQk-->；脚本已带 <code data-page-node-id="FNUPTrtJAj6yzBUhcUP5FK" data-pnid-children="BT4uIFmeBYKCaFsT3TL1b0">NODE_OPTIONS=--openssl-legacy-provider</code><!--pnid:glCNHoT4zkFL7g3zLgNfxB-->，webpack 用 filemanager 插件自动打 zip</div></div>
+    <div data-page-node-id="HXvMMs5YM1LIiNtjit4bUC" class="row"><div data-page-node-id="9tYUVNpcz8ipmMvuDSakXC" class="k"><!--pnid:Xu3Xt2uIgMQSrwtSVAPtZB-->产物位置</div><div data-page-node-id="xVlTu746W1Eog3ExSy7Mxu" class="v"><!--pnid:h9BCsECR3Km03aDxkpDlJe-->输出目录 <code data-page-node-id="IqueEhF9sCOSlzJK3IEXR8" data-pnid-children="pgL6fkTRKjvB9ky830QVYT">dist@UDTEST/dist@UDTEST/</code><!--pnid:yEtZp7J3vIy4nAsu52m90x-->，最终上传包 <code data-page-node-id="Aln9DiTnRBs5PxjRenTEfF" data-pnid-children="jgHLcDLtplbdD2skYd74Zo">dist@UDTEST.zip</code><!--pnid:Imw82XxBCzlxtQP1YqoCZl-->，版本类型 <code data-page-node-id="1bcj45UDnZpUEZDBsmjHiv" data-pnid-children="w2yGwpGPpuyKD87fvBTMly">RS@UDTEST</code><!--pnid:PivbFFv4j2wQFm5UAC5el5-->。规律 <code data-page-node-id="GoQeVosQDH9vjpDyFozpYz" data-pnid-children="P8kRZlG5VG5pllcKaJvEXM">dist@{名}.zip → RS@{名}</code></div></div>
+    <div data-page-node-id="TBybEjBxQmL5OVFNSulXRe" class="row"><div data-page-node-id="Hv0BjkBvoiltsZNkw8TMcz" class="k"><!--pnid:Tu1LRM4cytJWz0EqtAD0gL-->部署方式</div><div data-page-node-id="MPZp27ONWzAxZ2VvaTBgAk" class="v"><!--pnid:I8t4MuZumY4fHiDyOUxhKT-->在「客户端 / APP 资源升级」功能上传 zip → 版本类型填 <code data-page-node-id="EBftpQoMyjBLfKAF26DDQ5" data-pnid-children="nqUA18T2pkj0j2rqVVisJk">RS@UDTEST</code><!--pnid:kJevu2rYWPafCmCIfp3hkk--> → 版本号递增（1、2、3…）→ PDA 壳按版本类型下载加载</div></div>
+    <div data-page-node-id="mlsOETuhkEvpz9unS34dwC" class="row"><div data-page-node-id="3zrD9d4LFBHdOWcC9SRiA1" class="k"><!--pnid:wD1Qv91FjjcGHjpaK5DDaT-->页面地址</div><div data-page-node-id="gu8gEMtCeXntzX34NUp2yT" class="v"><code data-page-node-id="qodx99gopB3DOrPhhP8ELe" data-pnid-children="hcOtktOd5IzrqnRm1O7BSc">?/App/EmployeeWorkHour</code><!--pnid:6KTm0q6OFqfNK2LuVCWHnA-->、<code data-page-node-id="Es73qKiHhCOC1l4EMQx5s9" data-pnid-children="KP8NIGQ8frrYidIyikAaXK">?/App/EmployeeBusinessTrip</code><!--pnid:Pv1Ug3S6fA4n8ryHCRQHUs-->（查询串风格，不是 hash 路由）</div></div>
+    <div data-page-node-id="V0MgBe8ASUIQ0YV6amAx3v" class="row"><div data-page-node-id="kKkImdZNdu3cXu8LgiR2B7" class="k"><!--pnid:ywGqLs5vll0EKh3ylDbXHU-->后端指向</div><div data-page-node-id="yZm2Q7zXePJC7ewa15rTi8" class="v"><code data-page-node-id="WCot0HNliuLqknUv8ryNlS" data-pnid-children="jXJi4te6XECt0zaL8eJAWQ">src/utils/config.js</code><!--pnid:9oQglf1thRtaQcsALFHUII--> 的 <code data-page-node-id="FuWoF1HmAVDbSLITR3Lvqr" data-pnid-children="5DZRPIPwHpTAl9pDjaLIgy">backserverip</code><!--pnid:bq0l3sdL6mfA8Q1l16ektQ-->；生产以壳下发的 <code data-page-node-id="7lrXTUuQP8rfq86ofgDyVI" data-pnid-children="iykW0XN1IRrtDgP67Ovyyu">global.constants.serverip</code><!--pnid:i3yxwWKTolZoa9nZLDiZ12--> 为准</div></div>
+  </div>
+
+  <div data-page-node-id="6THXp5CriD5rbs4NOdc7tX" class="two">
+    <div data-page-node-id="vTQFTAG9ZnZxoazfEiavfH" class="card">
+      <div data-page-node-id="z0M6b8DnCoRO2EQiWNTOOn" class="hd"><!--pnid:2AefgiKPKBQ0KXOZH7x1KG-->本地最小联调启动顺序</div>
+      <ol data-page-node-id="f00jm7bx2ZPSrZxddOB7fH">
+        <li data-page-node-id="UtlgzTtwCKyZIVR0kbXNfs"><!--pnid:RrCMcnVBUGK8hmg16TLmA7-->Redis <code data-page-node-id="m2OpPkobqoKNNF87auj0fL" data-pnid-children="Dl7Kn7w6xM1XvwnVeIZfw4">127.0.0.1:6379</code></li>
+        <li data-page-node-id="xPP6zSUmxqsCWgEDqWzr27"><!--pnid:FYX7COHM7hmjSqQUepwjlP-->CI.Server 本机 <code data-page-node-id="8vfGDxmOIfrPIpyIe4reu8" data-pnid-children="03fXtC7SZMh4p8vwtc97Gp">6683</code><!--pnid:nc3qqMGd7phSgOjeXA3PgS-->，先开 Swagger</li>
+        <li data-page-node-id="5a73svQkwGFo4RiSWWnL6e"><!--pnid:yk0pDmFq42CstV7L2hkveu-->Web <code data-page-node-id="RxnlsqPQ3KldOxyVnSPfl9" data-pnid-children="ymo4YMhkSF1GvcNJJyCJ5e">10013</code><!--pnid:MoxefcyTfiTRwkvNIUCY2x--> 或 App <code data-page-node-id="syQ6IszXLoKIzhOM3z9sPc" data-pnid-children="5D1SF14RwW54ciGwOLcZDR">8020</code></li>
+        <li data-page-node-id="RNjR5MqTrvmp4GL03fM0Kn"><!--pnid:Z9MFe7kcZuAYLF74XC87wK-->先打通 API，再写页面</li>
+      </ol>
+      <div data-page-node-id="D5MmOHr1RJ4KCQa9ezpHfG" class="tip"><!--pnid:sQwdJYiyCR25WzNnWt8kwE-->检查：进程在跑 / Swagger 可开 / 目标 API 非 404 / baseUrl 指向这台后端 / F12 Network 状态码与返回体正常。</div>
+    </div>
+    <div data-page-node-id="HhMijOIQDOUrTtiTx4SlFF" class="card">
+      <div data-page-node-id="uqoSABJJ2iTIGF97nPzfIa" class="hd"><!--pnid:CqcQYLqeApXdGmXPokmnzx-->五个高频故障速查</div>
+      <ul data-page-node-id="jDABXFxEejUnBU3UUn6vwe">
+        <li data-page-node-id="689YfH6A0KE4cn0a0LwIiB"><!--pnid:tdWPlsUXHsAQGM2ipr4Bd1-->本地有、服务器没有 → 只发了前端，补发 DLL 并重启</li>
+        <li data-page-node-id="pvRgLAIOE7ozmlcGoBd3mf"><!--pnid:PbMScd9PYgydAqm8ZDSKZn-->页面数据一直失败 → baseUrl 还指着内网 64.84</li>
+        <li data-page-node-id="EmbkngAG5LeH57pdt2ynKF"><!--pnid:aMIn6HsmCSBz3m0vAkGaaY-->App 白屏 → 路由写错 / zip 没更新 / 版本类型不对</li>
+        <li data-page-node-id="2O2GLsSMAlCfcoizu7SgJa"><!--pnid:ar39cZU1WK2at0wkTDBoll-->CI.Server 启动即崩提示 6379 → Redis 没开</li>
+        <li data-page-node-id="SDU6Rp0jNgrF7Ad8lv0kxF"><!--pnid:Y5RAJBDa0cu5Kv5xgNis3T-->Swagger 找不到分组 → ApiGroup 未登记，可用直接 URL 测接口（文档问题 ≠ 没部署）</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section data-page-node-id="FtfrKXUSemQeHWMme0e1sA" id="s4">
+  <h2 data-page-node-id="PwE3V7jSHW18HvebJapjvX"><span data-page-node-id="6qIneFvVtLFVBZxNG2zxiL" class="num"><!--pnid:ShAAGvTnpZSokwRogW71GX-->附录</span><!--pnid:IE7DP6lsZFLnfDlCkdrUIO-->检查清单与故障速查</h2>
+  <p data-page-node-id="qQw8MV1oQScnigOd1V8qps" class="desc"><!--pnid:kPZe33oTAnxTcVX67c3yZb-->建议每次功能做完、发版前后都过一遍。</p>
+
+  <h3 data-page-node-id="dCKAv9iZwIq0zW5UamIqXn"><!--pnid:jzdlAup4rHiz31Y2sMf7KV-->接口契约检查清单（前后端联调前对齐）</h3>
+  <ul data-page-node-id="oFErQge6x0ET7Bxc6IWQdG" class="chk two">
+    <li data-page-node-id="oHybSlGWWjH1JXsQXIJ5dG"><!--pnid:egFQfoiTrh79hd3Vn1pPFU-->URL 路径（含 <code data-page-node-id="ryOYXp245DSwd5XcH44EoE" data-pnid-children="di8BEcSHHVx9s4zOUzaonc">/api</code><!--pnid:QlF89UxDVKgFP4sCn7KD3t--> 前缀是否一致）</li>
+    <li data-page-node-id="1L4YkiRSLc87IkbwmUe2L9"><!--pnid:LFsxSkcTNybruzibOHHx0G-->方法：GET / POST</li>
+    <li data-page-node-id="4LmX0zQPrDGyAnnTXzV8Ae"><!--pnid:J8FsuQh5JJ6TN2FUpu7Z8h-->参数名：<code data-page-node-id="O4DFApEb10BbNBGjFSLEeL" data-pnid-children="WHmov7Q1TKhEyn0yJNdjA3">pageIndex</code><!--pnid:PdZjfm5I68VIuyoJ1p7xUb--> / <code data-page-node-id="alim3Txk7squ6abjdIwmds" data-pnid-children="cqz0bBnh57y4m9ORfA7k9h">PageIndex</code><!--pnid:bubad1lbvOFWYZPkYxAAV1-->（按后端签名）</li>
+    <li data-page-node-id="2GaWx9Js7OOBIMLaZl35o4"><!--pnid:yP5gOWXtDhYwDA7PlHkxFm-->日期格式：<code data-page-node-id="qin7cyrFpnglX7mhdVsH8Y" data-pnid-children="LhlwgbstIOAX0Tq63h3n2y">yyyy-MM-dd</code><!--pnid:CamHykd7O5JS8txWb0Ezm5--> 或带时分秒</li>
+    <li data-page-node-id="0nAzyk1LtYNSMj7QXe7E9u"><!--pnid:KRhcaSuU9vr4SDIFusZDOr-->成功判断：<code data-page-node-id="oMEIaz8GlBbmCfLPVBOBZ9" data-pnid-children="6toJ8URJmBX37QjGBHgwRF">Success === true</code></li>
+    <li data-page-node-id="3JytJ6M1JDH3xe1vlKCytJ"><!--pnid:j2Z5CjUmzza7CgIfK1njqC-->列表字段：<code data-page-node-id="SEDgIKP9o5SQkIx85SVj3D" data-pnid-children="PFw6CMXSmwuaAWGpfeF36M">Datas</code><!--pnid:i7AiHF44DDN3R91Kdgoday-->；总条数：<code data-page-node-id="U4y0mgzM9trHOLlyBpZ3WE" data-pnid-children="5AtpYcfvZlpSHY1DJxx2BY">TotalRows</code></li>
+    <li data-page-node-id="TUgSe8cng40RSCijsaNNGO"><!--pnid:MbM0ZcAhMEnBYqtdyDHmA8-->失败提示：<code data-page-node-id="4Iy5dMhw339VReTjehF5X8" data-pnid-children="i7saeaBFLFWlT1r7fonQRI">Content</code></li>
+    <li data-page-node-id="DJ1GMSPOkUyiHDjkxTCgKM"><!--pnid:2U8Xhc58zw2RSWRuaDoDzE-->改字段后前后端字段名一致（如 <code data-page-node-id="a7dFpVOcu6W7VPtEKdhKvH" data-pnid-children="HZndVeZ4vzur6sRZNIyJsl">CSTART_TIME</code><!--pnid:pSQhjAVmAsJkqMYLLBe35L-->）</li>
+  </ul>
+
+  <h3 data-page-node-id="YGkkbxFFQN8FhSsCaoJrEs"><!--pnid:mSi5q2TTC7KfDBhOfGTs1J-->验证矩阵</h3>
+  <table data-page-node-id="STyqkURwL5rG99bs1Yc6aI">
+    <thead data-page-node-id="8DjUp4yzBXRwLDjOZpBfsu"><tr data-page-node-id="Oq3d9n7hOKE8kYO0qeuLj9"><th data-page-node-id="w27lnySWWY9x4SKPEc7wZ7"><!--pnid:N6eVPvHR09eIKMD5GGMtkF-->检查项</th><th data-page-node-id="O1WEIt8Jowf3HnFpV48v8i"><!--pnid:CTzN0sDdtEsn6A6qPngAfh-->Server</th><th data-page-node-id="gDMRiA5xSdN32vbnqRzMR3"><!--pnid:9zRVa6cqXiODhdbag7UaYk-->Web</th><th data-page-node-id="XZhT2djzXObH51gzGbLkfL"><!--pnid:jS7smJygXZ6QwLblinEjRT-->App</th></tr></thead>
+    <tbody data-page-node-id="YCwnrP2maHU0KyAZJHHGCC">
+      <tr data-page-node-id="9fza6I9fKVKJISLDsJPI56"><td data-page-node-id="RtPhDMhVqGb7TwbT8SI3dy"><!--pnid:286NDBNqxqlq6Ik0VS0QJ9-->服务能启动</td><td data-page-node-id="nLqesA0KAAA39b0aNyqopd"><!--pnid:7T1EZiOZ2sHcxpjZCsBF5g-->✓</td><td data-page-node-id="f1KedCLkOKOvURCpwxeKQ3"><!--pnid:aTPtiV3uaz1081hLIlZ9Dq-->✓</td><td data-page-node-id="HejJdD03ROLKV5WmYwaPya"><!--pnid:4r641aYrLnKQAyyeEEBBiv-->✓</td></tr>
+      <tr data-page-node-id="nypleEeXf4n56Vga5GuaSo"><td data-page-node-id="xhGJDcF3NZ1tJzqETjw1Xm"><!--pnid:iufDnX0PPp1xLMJ5rR3Cjk-->接口 200 且 JSON 可解析</td><td data-page-node-id="uDrssXPtHxMJ4hnXM4SS2z"><!--pnid:UneG4BCYCixFdyrrTdcmff-->✓</td><td data-page-node-id="yXlMrDF7ITgJegwQTvEwxP"><!--pnid:VAA3vtN7Fl3ozbKUaNY24K-->—</td><td data-page-node-id="j7zstC9u88FF5hdv7KcTmr"><!--pnid:upiJk1hcZqYRe0jSL4v8Xl-->—</td></tr>
+      <tr data-page-node-id="da7N3svXo8HQM05A1varZe"><td data-page-node-id="6Y1fNR1jZHDqURsTptaPOI"><!--pnid:83EY24WoXKPiHXr5OTYblP-->页面能打开</td><td data-page-node-id="XejNLD9pJW8RI97DhAsCEc"><!--pnid:7hC5VOHWHyP2VFiiHRjRWG-->—</td><td data-page-node-id="DULCPIAxqPRCm8JEKaBL05"><!--pnid:BfyqhKjXQhZySXxLFLzI7o-->✓</td><td data-page-node-id="YH9c6KuPQcVCnd9EDIDpED"><!--pnid:ufTyO9IDvn1og9lAkw1CHR-->✓</td></tr>
+      <tr data-page-node-id="XpeAH1kwycPxBcxYlIm5yl"><td data-page-node-id="1fPHN9QlJdm9OtqtJ35sAH"><!--pnid:96tjuu3LJhR18kZe3xn2xH-->查询有结果 / 无数据提示正确</td><td data-page-node-id="pVJM64NiAHsikcPhnZHurm"><!--pnid:06ZcqClkzw43Oi7SwVvkDe-->✓</td><td data-page-node-id="1CQwB15dc2mYrhUiV09Brm"><!--pnid:uzFTrr2x6ekFwIkyhFQgGC-->✓</td><td data-page-node-id="WlVnWEMHGbxKimZRRg0TE6"><!--pnid:sv9RnB3TEocBz2tobQH5V9-->✓</td></tr>
+      <tr data-page-node-id="gQBS6cq17DmywDY5HI1V1T"><td data-page-node-id="ieCuf25djEK0v0lBMfbEit"><!--pnid:XBbvWbrSAZvfBwHqcdbYst-->分页正常</td><td data-page-node-id="Iq5ynE4ty68UjYFb1yY9ux"><!--pnid:tDP4Hx2mnZ63abzWdUb0uF-->✓</td><td data-page-node-id="V2NHPFV7gtQtZ2HXpfBAeB"><!--pnid:WY6IFQ0g34YI2oen4X1mtL-->✓</td><td data-page-node-id="wAy4ep6UOKKXA1QvQr3PEc"><!--pnid:AuhetrO1haGRUHAOGL3fam-->✓</td></tr>
+      <tr data-page-node-id="14mbCLyyyajtiIIvGTc0iE"><td data-page-node-id="7b3w8LRH1barPrIFVWICYY"><!--pnid:N9ChrqIPwhVDwqsNVIOmea-->错参有明确报错</td><td data-page-node-id="iZo6vX6usLPPCOhn8si7Wn"><!--pnid:EF38qitnPbj3SHEAQix7lK-->✓</td><td data-page-node-id="DCkr3lE492rpw7VUQwTnCl"><!--pnid:UWR3qKxFJQDIQBz4PZeYQK-->✓</td><td data-page-node-id="x43WBbFtZ7q5x2NyLvjikZ"><!--pnid:P4IYZ3tZAZMhUTZSiHxcHf-->✓</td></tr>
+      <tr data-page-node-id="lpJnPRqUFKecEfJzDa9JPd"><td data-page-node-id="FQeQnpC9RfG2bz1pCBRNqX"><!--pnid:r3HjbGPffRAm80QcRRVPhH-->发版后版本号 / 资源已更新</td><td data-page-node-id="Di7EfNrJKIaEzoLXQEhgCo"><!--pnid:raLav9qS18d5LRODhsyd0J-->✓ DLL</td><td data-page-node-id="JjQgFRPGep84pVNTh8MKnh"><!--pnid:iiZs5DUe2Eyi10S4265YFA-->✓ 子应用</td><td data-page-node-id="nsq63fCxwukn42cRkmtnza"><!--pnid:7eIUohRWlkbrKYRTwj7g9D-->✓ zip</td></tr>
+    </tbody>
+  </table>
+
+  <h3 data-page-node-id="kGbfN99qyKs3hlhASRgpO7"><!--pnid:06tE5Lx78ncNvwLDAyV8au-->常见问题速查</h3>
+  <table data-page-node-id="bL44VNOFaVHPBPIHzAyYZr">
+    <thead data-page-node-id="cyyvISzkakLfDb7W0IVtOW"><tr data-page-node-id="Ef3ktySynvbknR4rgAXroW"><th data-page-node-id="txD4HWJaJkG7KEW5KRXyDv"><!--pnid:Ak5AVHd8nVWyAroXHlkkTZ-->现象</th><th data-page-node-id="Zn913KCw3mYYyBf6aYygGY"><!--pnid:1jrAQrrX6PinQcgy3UAFPj-->可能原因</th><th data-page-node-id="lNryLUH6NyrVEbgiw9m1oa"><!--pnid:eRODjNiwGmCOYnzXcOaDxj-->处理</th></tr></thead>
+    <tbody data-page-node-id="D92N6UsIaw3tSc49pOcIt2">
+      <tr data-page-node-id="xhFhge84P5MIraIBuVY1XN"><td data-page-node-id="yDmNjKQELW9phNVnZmOiTZ"><!--pnid:5BdL8uAZKGlTqh9cGJHjaG-->CI.Server 启动即崩，提示 6379</td><td data-page-node-id="TYaLJWiLM6RlFEmOI4qytj"><!--pnid:fpspEjDT8C42LtpjIqRpKB-->Redis 没开</td><td data-page-node-id="a7IkSDNy7orvkRKVbTQdJW"><!--pnid:JzQwe2bgWf2qiXMuy33co3-->先起本地 Redis</td></tr>
+      <tr data-page-node-id="xosSg5NKc9vdN6xzLP6lP1"><td data-page-node-id="xMjy2nT8L9Ve2zF0RHTfSG"><code data-page-node-id="14T9JGAokBIcJAX1y75LiQ" data-pnid-children="bSwXRwpNXRpvkR2zjiAnbJ">cd Release Assemblies</code><!--pnid:NvOoxRs6zWFru2tRPRLFS2--> 失败</td><td data-page-node-id="3RsJ3EAhjt1RcTIA1wHPPh"><!--pnid:j3U7EX5PlF7530n28AJm36-->路径含空格</td><td data-page-node-id="IHJm4mofzRWhuRcTqtdxZr"><!--pnid:1g9j7zUN3ReiFSVY7JwLM6-->路径加引号</td></tr>
+      <tr data-page-node-id="YSFpTl7Wc1oIf7C5ZOLhWO"><td data-page-node-id="MDUFfZFonTZGe7M8xQ4BhZ"><!--pnid:lYAyxfMt6uoPNqbI7wLs7X-->Swagger 找不到某分组</td><td data-page-node-id="w4HP1d7EbuA9FHXrvpiVlZ"><!--pnid:ybMHsCpxMoZZET6dREoR8G-->ApiGroup 未配置，或该组文档生成失败</td><td data-page-node-id="c6sHr9hRXbRYK8ZKLcVwHu"><!--pnid:o70LGf5TjK5bMCVnxdrsoI-->查配置；也可用直接 URL 测接口</td></tr>
+      <tr data-page-node-id="RsTBuTyyj9HGusqlRBSpY3"><td data-page-node-id="YqvvNIulEMEezs5F8wly2Y"><!--pnid:CojvQq5H6NoiQHiyW9d8MK-->Web 页面有，但数据失败</td><td data-page-node-id="VojWgGCkpqZDDwOgUgUtNj"><!--pnid:dszKTtP25Mei22T2SUWtN8-->baseUrl 指错 / 后端未部署 / 表不存在</td><td data-page-node-id="dN7fbGRP2h7Uwk03tQueW2"><!--pnid:8zDOwyGXkPHfAwoDi73Hnh-->对一下 Network 与后端日志</td></tr>
+      <tr data-page-node-id="uKTTvopvcVqGZZhAvbWxb9"><td data-page-node-id="h6O7o8I6dOi4EckdRESkox"><!--pnid:w6KqY70mqYaJXRIDdCFBZk-->App 白屏或进不去页面</td><td data-page-node-id="dV88Kde5kNZYMVh2bgDWq7"><!--pnid:OldHFiQ3lB7PDSwp05qYeU-->路由写错 / zip 未更新 / 版本类型不对</td><td data-page-node-id="0aLPYNWiv9iyvYTtHSwEof"><!--pnid:UJluE3L1wIfcjk9QaLealT-->检查 <code data-page-node-id="Dh0wFmRjMILYQ4GS6hNP57" data-pnid-children="tRYW59KsRjscl905w47sSF">?/App/xxx</code><!--pnid:Tss8hVQa8SmcaS3iBOajo6--> 与 <code data-page-node-id="Bvwd72PFFhMUo9ZG8XgU9r" data-pnid-children="qk4zwPwKt8aztRuqv0tNob">RS@xxx</code></td></tr>
+      <tr data-page-node-id="2auBRoooMhQzJC8Tv8yLKv"><td data-page-node-id="ySjSaqLI40OkErwYlHvfFb"><!--pnid:ZS8VAbjA5rHNmIWlV7pCqX-->本地有接口，服务器没有</td><td data-page-node-id="DM2pzupzm9Pxiw58xurIUy"><!--pnid:NFejJv7xN3fq7k9Bth0Dbi-->只发了前端，没发 DLL</td><td data-page-node-id="7xDMZxzcVD9ZeG8rlzGFAE"><!--pnid:ky4cgkXcWqc6wYlMkSHHcG-->补发后端插件并重启</td></tr>
+      <tr data-page-node-id="6MKe4jVSFeARlFpbEfzKK7"><td data-page-node-id="Z09XhUGFxUxk6vFdoH9h7K"><!--pnid:rJPfiMdsTh8YWGuNPSDyFX-->工时有、出差没有</td><td data-page-node-id="SN4GRTd97GHmRxVevQIgUo"><!--pnid:B0mx34kU31GInJq8aKr9Lv-->出差是新接口新表</td><td data-page-node-id="54wG3ttJeee45ESENvEXRb"><!--pnid:sah38jAb1duxptk8GPv3KN-->确认 DLL + 表都已上线</td></tr>
+    </tbody>
+  </table>
+
+  <div data-page-node-id="HlkVK9TCjuDFTExuAcN82Z" class="note"><b data-page-node-id="63PYbPYgZCXAo4X7XiZquZ"><!--pnid:Qdp5bRSa3G1P5sTApFws66-->新人上手路径：</b><!--pnid:fsoHWBGWreSmumMKuHH0vq-->读完架构说明 0~2 章 → 本地起 Redis + CI.Server 打开 Swagger → 跑通一个已有 API → 起 Web 10013 看 Network → 起 App 插件打开 PDA 页 → 只改前端文案走一遍打包，理解产物差异 → 最后才尝试后端加简单查询接口。</div>
+
+  <div data-page-node-id="DmV6gJsBavM2er8teLzvV8" class="warn"><b data-page-node-id="UkJRpWM7a1x6GDrQnZvhiK"><!--pnid:hQ0LwuQyQ0DFzFg1Yo9Xlt-->待补充的实施细节：</b><!--pnid:TPWtJaNfUAf1qt0xrfUyvo-->原文档说明 Web 的 qiankun 主应用仓库 / 发布平台不在本仓，因此图 1 中「发布到 Web 宿主 <code data-page-node-id="1bQe54A6G91lvcS2Ad9A0j" data-pnid-children="IqN3oAdltjgQbuMQ0yT3KO">/subapp/JYDZ/</code><!--pnid:JOQzdlExkuMdMohI4zweq6-->」按文档描述绘制，<b data-page-node-id="wiFZJoBi3uSDD4Em8eOTac"><!--pnid:qcdyn90ZEuFaJIONSGOehX-->实际执行以公司现网 Web 宿主发布流程为准</b><!--pnid:3v0pHwuNSlpXdntemWO22t-->；主应用如何挂菜单、PDA 入口如何配置，需由实施侧补充。</div>
+</section>
+
+<footer data-page-node-id="1FCpkTJuLyq3KntizdjW7Z">
+  <p data-page-node-id="Vn3RM6VQZ2imvZxFVgBlEU"><b data-page-node-id="3AGzrW4Vr3pnrX7ARt2Lyy"><!--pnid:0y6hEU2OL3zULP0frxwewo-->资料来源：</b><code data-page-node-id="oX3ttVq6MBVIKIH7kKhue0" data-pnid-children="K7Rbu09AdfGA5QoLD2uB5p">D:\AICodes\骏亚电子\01.Doc\项目架构说明.md</code><!--pnid:l8YNTkpnY9swuRRTaHqWIm-->（第 3、5、7 章为打包部署主要依据）</p>
+  <p data-page-node-id="93gcCkGXwHOgQr7RNziVUa"><b data-page-node-id="vPfnKJhI5t5JcvUQyoBOUF"><!--pnid:bJH63PpQvGZEU6r4Qir1dc-->使用说明：</b><!--pnid:EvDvEZODwKJqrPvyErNNGY-->本页为静态单文件，无外部依赖、无网络请求，可离线打开；可直接作为附件上传内部文档，也可用右上角按钮打印 / 另存为 PDF 后贴图。</p>
+  <p data-page-node-id="0M4L0aeyYRfFPvsnGJXTU0"><!--pnid:8ULW4WTU5ArgsyCCjtjBuZ-->整理日期：2026-12-03　｜　适用读者：第一次接触本项目的开发 / 实施 / 测试人员</p>
+</footer>
+
+</div>
+</body>
+</html>

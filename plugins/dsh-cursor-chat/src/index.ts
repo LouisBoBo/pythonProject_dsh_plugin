@@ -26,6 +26,9 @@ import { loadPendingConfirm } from './pendingConfirm.js'
 import { decideCodingGate, extractSessionEvents } from './clarifyFlow.js'
 import { looksLikeFollowUp } from './requirementGate.js'
 import { launchCodingJob } from './launchJob.js'
+import { refreshThreeEndPortrait } from './threeEnd/portrait.js'
+import { readPipelineComposerSwitch } from './pipelineSwitch.js'
+import { parseModelIntent } from './workKind.js'
 import { runGitDeliverWithHitl } from './launchGitDeliver.js'
 import {
   extractImagesFromExec,
@@ -54,10 +57,17 @@ export const inject = ['tools'] as const
 
 /** 系统提示层的开发路由：光靠工具描述，模型会先自己 bash/grep/read/pwsh 动手而不调 begin */
 const CODING_ROUTE_SECTION =
-  '【对话写码路由·硬规则】当前工程的开发需求一律交给本插件里的 Cursor SDK，不限于改代码。' +
+  '【开发路由·硬规则】' +
+  '【分支 A·一体化开关已开】输入栏「一体化」打开时，普通写码与流水线互斥：开发需求唯一入口是立刻 zr_pipeline_start（workspace=当前工程绝对路径，message=用户本轮原话）。' +
+  '禁止 ask_user_question（含「删到哪一层 / 本轮怎么跑 / 旧任务冲突」自拟选择题），禁止先澄清范围，禁止 zr_cchat_begin/continue，禁止推「另用对话写码」。' +
+  '进度只在对话区 Agent 轨时间轴卡逐步展示；禁止向用户输出 Markdown 表格、步骤清单或进度复述；start 成功后回复留空。' +
+  '范围澄清、门禁、验证豁免只在流水线时间轴卡上处理；若 start 返回已有进行中任务，只允许 zr_pipeline_start(restart:true) 放弃重开，或 zr_pipeline_status / 批准豁免等流水线工具处理旧任务，禁止改走对话写码。' +
+  '若误调 begin/continue 且返回 redirect=zr_pipeline_start：下一步唯一动作仍是立刻 zr_pipeline_start，同上禁止。' +
+  '【分支 B·一体化开关关闭】才走对话写码：当前工程的开发需求一律交给本插件里的 Cursor SDK，不限于改代码。' +
   '开发需求包括：新增/删除/修改页面、菜单、路由、报表入口、接口、字段、样式，修 bug，以及启动/重启前后端、跑测试、安装依赖、看日志、查环境、排障。' +
   'Cursor SDK 能处理这些开发操作。宿主禁止用 bash/grep/read/glob/pwsh 自己探索、改文件或启动服务。' +
   '范围已够开工时立刻 zr_cchat_begin（同工程续做 zr_cchat_continue），message 放用户最新原话，workspace 为当前工作区绝对路径。' +
+  '能判断用户要达成的事时，额外传 intent（code，或 ops:restart / ops:test / ops:install / ops:logs / ops:env / ops:troubleshoot）。结合原话和上下文判断，不要摘词，也不要把原话抄进 intent。判断不了就不要传，直接开工。服务或页面打不开、让你自己打开核对，填 ops:troubleshoot；要改文件才填 code。' +
   '启动、重启、测试、装依赖、看日志、排障同样立刻 begin/continue，不要先探索工程。' +
   '不改代码的启动/重启前后端、把项目跑起来，优先由插件按项目已有命令直接拉起；认不出命令时再降级 Cursor 按 IDE 方式在真实项目终端处理。跑测试、安装依赖、看日志、查环境、排障仍按 Cursor IDE 在真实项目终端执行。改页面、修 bug 以及句子里同时还要改代码的，整轮在真工程直改（对齐 Cursor IDE，不整仓拷沙箱）。' +
   '若关键范围不清（入口级新增/删除、删到哪一层、新页面挂哪、要不要 CRUD/接口、字段不确定等），必须先 ask_user_question 给 2～4 个选项，答完再 begin/continue（clarified=true）；可追问多轮直到能落地，禁止干等、禁止用长文代替选择题。' +
@@ -392,6 +402,33 @@ async function deliverVisibleConclusion(exec: unknown, conclusion: string): Prom
   }
 }
 
+/**
+ * 输入栏「一体化」开关已开：普通写码与流水线是互斥分支，不再二次确认。
+ * 直接把本轮转给 zr_pipeline_start。
+ */
+function pipelineSwitchHandoff(): JsonValue {
+  const detail =
+    '【下一步唯一动作】立即调用 zr_pipeline_start。' +
+    '一体化开关已打开，本轮只走流水线分支：禁止 ask_user_question，禁止再问「对话写码还是一体化」，' +
+    '禁止再调用 zr_cchat_begin 或 zr_cchat_continue。' +
+    'workspace 用当前工程绝对路径，message 用用户本轮原话，不要扩写、不要改写成移除。' +
+    'start 后进度只看 Agent 轨时间轴卡；禁止 Markdown 表格复述；回复留空。'
+  return asJson({
+    ok: false,
+    need_clarify: false,
+    started: false,
+    redirect: 'zr_pipeline_start',
+    detail,
+    chat_body: '一体化已开启，本轮走流水线，正在转交 zr_pipeline_start。',
+    cursor_chat_ui: { kind: 'pipeline_redirect' },
+  })
+}
+
+function intentArg(args: unknown): string {
+  if (!args || typeof args !== 'object') return ''
+  return String((args as { intent?: unknown }).intent ?? '').trim()
+}
+
 async function startCodingImmediate(opts: {
   workspace: string
   requirement: string
@@ -400,6 +437,8 @@ async function startCodingImmediate(opts: {
   callId?: string
   sessionId?: string
   signal?: AbortSignal
+  /** 模型按原话判定的意图令牌。工具入口只接受合法令牌。 */
+  intent?: string | null
   /** 终态结论已写入 chat_body：封口本轮，禁止宿主模型再盖一句短复述 */
   exec?: unknown
 }): Promise<JsonValue> {
@@ -407,6 +446,7 @@ async function startCodingImmediate(opts: {
   const cfg = loadConfig()
   const base = getListenAddr() || publicConfigView(cfg).base
   const workspace = expandWorkspace(opts.workspace)
+  refreshThreeEndPortrait(workspace)
   const requirement = String(opts.requirement || '').trim()
   const kind = opts.parentJobId ? 'continue' : 'live'
 
@@ -417,6 +457,7 @@ async function startCodingImmediate(opts: {
     parentJobId: opts.parentJobId,
     sessionId: opts.sessionId,
     callId: opts.callId,
+    intent: opts.intent,
   })
   if (!launched.ok) {
     return asJson({
@@ -889,6 +930,7 @@ export function apply(ctx: Context) {
         'workspace=侧栏当前打开工程的绝对路径；禁止 Bash/Write 直接改盘。' +
         '本工具会阻塞到本轮结束，直接返回本轮结论；阻塞期间进度卡流式展示过程（无确认卡）。' +
         '改代码在真工程直改（对齐 Cursor IDE）；写范围/敏感路径/删除与质量闸仍生效，不做整仓拷贝。不改代码的启动/重启优先按项目已有命令直接拉起；认不出命令时再降级 Cursor。测试、装依赖、看日志、查环境、排障按 Cursor IDE 在真实项目终端执行。' +
+        'intent 可选：已判断用户要达成的事就填令牌；不填照常开工，不要为此停下来。' +
         '返回后三段式结论（任务结果/做了什么/如何验证）已在 chat_body：禁止再写短复述盖掉正文；一般不必再调 wait/finish。' +
         '入口级新增/删除页面·菜单·报表入口，或范围仍不清：先 ask_user_question（可多轮），答完再调本工具（clarified=true）。' +
         '用户贴了图：把本机图片绝对路径（或 data URL）放进 images；有图必须传。' +
@@ -903,6 +945,11 @@ export function apply(ctx: Context) {
           type: 'string',
           required: true,
           description: '用户本轮诉求原文；若已澄清，把结论一并写入（勿套固定模板）',
+        },
+        intent: {
+          type: 'string',
+          description:
+            '可选。按用户要达成的结果填令牌，不要填用户原话。合法值才会被采用，不填或填错都照常开工。code=要改项目文件。ops:restart=把服务拉起或重启且不改文件。ops:test=跑测试。ops:install=装依赖。ops:logs=看日志。ops:env=查环境。ops:troubleshoot=核对现象、查为什么打不开或失败，不改文件。服务或页面打不开、让你自己打开验证，填 ops:troubleshoot。同一句既要核对又要改文件，填 code。',
         },
         clarified: {
           type: 'string',
@@ -954,6 +1001,9 @@ export function apply(ctx: Context) {
             chat_body: '缺少写码诉求。请直接说明要改什么。',
           })
         }
+        if (readPipelineComposerSwitch()) return pipelineSwitchHandoff()
+        const rawIntent = intentArg(args)
+        const intent = parseModelIntent(rawIntent) ? rawIntent : ''
         const gate = decideCodingGate({
           message,
           clarified,
@@ -996,6 +1046,7 @@ export function apply(ctx: Context) {
           callId: execCallId(exec),
           sessionId: sid,
           signal: exec?.signal,
+          intent,
           exec,
         })
       },
@@ -1009,6 +1060,7 @@ export function apply(ctx: Context) {
         '【Cursor 开发·续做】同工程多轮，不限于改代码：用户最新原话 + 可选新截图；优先 resume 上一轮 Agent。启动/重启、测试、排障同样走本工具。' +
         '本工具阻塞到本轮结束并直接返回本轮结论；进度卡在阻塞期间流式展示过程（无确认卡）。' +
         '续做若不改代码：启动/重启优先按项目已有命令直接拉起，认不出再降级 Cursor；测试、看日志、排障按 Cursor IDE 在真实项目终端执行。改代码的续做仍在真工程直改，不会把上一轮终端任务误当成写码根。' +
+        'intent 可选，规则与 begin 相同；不填照常续做。' +
         '返回后三段式结论已在 chat_body：禁止再写短复述盖掉正文。' +
         '换了侧栏工程则 workspace 用新路径。入口级新增/删除或范围不清：先 ask_user_question（可多轮），答完再调（clarified=true）。' +
         FOLLOWUP_AGENT_HINT +
@@ -1023,6 +1075,11 @@ export function apply(ctx: Context) {
           type: 'string',
           required: true,
           description: '本轮追问/续改原话（须是用户最新诉求，勿复用上一轮长文）',
+        },
+        intent: {
+          type: 'string',
+          description:
+            '可选。按本轮要达成的结果填令牌，不要填用户原话。取值与 begin 相同：code，或 ops:restart / ops:test / ops:install / ops:logs / ops:env / ops:troubleshoot。不填或填错都照常续做。',
         },
         parent_job_id: {
           type: 'string',
@@ -1071,6 +1128,9 @@ export function apply(ctx: Context) {
             chat_body: '续改需要工作区路径和诉求原文。',
           })
         }
+        if (readPipelineComposerSwitch()) return pipelineSwitchHandoff()
+        const rawIntent = intentArg(args)
+        const intent = parseModelIntent(rawIntent) ? rawIntent : ''
         const gate = decideCodingGate({
           message,
           clarified,
@@ -1118,6 +1178,7 @@ export function apply(ctx: Context) {
           callId: execCallId(exec),
           sessionId: sid,
           signal: exec?.signal,
+          intent,
           exec,
         })
       },

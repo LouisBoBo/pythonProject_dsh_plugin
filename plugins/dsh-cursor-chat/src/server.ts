@@ -11,6 +11,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import {
   applyConfigFromUi,
   cursorKeyReady,
+  defaultDataRoot,
   editableConfigView,
   loadConfig,
   publicConfigView,
@@ -38,6 +39,7 @@ import {
   setStatus,
 } from './jobs.js'
 import { runJobBackground, applyJobReview, steerJobBackground, healStalePendingReview, recoverOrphanRunningJobs, sealWithServices, foldLiveAudit } from './orchestrator/runJob.js'
+import { askCursorOnce } from './cursor/askOnce.js'
 import { expandWriteScopeWithCompanions } from './scopeCompanions.js'
 import { needsRequirementClarify } from './requirementGate.js'
 import {
@@ -47,6 +49,7 @@ import {
   requestOrigin,
 } from './localAccess.js'
 import { filterStoredImageRefs, type ChatImageRef } from './images.js'
+import { openProjectRelease, packageProjectRelease } from './projectRelease.js'
 import {
   bindPendingJob,
   cancelPendingConfirm,
@@ -57,6 +60,7 @@ import {
   loadPendingConfirm,
   releasePendingClaim,
 } from './pendingConfirm.js'
+import { PIPELINE_PROTOCOL_VERSION, protocolAccepted, readPipelineLink } from './pipelineLink.js'
 import {
   conclusionDeletedFiles,
   conclusionSyncedFiles,
@@ -185,6 +189,9 @@ function rejectBadOrigin(req: IncomingMessage, res: ServerResponse): boolean {
 
 const MAX_BODY = 1024 * 512
 
+/** /api/cursor-chat/complete 进程内并发上限（见该路由） */
+let completeInFlight = 0
+
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolveBody, reject) => {
     const chunks: Buffer[] = []
@@ -250,6 +257,85 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return
   }
 
+  if (method === 'POST' && path === '/api/cursor-chat/project-release') {
+    if (rejectBadOrigin(req, res)) return
+    let body: unknown = null
+    try {
+      body = parseJson(await readBody(req))
+    } catch {
+      send(res, 400, { ok: false, status: 'failed', result: '不能部署' }, req)
+      return
+    }
+    try {
+      send(res, 200, await packageProjectRelease(body, { dataRoot: cfg.dataRoot || defaultDataRoot() }), req)
+    } catch {
+      if (!res.headersSent) send(res, 200, { ok: false, status: 'failed', result: '打包失败' }, req)
+    }
+    return
+  }
+
+  if (method === 'POST' && path === '/api/cursor-chat/project-release/open') {
+    if (rejectBadOrigin(req, res)) return
+    let body: unknown = null
+    try {
+      body = parseJson(await readBody(req))
+    } catch {
+      send(res, 200, { ok: false, result: '安装包暂时打不开' }, req)
+      return
+    }
+    try {
+      send(res, 200, await openProjectRelease(body, { dataRoot: cfg.dataRoot || defaultDataRoot() }), req)
+    } catch {
+      if (!res.headersSent) send(res, 200, { ok: false, result: '安装包暂时打不开' }, req)
+    }
+    return
+  }
+
+  if (method === 'POST' && path === '/api/cursor-chat/complete') {
+    if (rejectBadOrigin(req, res)) return
+    let body: Record<string, unknown> = {}
+    try {
+      body = parseJson(await readBody(req))
+    } catch (err) {
+      send(res, 400, { ok: false, detail: String(err) }, req)
+      return
+    }
+    const prompt = String(body.prompt || '').trim()
+    const system = String(body.system || '').trim()
+    if (!prompt) {
+      send(res, 400, { ok: false, detail: '缺少 prompt' }, req)
+      return
+    }
+    // 本机 loopback 问答口：限制体量与并发，降低误用/刷 Key 的成本面
+    if (prompt.length > 80_000 || system.length > 20_000) {
+      send(res, 400, { ok: false, detail: 'prompt 过长', code: 'prompt_too_large' }, req)
+      return
+    }
+    if (!cursorKeyReady(cfg)) {
+      send(res, 503, { ok: false, detail: '未配置 Cursor API Key', code: 'cursor_key_missing' }, req)
+      return
+    }
+    if (completeInFlight >= 2) {
+      send(res, 429, { ok: false, detail: '问答忙，请稍后', code: 'complete_busy' }, req)
+      return
+    }
+    completeInFlight += 1
+    try {
+      const text = await askCursorOnce({
+        apiKey: cfg.cursorApiKey,
+        model: cfg.model,
+        system,
+        prompt,
+      })
+      send(res, 200, { ok: true, text, via: 'cursor-sdk' }, req)
+    } catch (err) {
+      send(res, 502, { ok: false, detail: String(err instanceof Error ? err.message : err).slice(0, 400) }, req)
+    } finally {
+      completeInFlight = Math.max(0, completeInFlight - 1)
+    }
+    return
+  }
+
   if (method === 'GET' && path === '/health') {
     const sampleDelete = '报表中心菜单删除设备维修、设备保养、设备点检报表'
     const pluginVersion = readPluginVersion()
@@ -297,6 +383,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       200,
       {
         ok: true,
+        protocol_version: PIPELINE_PROTOCOL_VERSION,
         config: editableConfigView(cfg),
         view: publicConfigView(cfg),
       },
@@ -359,6 +446,20 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       send(res, 400, { ok: false, detail: `工程路径无效：${workspace}` }, req)
       return
     }
+    if (!protocolAccepted(body.protocol_version)) {
+      send(
+        res,
+        400,
+        {
+          ok: false,
+          code: 'PROTOCOL_VERSION_MISMATCH',
+          detail: `protocol_version 不一致，本端 ${PIPELINE_PROTOCOL_VERSION}`,
+        },
+        req,
+      )
+      return
+    }
+    const link = readPipelineLink(body)
     const dataRoot = cfg.dataRoot || ''
     const rawImages = Array.isArray(body.images) ? (body.images as ChatImageRef[]) : undefined
     const images = rawImages?.length ? filterStoredImageRefs(rawImages, dataRoot) : undefined
@@ -369,6 +470,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       call_id: typeof body.call_id === 'string' ? body.call_id : undefined,
       session_id: typeof body.session_id === 'string' ? body.session_id : undefined,
       images,
+      pipeline_run_id: link.pipeline_run_id,
+      pipeline_epic_id: link.pipeline_epic_id,
+      pipeline_step_id: link.pipeline_step_id,
     })
     send(
       res,
@@ -384,6 +488,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
           image_names: (pending.images || []).map((x) => x.name || x.path.split(/[/\\]/).pop() || 'img'),
           status: pending.status,
           created_at: pending.created_at,
+          ...(pending.pipeline_run_id ? { pipeline_run_id: pending.pipeline_run_id } : {}),
+          ...(pending.pipeline_epic_id ? { pipeline_epic_id: pending.pipeline_epic_id } : {}),
+          ...(pending.pipeline_step_id ? { pipeline_step_id: pending.pipeline_step_id } : {}),
         },
       },
       req,
@@ -746,6 +853,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         write_scope: expandWriteScopeWithCompanions(cfg.writeScope),
         write_scope_source: (cfg.writeScope || []).length ? 'config' : null,
         continue_count: parentJobId ? (loadJob(parentJobId)?.continue_count || 0) + 1 : 0,
+        pipeline_run_id: pending0.pipeline_run_id,
+        pipeline_epic_id: pending0.pipeline_epic_id,
+        pipeline_step_id: pending0.pipeline_step_id,
       })
       bindPendingJob(confirmToken, job.id)
     } catch (err) {

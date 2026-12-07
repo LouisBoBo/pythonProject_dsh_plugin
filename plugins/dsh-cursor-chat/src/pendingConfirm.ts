@@ -4,6 +4,7 @@
  * 落盘：宿主工具创建 pending，子进程 HTTP 确认时可同读。
  */
 import { randomBytes } from 'node:crypto'
+import { keepPipelineId } from './pipelineLink.js'
 import { join } from 'node:path'
 import { readJsonFile, storeDir, withFileLock, writeJsonAtomic } from './diskStore.js'
 import type { ChatImageRef } from './images.js'
@@ -24,6 +25,10 @@ export type PendingConfirm = {
   call_id?: string
   /** DSH 会话 id，无 call_id 时的次级隔离 */
   session_id?: string
+  /** 流水线账本关联。普通写码不填。 */
+  pipeline_run_id?: string
+  pipeline_epic_id?: string
+  pipeline_step_id?: string
   created_at: number
   /** claiming 开始时间；进程崩溃后超时回 waiting，避免确认卡永久锁死 */
   claiming_at?: number
@@ -93,6 +98,9 @@ export function createPendingConfirm(opts: {
   parent_job_id?: string
   call_id?: string
   session_id?: string
+  pipeline_run_id?: string
+  pipeline_epic_id?: string
+  pipeline_step_id?: string
 }): PendingConfirm {
   const id = 'pcf-' + randomBytes(10).toString('hex')
   const row: PendingConfirm = {
@@ -109,6 +117,12 @@ export function createPendingConfirm(opts: {
   if (opts.parent_job_id) row.parent_job_id = String(opts.parent_job_id).trim()
   if (opts.call_id) row.call_id = String(opts.call_id).trim()
   if (opts.session_id) row.session_id = String(opts.session_id).trim()
+  const pipelineRunId = keepPipelineId(opts.pipeline_run_id)
+  const pipelineEpicId = keepPipelineId(opts.pipeline_epic_id)
+  const pipelineStepId = keepPipelineId(opts.pipeline_step_id)
+  if (pipelineRunId) row.pipeline_run_id = pipelineRunId
+  if (pipelineEpicId) row.pipeline_epic_id = pipelineEpicId
+  if (pipelineStepId) row.pipeline_step_id = pipelineStepId
   mutate((map) => {
     map[id] = row
   })

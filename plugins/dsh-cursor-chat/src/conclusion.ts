@@ -16,6 +16,8 @@ import {
   parseOpsListenPorts,
 } from './workKind.js'
 import type { CursorCodingJob } from './types.js'
+import { redactText } from './redact.js'
+import { buildVisitTableLines } from './visitTable.js'
 
 const SECTION_NAMES = [
   '结论',
@@ -77,6 +79,7 @@ function describeSyncedKinds(paths: string[]): string[] {
 function auditScopeLines(
   checks: { name: string; ok: boolean; detail: string }[],
   syncedPaths: string[],
+  inplace = false,
 ): string[] {
   const lines: string[] = []
   const seen = new Set<string>()
@@ -85,11 +88,19 @@ function auditScopeLines(
     seen.add(c.name)
     if (c.name === 'synced_bytes') {
       const kinds = describeSyncedKinds(syncedPaths)
-      lines.push(
-        kinds.length
-          ? `• 落盘：${kinds.join('、')}，本机内容与沙箱一致`
-          : '• 落盘：已同步文件的本机内容与沙箱一致',
-      )
+      if (inplace) {
+        lines.push(
+          kinds.length
+            ? `• 落盘：${kinds.join('、')}，文件已在本机工程`
+            : '• 落盘：已同步文件仍在本机工程',
+        )
+      } else {
+        lines.push(
+          kinds.length
+            ? `• 落盘：${kinds.join('、')}，本机内容与沙箱一致`
+            : '• 落盘：已同步文件的本机内容与沙箱一致',
+        )
+      }
     } else if (c.name === 'api_mount') {
       lines.push('• 后端接口挂载：读了 FastAPI 挂载文件，新路由已写入')
     } else if (c.name === 'menu') {
@@ -150,6 +161,56 @@ function statusHeadline(status: string): string {
   if (status === 'pending_review') return '⏳ 待审同步'
   if (status === 'blocked_no_runner') return '⚠ 无法开工'
   return `状态：${status || '未知'}`
+}
+
+/**
+ * 未完成收口：原因 + 可执行建议。禁止只堆报错；文案对用户友好。
+ */
+function incompleteGuide(input: {
+  inplace: boolean
+  landingDetail: string
+  auditFailed: boolean
+  serviceMiss: boolean
+  hardFails: { name: string; detail: string }[]
+  jobDetail: string
+}): { reasons: string[]; advice: string[] } {
+  const reasons: string[] = []
+  const advice: string[] = []
+  const seen = new Set<string>()
+  const push = (list: string[], raw: string) => {
+    const text = redactText(auditDetailForUser(String(raw || '').trim(), input.inplace), {
+      maxChars: 240,
+    }).value
+    if (!text || seen.has(text)) return
+    seen.add(text)
+    list.push(text)
+  }
+  if (input.landingDetail) push(reasons, input.landingDetail)
+  for (const fail of input.hardFails) {
+    push(reasons, fail.detail || fail.name)
+  }
+  if (input.serviceMiss) push(reasons, '本轮需要的前端/后端服务未就绪，无法按需求验收')
+  if (!reasons.length && input.jobDetail) push(reasons, input.jobDetail)
+  if (!reasons.length) push(reasons, '交付评估未通过，本轮不能标为已完成')
+
+  const names = new Set(input.hardFails.map((f) => f.name))
+  if (input.landingDetail || names.has('synced_bytes') || names.has('delete_target')) {
+    advice.push('在本对话补充要改的页面/接口或附图，继续说具体现象即可续改')
+  }
+  if (names.has('requirement_api') || names.has('api_mount') || names.has('requirement_page')) {
+    advice.push('说明期望的页面路径或接口路径后继续；写码会按评估项再验一遍')
+  }
+  if (input.serviceMiss || names.has('frontend_service') || names.has('backend_service')) {
+    advice.push('确认本机前后端已启动，或在结论旁按提示重启后端后再验收')
+  }
+  if (names.has('menu') || names.has('delete_claim')) {
+    advice.push('核对菜单/入口是否仍可见；若不对，直接说要隐藏或恢复哪一项')
+  }
+  if (!advice.length) {
+    advice.push('直接在本对话说明卡在哪一步（可附图），继续修到评估通过为止')
+  }
+  advice.push('不会把评估失败当成已完成留给你')
+  return { reasons: reasons.slice(0, 4), advice: advice.slice(0, 4) }
 }
 
 function escapeRe(s: string): string {
@@ -634,6 +695,43 @@ export function ensureConclusionTitle(md: string, workKind: string): string {
   return t.endsWith('\n') ? t : `${t}\n`
 }
 
+type ShownAudit = NonNullable<CursorCodingJob['delivery_audit']>
+
+/**
+ * 直改时文件在 Cursor 写盘时就已删掉，旧审计把「unlink 返回 0」写成沙箱没删。
+ * 账本里已有删除清单时，这条检查作废，不再拿它把本轮打成未完成。
+ */
+function dropFalseZeroDeleteClaim(
+  audit: ShownAudit | null | undefined,
+  inplace: boolean,
+  deletedCount: number,
+): { audit: ShownAudit | null | undefined; cleared: boolean } {
+  if (!inplace || deletedCount < 1 || !audit?.checks?.length) return { audit, cleared: false }
+  const checks = audit.checks.filter((check) => {
+    if (check.ok || check.name !== 'delete_claim') return true
+    return !/未产生文件删除（0\s*个）|沙箱未产生文件删除/.test(String(check.detail || ''))
+  })
+  if (checks.length === audit.checks.length) return { audit, cleared: false }
+  const failed = checks.some((check) => !check.ok)
+  const passed = checks.filter((check) => check.ok).length
+  const next: ShownAudit = {
+    ...audit,
+    checks,
+    ok: !failed && checks.length > 0,
+    completion: checks.length
+      ? { passed, total: checks.length, percent: Math.round((100 * passed) / checks.length) }
+      : audit.completion,
+    detail: failed ? audit.detail : '删除已在本机工程完成',
+  }
+  return { audit: next, cleared: next.ok === true }
+}
+
+function auditDetailForUser(detail: string, inplace: boolean): string {
+  const text = String(detail || '').trim()
+  if (!inplace) return text
+  return text.replace(/落盘指纹与沙箱一致/g, '本机工程文件仍在')
+}
+
 /** 终态结论：写入 DSH 聊天壳正文（卡片外），进度卡完成态亦展示同一份。 */
 export function formatChatConclusion(job: CursorCodingJob): string {
   const asst = preferredConclusionAssistantText(job.assistant_text || '')
@@ -782,7 +880,46 @@ export function formatChatConclusion(job: CursorCodingJob): string {
     return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
   }
 
-  // 空跑：无同步/无删除，却常有 Cursor 长文「改动/验收」——禁止当成已交付
+  // 账本里已有源码改动，但同步清单是空的：这是认账/拷贝失败，不是空跑。
+  // 典型现场：真工程直改已写入 cs/js，dotnet build 产出的 dll 超过 2MB，
+  // 旧逻辑整批抛错后 synced_files=[]，结论却写成「同步文件数 0 / 无可同步变更」。
+  const edited = uniqPaths([
+    ...(job.changed_files || []),
+    ...(job.review_in_scope || []),
+  ]).filter((p) => !isLocalDbRel(p))
+  if (!delivered && edited.length > 0 && (job.status === 'succeeded' || job.status === 'failed')) {
+    const detail = String(job.detail || '').replace(/\s+/g, ' ').trim()
+    const lines: string[] = []
+    lines.push(`## 本轮结论`)
+    lines.push(``)
+    lines.push(
+      inplaceRoot
+        ? `结果：❌ 本轮改了 ${edited.length} 个文件，文件已在真工程里，但同步认账没有完成。${detail}`
+        : `结果：❌ 本轮改了 ${edited.length} 个文件，但没有同步进目标工程。${detail}`,
+    )
+    lines.push(``)
+    lines.push(`改动：`)
+    lines.push(`• 已改文件 ${edited.length} 个，清单在下方「已编辑」卡片`)
+    lines.push(``)
+    lines.push(`说明：`)
+    lines.push(
+      inplaceRoot
+        ? `• 真工程直改不会回滚。下方「已编辑」卡片里的文件就是本轮落盘内容。`
+        : `• 同步在写入目标前中断，目标工程仍是开工时的内容。`,
+    )
+    if (/文件过大/.test(detail)) {
+      lines.push(`• 构建产物（如 dll）超过单文件上限时，会把同批认账打断；源码改动仍然有效。`)
+    }
+    lines.push(``)
+    lines.push(`请你验收：`)
+    lines.push(`1. 按下方「已编辑」卡片打开源码核对。`)
+    lines.push(`2. 若页面仍异常，直接续改并说明仍看到的 URL 或截图。`)
+    lines.push(``)
+    lines.push(`如需微调或修 bug，直接说具体问题即可（小改续改，大改会先澄清）。`)
+    return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
+  }
+
+  // 空跑：无同步/无删除，且没有有效源码改动，却常有 Cursor 长文「改动/验收」——禁止当成已交付
   if (!delivered && (job.status === 'succeeded' || job.status === 'failed')) {
     const onlyNoise =
       (job.changed_files || []).length > 0 &&
@@ -848,7 +985,8 @@ export function formatChatConclusion(job: CursorCodingJob): string {
 
   // 图二样式：短标签 + 冒号、段间空一行、改动用 • 列表。
   // 改动文件列表：不写进正文。交给 DSH 底座「已编辑 N 个文件」卡片（workspace/changes）。
-  const audit = job.delivery_audit
+  const shownAudit = dropFalseZeroDeleteClaim(job.delivery_audit, Boolean(inplaceRoot), deleted.length)
+  const audit = shownAudit.audit
   const auditFailed = Boolean(audit && audit.ok === false)
   const svc = job.service_check
   const landingMiss = (audit?.checks || []).find(
@@ -862,7 +1000,7 @@ export function formatChatConclusion(job: CursorCodingJob): string {
   // 落盘数量可以写，但审计或服务没过不得打已完成。模型「已完成」不采信。
   const serviceMiss = Boolean(svc && svc.required && !svc.skipped && svc.ok === false)
   const verifyMiss = auditFailed || serviceMiss
-  const landedOk = landed && !verifyMiss && job.status === 'succeeded'
+  const landedOk = landed && !verifyMiss && (job.status === 'succeeded' || shownAudit.cleared)
   const resultOne = (
     landedOk || (landed && verifyMiss)
       ? `${landingText}。`
@@ -871,7 +1009,11 @@ export function formatChatConclusion(job: CursorCodingJob): string {
         : resultSec.replace(/^说明方案\s*/i, '').trim() || '写码流程已结束。'
   ).replace(/\s+/g, ' ')
   const didLines = didBullets.map((b) => b.replace(/\s+/g, ' ').trim()).filter(Boolean)
-  const modelPoint = resultSec.replace(/^说明方案\s*/i, '').replace(/\s+/g, ' ').trim()
+  const modelPoint = resultSec
+    .replace(/^说明方案\s*/i, '')
+    .replace(/\*\*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
   const changeLines = [...didLines]
   if (
     landed &&
@@ -931,12 +1073,12 @@ export function formatChatConclusion(job: CursorCodingJob): string {
     if (auditFailed) {
       lines.push(auditHeadline(false, true, score))
       for (const c of audit.checks || []) {
-        const text = String(c.detail || c.name || '').trim()
+        const text = auditDetailForUser(String(c.detail || c.name || ''), Boolean(inplaceRoot))
         if (!text) continue
         lines.push(`• ${c.ok ? '通过' : '未过'}：${text}`)
       }
     } else if (audit.ok) {
-      const scope = auditScopeLines(audit.checks || [], synced)
+      const scope = auditScopeLines(audit.checks || [], synced, Boolean(inplaceRoot))
       if (softFails.length) {
         lines.push(
           `审计：⚠ 通过（含环境提示）` +
@@ -944,7 +1086,7 @@ export function formatChatConclusion(job: CursorCodingJob): string {
         )
         for (const line of scope) lines.push(line)
         for (const c of softFails) {
-          const text = String(c.detail || c.name || '').trim()
+          const text = auditDetailForUser(String(c.detail || c.name || ''), Boolean(inplaceRoot))
           if (text) lines.push(`• 提示：${text}`)
         }
       } else {
@@ -954,9 +1096,49 @@ export function formatChatConclusion(job: CursorCodingJob): string {
     }
     lines.push(``)
   }
+  const incomplete =
+    job.status === 'cancelled'
+      ? false
+      : Boolean(verifyMiss || landingMiss || status === '❌ 未完成' || job.status === 'failed')
+  if (incomplete) {
+    const hardFails = (audit?.checks || [])
+      .filter((c) => !c.ok)
+      .map((c) => ({ name: String(c.name || ''), detail: String(c.detail || '') }))
+    const guide = incompleteGuide({
+      inplace: Boolean(inplaceRoot),
+      landingDetail: landingMiss ? String(landingMiss.detail || '落盘未完成') : '',
+      auditFailed,
+      serviceMiss,
+      hardFails,
+      jobDetail: String(job.detail || ''),
+    })
+    lines.push(`原因：`)
+    for (const r of guide.reasons) lines.push(`• ${r}`)
+    lines.push(``)
+    lines.push(`建议：`)
+    for (const a of guide.advice) lines.push(`• ${a}`)
+    lines.push(``)
+  }
+  const visitTable =
+    job.status === 'cancelled' || verifyMiss
+      ? []
+      : buildVisitTableLines({
+          workspace: job.workspace || '',
+          changed: uniqPaths([
+            ...(job.synced_files || []),
+            ...(job.last_synced_files || []),
+            ...(job.changed_files || []),
+            ...(job.review_in_scope || []),
+          ]),
+          deleted,
+        })
+  const shownChanges =
+    visitTable.length && changeLinesSafe.length > 2
+      ? [...changeLinesSafe.slice(0, 2), '页面、地址、文件和接口见下方验收表']
+      : changeLinesSafe
   lines.push(`改动：`)
-  if (changeLinesSafe.length) {
-    for (const b of changeLinesSafe) lines.push(`• ${b}`)
+  if (shownChanges.length) {
+    for (const b of shownChanges) lines.push(`• ${b}`)
   } else {
     lines.push(`• 见上方结果说明`)
   }
@@ -1007,8 +1189,15 @@ export function formatChatConclusion(job: CursorCodingJob): string {
   if (job.status !== 'cancelled' && !verifyMiss) {
     lines.push(``)
     lines.push(`请你验收：`)
-    for (let i = 0; i < verifyLines.length; i++) {
-      lines.push(`${i + 1}. ${verifyLines[i]}`)
+    if (visitTable.length) {
+      lines.push(``)
+      lines.push(...visitTable)
+      lines.push(``)
+      lines.push(`打开上表地址，核对页面是否与文件、接口一致。`)
+    } else {
+      for (let i = 0; i < verifyLines.length; i++) {
+        lines.push(`${i + 1}. ${verifyLines[i]}`)
+      }
     }
   }
 

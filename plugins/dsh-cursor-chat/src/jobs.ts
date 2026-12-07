@@ -5,6 +5,7 @@ import { loadConfig } from './config.js'
 import { formatChatConclusion } from './conclusion.js'
 import type { CursorCodingJob, JobStatus, StreamEvent } from './types.js'
 import { cancelGitDeliverWait } from './gitDeliverWait.js'
+import { keepPipelineId } from './pipelineLink.js'
 import { cancelPendingConfirm, findPendingByJobId } from './pendingConfirm.js'
 import { cancelUserChoice } from './userChoice.js'
 
@@ -81,6 +82,9 @@ function migrateJob(raw: CursorCodingJob): CursorCodingJob {
     sandbox_skipped_files: raw.sandbox_skipped_files || [],
     agent_id: raw.agent_id ?? null,
     run_id: raw.run_id ?? null,
+    pipeline_run_id: keepPipelineId(raw.pipeline_run_id),
+    pipeline_epic_id: keepPipelineId(raw.pipeline_epic_id),
+    pipeline_step_id: keepPipelineId(raw.pipeline_step_id),
     continue_count: raw.continue_count ?? 0,
     conclusion_delivered: Boolean(raw.conclusion_delivered),
     conclusion_at: raw.conclusion_at ?? null,
@@ -96,6 +100,16 @@ function migrateJob(raw: CursorCodingJob): CursorCodingJob {
       raw.work_kind === 'ops' || raw.work_kind === 'code' || raw.work_kind === 'git_deliver'
         ? raw.work_kind
         : undefined,
+    ops_terminal:
+      raw.ops_terminal === 'restart' ||
+      raw.ops_terminal === 'test' ||
+      raw.ops_terminal === 'install' ||
+      raw.ops_terminal === 'logs' ||
+      raw.ops_terminal === 'env' ||
+      raw.ops_terminal === 'troubleshoot' ||
+      raw.ops_terminal === 'generic'
+        ? raw.ops_terminal
+        : null,
     git_deliver: raw.git_deliver && typeof raw.git_deliver === 'object' ? raw.git_deliver : null,
   }
 }
@@ -243,6 +257,10 @@ export function createJob(input: {
   write_scope_source?: 'config' | 'auto' | 'open' | null
   continue_count?: number
   work_kind?: 'code' | 'ops' | 'git_deliver'
+  ops_terminal?: 'restart' | 'test' | 'install' | 'logs' | 'env' | 'troubleshoot' | 'generic' | null
+  pipeline_run_id?: string
+  pipeline_epic_id?: string
+  pipeline_step_id?: string
 }): CursorCodingJob {
   const now = new Date().toISOString()
   const workKind =
@@ -257,6 +275,7 @@ export function createJob(input: {
     workspace: String(input.workspace || '').trim(),
     requirement: String(input.requirement || '').trim(),
     work_kind: workKind,
+    ops_terminal: workKind === 'ops' ? input.ops_terminal || null : null,
     images: input.images && input.images.length ? input.images.slice(0, 8) : undefined,
     parent_job_id: input.parent_job_id ? String(input.parent_job_id).trim() : null,
     dsh_session_id: input.dsh_session_id ? String(input.dsh_session_id).trim() : null,
@@ -286,6 +305,9 @@ export function createJob(input: {
     sandbox_skipped_files: [],
     agent_id: null,
     run_id: null,
+    ...(keepPipelineId(input.pipeline_run_id) ? { pipeline_run_id: keepPipelineId(input.pipeline_run_id) } : {}),
+    ...(keepPipelineId(input.pipeline_epic_id) ? { pipeline_epic_id: keepPipelineId(input.pipeline_epic_id) } : {}),
+    ...(keepPipelineId(input.pipeline_step_id) ? { pipeline_step_id: keepPipelineId(input.pipeline_step_id) } : {}),
     continue_count: input.continue_count ?? 0,
     conclusion_delivered: false,
     conclusion_at: null,

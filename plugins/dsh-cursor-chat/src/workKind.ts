@@ -79,6 +79,10 @@ function opsLooksLikeTroubleshoot(t: string): boolean {
   if (/为什么.{0,10}(报错|失败|起不来|挂了|不行)/.test(t)) return true
   if (/(启动|重启).{0,8}(失败|报错|错误|异常|不了)/.test(t)) return true
   if (/起不来/.test(t)) return true
+  // 「服务/页面打不开，自行验证」是验收，不是写码。要改代码的句子已由 looksLikeCodeChange 先拦下。
+  if (/(服务|页面|网站|前端|后端|localhost|127\.0\.0\.1).{0,16}打不开/.test(t)) return true
+  if (/打不开.{0,12}(服务|页面|网站|前端|后端)/.test(t)) return true
+  if (/(自行|自己)验证/.test(t) && /(服务|页面|打不开|localhost|127\.0\.0\.1|https?:)/i.test(t)) return true
   return false
 }
 
@@ -129,6 +133,42 @@ export function classifyWork(message: string): WorkKind {
   if (looksLikeCodeChange(message)) return 'code'
   if (looksLikeDevOps(message)) return 'ops'
   return 'code'
+}
+
+export type ModelIntent = {
+  workKind: WorkKind
+  opsTerminal: OpsTerminalKind | null
+}
+
+/**
+ * 只认模型给出的意图令牌。用户原话、空串、自造词都返回 null，禁止在这里扫关键词。
+ */
+export function parseModelIntent(raw: unknown): ModelIntent | null {
+  const text = String(raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, '')
+  if (!text) return null
+  if (text === 'code') return { workKind: 'code', opsTerminal: null }
+  const normalized = text.replace(/^ops[_:]/, 'ops:')
+  if (normalized === 'ops') return { workKind: 'ops', opsTerminal: 'generic' }
+  const match = /^ops:(restart|test|install|logs|env|troubleshoot|generic)$/.exec(normalized)
+  if (!match) return null
+  return { workKind: 'ops', opsTerminal: match[1] as OpsTerminalKind }
+}
+
+/**
+ * 模型已经给出合法意图时，以它为准，不再用关键词改判。
+ * 没有意图令牌时才退回 classifyWork，供旧任务和内部调用。
+ */
+export function resolveWorkIntent(requirement: string, intent: unknown): ModelIntent {
+  const parsed = parseModelIntent(intent)
+  if (parsed) return parsed
+  const workKind = classifyWork(requirement)
+  return {
+    workKind,
+    opsTerminal: workKind === 'ops' ? classifyOpsTerminal(requirement) : null,
+  }
 }
 
 /** 重启/启动要核对哪一侧端口。没点名时两侧都看，识别不到端口就不作为失败条件。 */

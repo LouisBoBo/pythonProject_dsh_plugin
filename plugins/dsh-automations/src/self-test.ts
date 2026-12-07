@@ -59,6 +59,7 @@ import {
 import { isPromptSkeleton, resolveRewriteDraft, rewriteAutomationPrompt } from './rewrite.js'
 import { resolveMesEntity, loadMesEntities, type MesEntity } from './mes_catalog.js'
 import { runCustomAgent } from './agent.js'
+import { renderGateReviewChannels } from './gate_card.js'
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg)
@@ -1254,6 +1255,24 @@ assert(mes && mes.prompt.includes('禁止：Markdown 表格'), 'mes prompt has f
     rmSync(meterHome, { recursive: true, force: true })
     if (prevDshHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prevDshHome
+    const token = 'approval-token-must-stay-out'
+    const hash = 'abcdef1234567890abcdef1234567890'
+    const rendered = renderGateReviewChannels({
+      gate_id: 'G2',
+      step_id: '4',
+      risk_level: 'L2',
+      summary: '改文案',
+      artifact_hash: hash,
+      token,
+    })
+    assert(rendered.wecom.includes('产物摘要：改文案'), 'wecom summary')
+    assert(rendered.feishu.includes('产物摘要：改文案'), 'feishu summary')
+    assert(rendered.wecom.includes(hash.slice(0, 8)), 'wecom hash prefix')
+    assert(rendered.feishu.includes(hash.slice(0, 8)), 'feishu hash prefix')
+    assert(!rendered.wecom.includes(hash), 'wecom hides full hash')
+    assert(!rendered.feishu.includes(hash), 'feishu hides full hash')
+    assert(!rendered.wecom.includes(token) && !rendered.feishu.includes(token), 'card omits token')
+
     console.log('self-test ok')
   })().catch((err) => {
     console.error(err)

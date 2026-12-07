@@ -48,6 +48,11 @@ export type CursorCodingJob = {
    */
   work_kind?: 'code' | 'ops' | 'git_deliver'
   /**
+   * 模型给出的运维细类。有值时执行面认它，不再按诉求关键词重判。
+   * 仅 work_kind=ops 时有意义。
+   */
+  ops_terminal?: 'restart' | 'test' | 'install' | 'logs' | 'env' | 'troubleshoot' | 'generic' | null
+  /**
    * Git 交付确认卡快照（权威字段；仅 work_kind=git_deliver）。
    * 确认后写入结果摘要，供结论卡展示。
    */
@@ -115,7 +120,11 @@ export type CursorCodingJob = {
   /** 拷贝超时/失败而未进入沙箱的文件（相对路径） */
   sandbox_skipped_files?: string[]
   agent_id: string | null
+  /** Cursor Agent 的 run id。流水线任务号用 pipeline_run_id，不要写进这里。 */
   run_id: string | null
+  pipeline_run_id?: string
+  pipeline_epic_id?: string
+  pipeline_step_id?: string
   continue_count: number
   /** 本任务「本轮结论」是否已交付（begin/continue 收口或 finish 兜底）；再写码须改走 continue */
   conclusion_delivered?: boolean

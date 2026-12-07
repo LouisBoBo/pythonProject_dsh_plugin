@@ -224,9 +224,17 @@ export function validateDeleteCompletion(
   requirement: string,
   assistantText: string,
   deletedFiles: string[],
-  opts?: { target_root?: string; forced_deletes?: string[] },
+  opts?: {
+    target_root?: string
+    forced_deletes?: string[]
+    synced_files?: string[]
+    /** 真工程直改：文件直接落在本机工程，没有沙箱拷贝这一步 */
+    direct_disk?: boolean
+  },
 ): string {
   if (!isDeleteIntent(requirement)) return ''
+  const direct = opts?.direct_disk === true
+  const place = direct ? '本机工程' : '沙箱'
   const claimed = extractClaimedDeletedPaths(assistantText)
   const deletedNorm = new Set([
     ...(deletedFiles || []).map(p => String(p).replace(/删除 /g, '').replace(/\\/g, '/').trim().replace(/^\.\/?/, '')),
@@ -239,18 +247,32 @@ export function validateDeleteCompletion(
     if (root && existsSync(join(root, rel))) orphans.push(rel)
   }
   if (orphans.length) {
-    return `删除未完成：以下文件仍在本机工程中：${orphans.slice(0, 8).join('、')}。` +
-      'Cursor 须在沙箱内物理删除这些文件（不可只在文案写「已删除」）；请核对需求后重新开工。'
+    return `删除未完成：以下文件仍在${place}中：${orphans.slice(0, 8).join('、')}。` +
+      (direct
+        ? '请在工程目录里删除这些文件后再验收。'
+        : 'Cursor 须在沙箱内物理删除这些文件（不可只在文案写「已删除」）；请核对需求后重新开工。')
   }
   if (claimed.length && !deletedNorm.size) {
-    if (root && verifyDeleteOnTarget(root, requirement).ok) return ''
-    return `沙箱未产生文件删除（0 个），但终稿声称已删 ${claimed.length} 个文件，` +
-      '本机页面/API 不会被自动清理。请重新开工并确认 Cursor 执行了 rm/Delete。'
+    if (
+      root &&
+      verifyDeleteOnTarget(root, requirement, {
+        synced_files: opts?.synced_files,
+        deleted_files: [...deletedNorm],
+      }).ok
+    ) {
+      return ''
+    }
+    return direct
+      ? `本机工程没有删除文件，但终稿声称已删 ${claimed.length} 个。这些文件还在盘上，请续改并在工程目录里删除。`
+      : `沙箱未产生文件删除（0 个），但终稿声称已删 ${claimed.length} 个文件，` +
+          '本机页面/API 不会被自动清理。请重新开工并确认 Cursor 执行了 rm/Delete。'
   }
   if (!deletedNorm.size && /页面|功能|模块|视图|组件|子项/.test(requirement)) {
-    if (root && verifyDeleteOnTarget(root, requirement).ok) return ''
-    return '删除类任务须在沙箱内物理删除页面/组件文件（当前 0 个删除）。' +
-      '仅改菜单或路由不够，请重新开工。'
+    if (root && verifyDeleteOnTarget(root, requirement, { synced_files: opts?.synced_files }).ok) return ''
+    return direct
+      ? '删除类任务须在工程目录里删除页面或组件文件（当前没有删除）。只改菜单或路由不够，请续改。'
+      : '删除类任务须在沙箱内物理删除页面/组件文件（当前 0 个删除）。' +
+          '仅改菜单或路由不够，请重新开工。'
   }
   return ''
 }

@@ -709,6 +709,14 @@ async function waitReady(
   }
 }
 
+/**
+ * 同一条项目命令再拉一次也解决不了：解释器缺模块。
+ * 只认启动日志里的 ModuleNotFoundError / No module named，不认「端口未响应」。
+ */
+export function launchNeedsSdkRepair(detail: string): boolean {
+  return /no module named\s+\S+|ModuleNotFoundError/i.test(String(detail || ''))
+}
+
 export type StartServicesResult = {
   ok: boolean
   detail: string

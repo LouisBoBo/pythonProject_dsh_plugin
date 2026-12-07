@@ -11,7 +11,7 @@ import { expandWriteScopeWithCompanions } from './scopeCompanions.js'
 import { bindPendingJob, createPendingConfirm } from './pendingConfirm.js'
 import type { ChatImageRef } from './images.js'
 import type { CursorCodingJob } from './types.js'
-import { classifyOpsTerminal, classifyWork, opsRunningStatus, opsWantsRunningService } from './workKind.js'
+import { opsRunningStatus, resolveWorkIntent } from './workKind.js'
 
 export type LaunchJobInput = {
   workspace: string
@@ -20,6 +20,8 @@ export type LaunchJobInput = {
   parentJobId?: string | null
   sessionId?: string | null
   callId?: string | null
+  /** 模型按用户原话给出的意图令牌。空则退回关键词，仅供旧调用。 */
+  intent?: string | null
 }
 
 export type LaunchJobResult =
@@ -85,7 +87,8 @@ export function launchCodingJob(input: LaunchJobInput): LaunchJobResult {
   }
 
   const cfg = loadConfig()
-  const workKind = classifyWork(requirement)
+  const resolved = resolveWorkIntent(requirement, input.intent)
+  const workKind = resolved.workKind
   let job: CursorCodingJob
   try {
     job = createJob({
@@ -100,6 +103,7 @@ export function launchCodingJob(input: LaunchJobInput): LaunchJobResult {
       write_scope_source: normalizeWriteScope(cfg.writeScope).length ? 'config' : null,
       continue_count: parentJobId ? (loadJob(parentJobId)?.continue_count || 0) + 1 : 0,
       work_kind: workKind,
+      ops_terminal: resolved.opsTerminal,
     })
   } catch (err) {
     return { ok: false, detail: `创建任务失败：${String(err).slice(0, 160)}` }
@@ -107,9 +111,9 @@ export function launchCodingJob(input: LaunchJobInput): LaunchJobResult {
 
   const queuedDetail =
     workKind === 'ops'
-      ? opsWantsRunningService(requirement)
+      ? resolved.opsTerminal === 'restart'
         ? '已开工，按项目命令启动/重启服务，不改代码…'
-        : `已开工，${opsRunningStatus(classifyOpsTerminal(requirement)).replace(/^正在/, '准备')}`
+        : `已开工，${opsRunningStatus(resolved.opsTerminal || 'generic').replace(/^正在/, '准备')}`
       : '已开工，后台准备真工程写码与 Cursor…'
   setStatus(job, 'queued', queuedDetail)
   // 落盘 pending(call_id→job_id)：begin 阻塞未返回时，进度卡用 pending-latest 挂 SSE

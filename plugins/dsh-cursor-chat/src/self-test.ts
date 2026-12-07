@@ -66,16 +66,19 @@ import {
   parseOrmTablesFromModel,
   verifySchemaDriftOnTarget,
 } from './schemaDriftVerify.js'
-import { verifyDeleteOnTarget } from './deleteVerify.js'
+import { validateDeleteCompletion, verifyDeleteOnTarget } from './deleteVerify.js'
+import { buildVisitTableLines } from './visitTable.js'
 import { verifyAddMenuOnTarget } from './menuVerify.js'
 import {
   inferSparseBeforeAfter,
   diffSnapshots,
   filterMeaningfulRels,
   listSandboxTargetDrift,
+  MAX_FILE_BYTES,
   prepareSandboxForJob,
   prepareSandboxSparse,
   prepareSandboxReuse,
+  deliveredDeleteRels,
   syncChangedToTarget,
   verifySyncedFingerprints,
 } from './sandbox.js'
@@ -130,7 +133,8 @@ import {
 } from './requirementGate.js'
 import { decideCodingGate, readAskUserAfterLastUser } from './clarifyFlow.js'
 import { launchCodingJob } from './launchJob.js'
-import { planProjectServices } from './opsRestart.js'
+import { readPipelineComposerSwitch } from './pipelineSwitch.js'
+import { launchNeedsSdkRepair, planProjectServices } from './opsRestart.js'
 import { buildPrompt, runningBulkInstallTool } from './cursor/runner.js'
 import { inferShellToolOutcome, opsEvidenceProblem } from './transcript.js'
 import { answerUserChoice, cancelUserChoice, waitForUserChoice } from './userChoice.js'
@@ -139,6 +143,8 @@ import {
   classifyOpsTerminal,
   classifyWork,
   codingParentLink,
+  parseModelIntent,
+  resolveWorkIntent,
   isInventoryOnlyRequirement,
   opsRestartVerifySteps,
   opsRunningStatus,
@@ -243,6 +249,27 @@ async function main() {
       : resolve(tilde)
     assert(expanded === resolve(homedir(), 'Desktop/fake-ws-for-cc-test'), '~/ 展开失败')
     console.log('ok: tilde expand contract')
+  }
+
+  // 流水线关联：只认 pipeline_*，禁止把 Cursor run_id 写成流水线编号
+  {
+    const { readPipelineLink, protocolAccepted, PIPELINE_PROTOCOL_VERSION } = await import(
+      './pipelineLink.js'
+    )
+    const linked = readPipelineLink({
+      pipeline_run_id: 'run-1',
+      pipeline_epic_id: 'epic-1',
+      pipeline_step_id: '5',
+      run_id: 'cursor-run-should-ignore',
+    })
+    assert(linked.pipeline_run_id === 'run-1', 'pipeline_run_id 须保留')
+    assert(linked.pipeline_epic_id === 'epic-1', 'pipeline_epic_id 须保留')
+    assert(linked.pipeline_step_id === '5', 'pipeline_step_id 须保留')
+    const aliased = readPipelineLink({ run_id: 'only-run', epic_id: 'only-epic', step_id: '1' })
+    assert(!aliased.pipeline_run_id && !aliased.pipeline_epic_id && !aliased.pipeline_step_id, '裸 run_id 不得进流水线字段')
+    assert(protocolAccepted(undefined) && protocolAccepted(PIPELINE_PROTOCOL_VERSION), '协议缺省/本版放行')
+    assert(!protocolAccepted(PIPELINE_PROTOCOL_VERSION + 1), '协议错版拒绝')
+    console.log('ok: pipeline link fields')
   }
 
   // Git 交付：纯函数 + 临时仓（不碰写码主路径）
@@ -1298,6 +1325,66 @@ async function main() {
     assert(classifyWork('为什么后端起不来') === 'ops', '起不来诊断是排障')
     assert(classifyWork('检查一下环境') === 'ops', '查环境按 Cursor 在真实项目执行')
     assert(classifyWork('把项目跑起来') === 'ops', '把项目跑起来不进写码沙箱')
+    assert(
+      classifyWork('http://localhost:5175/ 服务打不开自行验证') === 'ops',
+      '服务打不开并自行验证是验收，不得进写码沙箱',
+    )
+    assert(
+      classifyOpsTerminal('http://localhost:5175/ 服务打不开自行验证') === 'troubleshoot',
+      '自行验证走排障，不按重启拉起',
+    )
+    assert(
+      opsWantsRunningService('http://localhost:5175/ 服务打不开自行验证') === false,
+      '自行验证不得误进项目命令重启',
+    )
+    assert(classifyWork('服务打不开，修一下页面') === 'code', '打不开同时要修仍走写码')
+    assert(parseModelIntent('http://localhost:5175/ 服务打不开自行验证') === null, '用户原话不能当成意图令牌')
+    assert(parseModelIntent('') === null, '空意图无效')
+    assert(parseModelIntent('code')?.workKind === 'code', '模型可直接判定写码')
+    const verifyIntent = parseModelIntent('ops:troubleshoot')
+    assert(
+      verifyIntent?.workKind === 'ops' && verifyIntent.opsTerminal === 'troubleshoot',
+      '模型可把自行验证判成排障',
+    )
+    const routed = resolveWorkIntent('新增一个报表页面', 'ops:troubleshoot')
+    assert(routed.workKind === 'ops' && routed.opsTerminal === 'troubleshoot', '有模型意图时不得再按关键词改判')
+    const stillCode = resolveWorkIntent('重启前后端服务', 'code')
+    assert(stillCode.workKind === 'code' && stillCode.opsTerminal === null, '模型判写码时不得被重启关键词改回运维')
+    const noToken = resolveWorkIntent('新增一个报表页面', '')
+    assert(noToken.workKind === 'code', '没给意图令牌时写码句仍按原路径开工')
+    const badToken = resolveWorkIntent('重启前后端服务', '服务打不开自行验证')
+    assert(badToken.workKind === 'ops' && badToken.opsTerminal === 'restart', '非法令牌不得拒单，退回原路径')
+    assert(routeSrc.includes('intent'), 'begin/continue 接受模型传入的 intent')
+    assert(routeSrc.includes('parseModelIntent'), '入口须解析模型意图')
+    assert(!routeSrc.includes('missingIntentResult'), '没有意图令牌不得拒掉开工')
+    const switchFile = join(workspace, 'composer-switch.json')
+    assert(readPipelineComposerSwitch(switchFile) === false, '开关文件不存在视为关闭')
+    writeFileSync(switchFile, '{"enabled":true}', 'utf8')
+    assert(readPipelineComposerSwitch(switchFile) === true, '布尔 true 才算打开一体化')
+    writeFileSync(switchFile, '{"enabled":"true"}', 'utf8')
+    assert(readPipelineComposerSwitch(switchFile) === false, '字符串 true 不得当成已打开')
+    assert(
+      routeSrc.includes('if (readPipelineComposerSwitch()) return pipelineSwitchHandoff()'),
+      '写码入口须在开工前看一体化开关',
+    )
+    assert(routeSrc.includes('立即调用 zr_pipeline_start'), '开关打开后须直接转交流水线')
+    assert(
+      routeSrc.includes("kind: 'pipeline_redirect'"),
+      '开关打开后须标记 pipeline_redirect，不再二次确认分支',
+    )
+    assert(
+      !routeSrc.includes('请在弹框里选择本轮怎么跑'),
+      '开关打开后不得再弹「对话写码还是一体化」',
+    )
+    assert(routeSrc.includes('【分支 A·一体化开关已开】'), '系统路由须把一体化写成独立分支')
+    assert(
+      routeSrc.includes('禁止 ask_user_question（含「删到哪一层 / 本轮怎么跑 / 旧任务冲突」自拟选择题）'),
+      '开关打开时系统路由须禁止先澄清再进流水线',
+    )
+    assert(routeSrc.includes('禁止推「另用对话写码」'), '开关打开时不得再推对话写码分支')
+    const handoffAt = routeSrc.indexOf('if (readPipelineComposerSwitch()) return pipelineSwitchHandoff()')
+    const gateAt = routeSrc.indexOf('decideCodingGate({')
+    assert(handoffAt >= 0 && gateAt >= 0 && handoffAt < gateAt, '开关打开时要先于写码门禁转交流水线')
     assert(opsWantsRunningService('重启前后端服务') === true, '重启须走项目命令拉起')
     assert(opsWantsRunningService('把项目跑起来') === true, '跑起来须走项目命令拉起')
     assert(opsWantsRunningService('启动前后端') === true, '启动前后端须走项目命令拉起')
@@ -1518,6 +1605,28 @@ async function main() {
       assert(
         runJobSrcOps.includes('缺端口不得再交给 Cursor'),
         '端口未齐不得再交给 Cursor',
+      )
+      assert(
+        launchNeedsSdkRepair(
+          '后端 app.main:app :8009 没有起来。C:\\Python314\\python.exe: No module named uvicorn',
+        ),
+        '解释器缺模块必须交给 Cursor SDK 修环境',
+      )
+      assert(
+        launchNeedsSdkRepair('ModuleNotFoundError: No module named \'fastapi\''),
+        'ModuleNotFoundError 必须交给 Cursor SDK',
+      )
+      assert(
+        !launchNeedsSdkRepair('后端 app.main:app :8009 已执行，端口仍未响应'),
+        '只是端口未响应不得交给 Cursor',
+      )
+      assert(
+        !launchNeedsSdkRepair('验收未过：后端没有在听。前端 5175 在听；后端 8009 未监听'),
+        '端口验收句不得单独触发 Cursor',
+      )
+      assert(
+        runJobSrcOps.includes('launchNeedsSdkRepair'),
+        '重启收口须按缺模块把失败交给 Cursor，而不是直接失败',
       )
       assert(runJobSrcOps.includes('验收通过'), '端口齐了才算完成')
       assert(runJobSrcOps.includes('验收未过'), '端口未齐须抛出问题再纠错一轮')
@@ -1862,6 +1971,8 @@ async function main() {
       assert(clientSrcLink.includes('button type="button" class="cc-md-link"'), '链接用 button 避免宿主剥 a')
       assert(clientSrcLink.includes('function lightMdNodes'), '结论正文须用真实链接节点，不能只靠 HTML 字符串')
       assert(clientSrcLink.includes('lightMdNodes(md)'), 'Git 结论 turnTail 须挂真实链接节点')
+      assert(clientSrcLink.includes('lightMdTableVNode'), '结论表须走专用表格节点')
+      assert(clientSrcLink.includes('dangerouslySetInnerHTML'), '表格用 HTML 渲染，避免宿主丢掉 table 节点')
       assert(clientSrcLink.includes('browseLinkVNode'), '托管站地址须渲染成可点击链接')
     }
     console.log('ok: dev work routes to cursor sdk')
@@ -2784,6 +2895,167 @@ async function main() {
       assert(emptyBody.indexOf('硬配置拦截') < 0, '普通空跑不得套硬配置话术')
     }
     {
+      // 直改已改源码，但超限 dll 把认账打成 failed、synced 仍为空：不得写成空跑 / 同步 0
+      const blocked = createJob({ workspace, requirement: '加班报表认账失败' })
+      patchJob(blocked.id, {
+        sandbox_path: workspace,
+        assistant_text: '已在 UDTEST 增加员工加班报表。'.repeat(6),
+        changed_files: ['src/a.cs', '06.CoreServer/Release Assemblies/Plugins/A.dll'],
+        review_in_scope: ['src/a.cs', '06.CoreServer/Release Assemblies/Plugins/A.dll'],
+        synced_files: [],
+        last_synced_files: [],
+        review_gate: 'auto_failed',
+      })
+      setStatus(
+        loadJob(blocked.id)!,
+        'failed',
+        'Error: 文件过大，拒绝认账：06.CoreServer/Release Assemblies/Plugins/A.dll',
+      )
+      const blockedBody = formatChatConclusion(loadJob(blocked.id)!)
+      assert(blockedBody.indexOf('写码空跑已拦截') < 0, '认账失败不得写成空跑')
+      assert(blockedBody.indexOf('无可同步变更') < 0, '有改动文件不得说无可同步变更')
+      assert(blockedBody.indexOf('同步文件数：0') < 0, '有改动文件不得写同步文件数 0')
+      assert(blockedBody.indexOf('文件过大') >= 0, '结论须保留体积超限原因')
+      assert(blockedBody.indexOf('已改文件 2 个') >= 0, '结论须写出检测到的改动文件数')
+      assert(blockedBody.indexOf('已在真工程里') >= 0, '直改须说明文件已在真工程')
+    }
+    {
+      // 直改删除：账本已有删除清单，旧审计却写「沙箱未产生文件删除（0 个）」
+      const directDel = createJob({ workspace, requirement: '删除员工加班报表' })
+      patchJob(directDel.id, {
+        sandbox_path: workspace,
+        assistant_text: '已删除页面文件。'.repeat(8),
+        changed_files: ['40.APP/Plugins/UDTEST/src/pages/index.js'],
+        synced_files: ['40.APP/Plugins/UDTEST/src/pages/index.js'],
+        last_synced_files: ['40.APP/Plugins/UDTEST/src/pages/index.js'],
+        deleted_files: [
+          '40.APP/Plugins/UDTEST/src/services/EmployeeOvertime.js',
+          '40.APP/Plugins/UDTEST/src/pages/App/EmployeeOvertime/index.js',
+        ],
+        delivery_audit: {
+          ok: false,
+          detail: '沙箱未产生文件删除（0 个），但终稿声称已删 6 个文件',
+          checks: [
+            { name: 'synced_bytes', ok: true, detail: '落盘指纹与沙箱一致' },
+            { name: 'delete_target', ok: true, detail: '「员工加班报表」相关菜单、页面与路由已清除' },
+            {
+              name: 'delete_claim',
+              ok: false,
+              detail:
+                '沙箱未产生文件删除（0 个），但终稿声称已删 6 个文件，本机页面/API 不会被自动清理。请重新开工并确认 Cursor 执行了 rm/Delete。',
+            },
+          ],
+          completion: { passed: 2, total: 3, percent: 67 },
+        },
+      })
+      setStatus(loadJob(directDel.id)!, 'failed', '沙箱未产生文件删除（0 个）')
+      const directBody = formatChatConclusion(loadJob(directDel.id)!)
+      assert(directBody.indexOf('沙箱未产生文件删除') < 0, '直改不得再说沙箱 0 删除')
+      assert(directBody.indexOf('本机内容与沙箱一致') < 0, '直改落盘说明不得再写沙箱')
+      assert(directBody.indexOf('已删除 2 个文件') >= 0, '直改结论须写出账本删除数')
+      assert(directBody.indexOf('✅ 已完成') >= 0, '仅有这条误判时结论应为已完成')
+    }
+    {
+      // 验收表：页面、可访问地址、文件、接口。有表时不再把模型验收长文编成 1.2.3.
+      const visitRoot = mkdtempSync(join(tmpdir(), 'cc-visit-'))
+      try {
+        const pageDir = join(visitRoot, 'src/pages/App/EmployeeOvertime')
+        mkdirSync(pageDir, { recursive: true })
+        mkdirSync(join(visitRoot, 'src/services'), { recursive: true })
+        mkdirSync(join(visitRoot, 'src/pages'), { recursive: true })
+        writeFileSync(join(visitRoot, '.env'), 'PORT=8020\n', 'utf8')
+        writeFileSync(
+          join(visitRoot, 'src/layouts/index.js'),
+          'switch (location.toString().split("?")[1]) { case "/App/EmployeeOvertime": break }\n',
+          'utf8',
+        )
+        writeFileSync(
+          join(visitRoot, 'src/pages/index.js'),
+          "const pages = [{ name: '员工加班报表', path: '?/App/EmployeeOvertime' }]\n",
+          'utf8',
+        )
+        writeFileSync(
+          join(pageDir, 'index.js'),
+          "export function page(){ return EmployeeOvertimeApi.GetOvertimeReport() }\n",
+          'utf8',
+        )
+        writeFileSync(
+          join(visitRoot, 'src/services/EmployeeOvertime.js'),
+          '/**\n * 员工加班报表\n */\nexport function GetOvertimeReport(){ return request.get(`/UD/MO/UserAttendance/GetOvertimeReport`) }\n',
+          'utf8',
+        )
+        writeFileSync(
+          join(visitRoot, 'UserAttendanceController.cs'),
+          'public object GetOvertimeReport(){ return null; }\n',
+          'utf8',
+        )
+        const changed = [
+          'src/pages/index.js',
+          'src/pages/App/EmployeeOvertime/index.js',
+          'src/services/EmployeeOvertime.js',
+          'UserAttendanceController.cs',
+        ]
+        const table = buildVisitTableLines({ workspace: visitRoot, changed, deleted: [] })
+        assert(table[0] === '| 页面 | 地址 | 文件 | 接口 |', '验收表须有页面/地址/文件/接口')
+        assert(table.some((line) => line.includes('员工加班报表')), '验收表须用菜单里的页面名')
+        assert(
+          table.some((line) => line.includes('http://127.0.0.1:8020/?/App/EmployeeOvertime')),
+          '验收表须给出带端口的可打开地址',
+        )
+        assert(table.some((line) => line.includes('`GetOvertimeReport`')), '本轮改过的接口不标已有')
+        assert(!table.some((line) => line.includes('已有 GetOvertimeReport')), '控制器里已有该方法时不得写成已有')
+        const visitJob = createJob({ workspace: visitRoot, requirement: '新增员工加班报表' })
+        patchJob(visitJob.id, {
+          sandbox_path: visitRoot,
+          assistant_text:
+            '## 说明方案\n**结论**\n已完成\n\n**做了什么**\n' +
+            '- 新增页面\n- 新增接口\n- 改菜单\n- 改样式\n\n**验收**\n1. 在目录执行打包流程\n2. 打开首页确认链接\n',
+          synced_files: changed,
+          changed_files: changed,
+          delivery_audit: { ok: true, detail: '通过', checks: [], completion: { passed: 1, total: 1, percent: 100 } },
+        })
+        setStatus(loadJob(visitJob.id)!, 'succeeded', '已同步 4 个文件')
+        const visitBody = formatChatConclusion(loadJob(visitJob.id)!)
+        assert(visitBody.includes('| 页面 | 地址 | 文件 | 接口 |'), '结论验收段须出表')
+        assert(visitBody.includes('员工加班报表'), '结论表须含页面名')
+        assert(!visitBody.includes('执行打包流程'), '有验收表时不再铺模型验收长文')
+        const vueRoot = mkdtempSync(join(tmpdir(), 'cc-visit-vue-'))
+        mkdirSync(join(vueRoot, 'src/views/EmployeeWorkHour'), { recursive: true })
+        mkdirSync(join(vueRoot, 'src/router'), { recursive: true })
+        writeFileSync(join(vueRoot, 'vue.config.js'), 'module.exports = { devServer: { port: 10013 } }\n', 'utf8')
+        writeFileSync(
+          join(vueRoot, 'src/router/index.js'),
+          'const router = new VueRouter({ mode: "history", routes })\n',
+          'utf8',
+        )
+        writeFileSync(
+          join(vueRoot, 'src/views/EmployeeWorkHour/index.vue'),
+          '<vxe-colgroup title="员工工时报表"></vxe-colgroup>\n<script>export default { name: "EmployeeWorkHour" }</script>\n',
+          'utf8',
+        )
+        writeFileSync(
+          join(vueRoot, 'src/views/EmployeeWorkHour/Api.js'),
+          "export const getAll = () => ({ url: '/api/UD/MO/UserAttendance/GetAttendanceReport' })\n",
+          'utf8',
+        )
+        const vueTable = buildVisitTableLines({
+          workspace: vueRoot,
+          changed: ['src/views/EmployeeWorkHour/index.vue', 'src/views/EmployeeWorkHour/Api.js'],
+          deleted: [],
+        })
+        assert(vueTable.some((line) => line.includes('员工工时报表')), 'Vue 页须取表格标题')
+        assert(
+          vueTable.some((line) => line.includes('http://127.0.0.1:10013/EmployeeWorkHour')),
+          'history 路由须给出可打开的地址',
+        )
+        assert(vueTable.some((line) => line.includes('已有 GetAttendanceReport')), '未改后端的接口标已有')
+        assert(!vueTable.some((line) => line.includes('/#/EmployeeWorkHour')), 'history 模式不得写成 hash 地址')
+        rmSync(vueRoot, { recursive: true, force: true })
+      } finally {
+        rmSync(visitRoot, { recursive: true, force: true })
+      }
+    }
+    {
       // config 硬闸：有范围外变更、0 同步 → 明示硬配置拦截，不套空跑
       const gated = createJob({ workspace, requirement: '硬配置拦截结论' })
       patchJob(gated.id, {
@@ -3358,6 +3630,60 @@ async function main() {
       rmSync(root, { recursive: true, force: true })
     }
     console.log('ok: sync skips locked local db')
+  }
+
+  // 真工程直改：dotnet build 产出的超限 dll 不得把同批源码认账整单抛掉
+  {
+    const root = mkdtempSync(join(tmpdir(), 'cc-oversize-ack-'))
+    const bigDir = join(root, '06.CoreServer', 'Release Assemblies', 'Plugins')
+    mkdirSync(bigDir, { recursive: true })
+    mkdirSync(join(root, 'src'), { recursive: true })
+    writeFileSync(join(root, 'src', 'a.cs'), 'class A {}\n', 'utf8')
+    writeFileSync(join(bigDir, 'A.dll'), Buffer.alloc(MAX_FILE_BYTES + 1))
+    try {
+      const written = syncChangedToTarget(root, root, [
+        'src/a.cs',
+        '06.CoreServer/Release Assemblies/Plugins/A.dll',
+      ])
+      assert(written.includes('src/a.cs'), '超限 dll 不得挡住源码认账')
+      assert(
+        written.includes('06.CoreServer/Release Assemblies/Plugins/A.dll'),
+        '直改已落盘的大文件仍应认账',
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+    console.log('ok: inplace oversize still acknowledges')
+  }
+
+  // 沙箱拷贝：超限文件只跳过自己；同批源码仍要写入。全是超限文件才整单拒绝。
+  {
+    const root = mkdtempSync(join(tmpdir(), 'cc-oversize-copy-'))
+    const sb = join(root, 'sandbox')
+    const tg = join(root, 'target')
+    mkdirSync(join(sb, 'src'), { recursive: true })
+    mkdirSync(join(tg, 'src'), { recursive: true })
+    mkdirSync(join(sb, 'bin'), { recursive: true })
+    writeFileSync(join(sb, 'src', 'a.cs'), 'class New {}\n', 'utf8')
+    writeFileSync(join(tg, 'src', 'a.cs'), 'class Old {}\n', 'utf8')
+    writeFileSync(join(sb, 'bin', 'A.dll'), Buffer.alloc(MAX_FILE_BYTES + 1))
+    try {
+      const written = syncChangedToTarget(sb, tg, ['src/a.cs', 'bin/A.dll'])
+      assert(written.includes('src/a.cs'), '超限 dll 不得挡住源码拷贝')
+      assert(!written.includes('bin/A.dll'), '超限 dll 不得拷进目标')
+      assert(readFileSync(join(tg, 'src', 'a.cs'), 'utf8') === 'class New {}\n', '源码须写入目标')
+      assert(!existsSync(join(tg, 'bin', 'A.dll')), '目标不得出现超限 dll')
+      let threw = ''
+      try {
+        syncChangedToTarget(sb, tg, ['bin/A.dll'])
+      } catch (err) {
+        threw = String(err)
+      }
+      assert(threw.includes('文件过大'), '仅有超限文件时仍应拒绝同步')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+    console.log('ok: sandbox oversize skips itself')
   }
 
   // 空跑拦截：相对开工快照无 diff 时，沙箱↔目标漂移须可检出并补同步；纯噪音不得当 meaningful

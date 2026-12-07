@@ -1,6 +1,6 @@
 /**
  * 任务上下文右侧栏：只读聚合写码 Job / Git 摘要 / ESC 状态；提交走 begin-ui → 对话确认卡。
- * BUILD_MARK: acontext-0.1.67-launch-301
+ * BUILD_MARK: acontext-0.1.77-releases-newest
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-agent-context',
@@ -2795,13 +2795,13 @@ window.__ModuleLoader__.load({
 
     function ensureDeskCss() {
       if (typeof document === 'undefined') return
-      ;['acx-desk-css', 'acx-desk-css-v2', 'acx-desk-css-v3', 'acx-desk-css-v4', 'acx-desk-css-v5', 'acx-desk-css-v6', 'acx-desk-css-v7'].forEach(function (id) {
+      ;['acx-desk-css', 'acx-desk-css-v2', 'acx-desk-css-v3', 'acx-desk-css-v4', 'acx-desk-css-v5', 'acx-desk-css-v6', 'acx-desk-css-v7', 'acx-desk-css-v8'].forEach(function (id) {
         var prev = document.getElementById(id)
         if (prev) prev.remove()
       })
-      if (document.getElementById('acx-desk-css-v8')) return
+      if (document.getElementById('acx-desk-css-v9')) return
       var style = document.createElement('style')
-      style.id = 'acx-desk-css-v8'
+      style.id = 'acx-desk-css-v9'
       style.textContent = [
         '.acx-desk{box-sizing:border-box;height:100%;overflow:auto;padding:0 28px 48px;color:#1f2328;font:inherit;background:#f6f7f9}',
         'body[data-ds-dark-theme] .acx-desk{color:#e8e8e8;background:#1a1a1a}',
@@ -2848,6 +2848,8 @@ window.__ModuleLoader__.load({
         '@media (max-width:860px){.acx-desk-grid{grid-template-columns:1fr}}',
         '.acx-desk-row-btn{box-sizing:border-box;min-width:52px;height:28px;padding:0 10px;border:1px solid #185fa5;border-radius:8px;background:#185fa5;color:#fff;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}',
         '.acx-desk-row-btn:hover{background:#134e86}',
+        '.acx-desk-row-btn:disabled,.acx-desk-row-btn.is-busy{opacity:.72;cursor:default}',
+        '.acx-desk-row-btn:disabled:hover,.acx-desk-row-btn.is-busy:hover{background:#185fa5}',
         '.acx-desk-row-btn.is-confirm{background:#9a6700;border-color:#9a6700}',
         '.acx-desk-row-btn.is-quiet{background:#fff;color:#185fa5}',
         'body[data-ds-dark-theme] .acx-desk-row-btn.is-quiet{background:#2c2c2e;color:#79b8ff}',
@@ -3026,68 +3028,84 @@ window.__ModuleLoader__.load({
           ? h('div', null,
               deployNotice ? h('div', { className: 'acx-desk-empty' }, deployNotice) : null,
               deskTable(['端', '插件', '产物', '改动', '操作'], deployable.map(function (row) {
-                return h('tr', { key: row.end + ':' + row.name },
+                var packKey = String(row.end || '') + ':' + String(row.name || '')
+                var rowBusy = deployingMap[packKey] === true
+                var btnLabel = rowBusy ? '打包中' : (formal && confirmKey === packKey ? '确认打包' : '打包')
+                return h('tr', { key: packKey },
                   h('td', null, row.end),
                   h('td', null, row.name),
                   h('td', null, row.artifact),
                   h('td', null, String(row.file_count || 0) + ' 个文件'),
-                  h('td', null, (function () {
-                    var key = row.end + ':' + row.name
-                    var rowBusy = !!deployingMap[key]
-                    return h('button', {
-                    type: 'button',
-                    className: 'acx-desk-row-btn' + (formal && confirmKey === key ? ' is-confirm' : ''),
-                    disabled: rowBusy,
-                    onClick: function () {
-                      if (deployingMap[key]) return
-                      if (formal && confirmKey !== key) {
-                        setConfirmKey(key)
-                        setDeployNotice('将为正式环境打包，不会上传到服务器。再点一次确认。')
-                        return
-                      }
-                      setConfirmKey('')
-                      setDeployingMap(function (cur) {
-                        var next = {}
-                        for (var k in cur) if (Object.prototype.hasOwnProperty.call(cur, k)) next[k] = cur[k]
-                        next[key] = true
-                        return next
-                      })
-                      setDeployNotice('')
-                      fetch(DESK_API + '/deploy', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          workspace: workspace,
-                          session_id: deskBus.sessionId || '',
-                          end: row.end,
-                          name: row.name,
-                          target: formal ? '正式' : '开发',
-                          cursor_chat_base: cursorBase(),
-                        }),
-                      })
-                        .then(function (res) { return res.json() })
-                        .then(function (body) {
-                          setDeployNotice(
-                            (body && (body.reason || body.result)) ||
-                              '对话写码未响应：请确认已启用「对话写码」并完全退出客户端再开',
-                          )
-                          setReload(function (n) { return n + 1 })
-                        })
-                        .catch(function () {
-                          setDeployNotice('对话写码未响应：请确认已启用「对话写码」并完全退出客户端再开')
-                        })
-                        .then(function () {
-                          setDeployingMap(function (cur) {
-                            var next = {}
+                  h('td', null,
+                    h('button', {
+                      // busy 变化时强制重挂，避免文案残留到其它行
+                      key: packKey + (rowBusy ? ':busy' : ':idle'),
+                      type: 'button',
+                      'data-pack-key': packKey,
+                      'data-pack-busy': rowBusy ? '1' : '0',
+                      className: 'acx-desk-row-btn'
+                        + (rowBusy ? ' is-busy' : '')
+                        + (formal && confirmKey === packKey ? ' is-confirm' : ''),
+                      disabled: rowBusy,
+                      onClick: function () {
+                        if (deployingMap[packKey] === true) return
+                        if (formal && confirmKey !== packKey) {
+                          setConfirmKey(packKey)
+                          setDeployNotice('将为正式环境打包，不会上传到服务器。再点一次确认。')
+                          return
+                        }
+                        setConfirmKey('')
+                        setDeployingMap(function (cur) {
+                          if (cur && cur[packKey] === true) return cur
+                          var next = {}
+                          if (cur) {
                             for (var k in cur) {
-                              if (Object.prototype.hasOwnProperty.call(cur, k) && k !== key) next[k] = cur[k]
+                              if (Object.prototype.hasOwnProperty.call(cur, k) && cur[k] === true) next[k] = true
                             }
-                            return next
-                          })
+                          }
+                          next[packKey] = true
+                          return next
                         })
-                    },
-                  }, rowBusy ? '打包中' : (formal && confirmKey === key ? '确认打包' : '打包'))
-                  })()),
+                        setDeployNotice('')
+                        fetch(DESK_API + '/deploy', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            workspace: workspace,
+                            session_id: deskBus.sessionId || '',
+                            end: row.end,
+                            name: row.name,
+                            target: formal ? '正式' : '开发',
+                            cursor_chat_base: cursorBase(),
+                          }),
+                        })
+                          .then(function (res) { return res.json() })
+                          .then(function (body) {
+                            setDeployNotice(
+                              (body && (body.reason || body.result)) ||
+                                '对话写码未响应：请确认已启用「对话写码」并完全退出客户端再开',
+                            )
+                            setReload(function (n) { return n + 1 })
+                          })
+                          .catch(function () {
+                            setDeployNotice('对话写码未响应：请确认已启用「对话写码」并完全退出客户端再开')
+                          })
+                          .then(function () {
+                            setDeployingMap(function (cur) {
+                              var next = {}
+                              if (cur) {
+                                for (var k in cur) {
+                                  if (Object.prototype.hasOwnProperty.call(cur, k) && k !== packKey && cur[k] === true) {
+                                    next[k] = true
+                                  }
+                                }
+                              }
+                              return next
+                            })
+                          })
+                      },
+                    }, btnLabel),
+                  ),
                 )
               }), true)
             )

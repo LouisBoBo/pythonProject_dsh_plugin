@@ -642,12 +642,15 @@ export function verifySyncedFingerprints(
   const tg = resolve(String(target || ''))
   const missing: string[] = []
   const mismatched: string[] = []
+  const directDisk = Boolean(sb && tg && isSameWorkspaceRoot(sb, tg))
   if (!sb || !tg || !existsSync(sb) || !existsSync(tg)) {
     return {
       ok: false,
       missing: [],
       mismatched: [],
-      detail: '交付审计失败：沙箱或目标工程路径无效',
+      detail: directDisk
+        ? '交付审计失败：本机工程路径无效'
+        : '交付审计失败：沙箱或目标工程路径无效',
     }
   }
   for (const raw of rels || []) {
@@ -675,7 +678,12 @@ export function verifySyncedFingerprints(
     if (dstFp !== srcFp) mismatched.push(r)
   }
   if (!missing.length && !mismatched.length) {
-    return { ok: true, missing, mismatched, detail: '落盘指纹与沙箱一致' }
+    return {
+      ok: true,
+      missing,
+      mismatched,
+      detail: directDisk ? '本机工程文件仍在' : '落盘指纹与沙箱一致',
+    }
   }
   const parts: string[] = []
   if (missing.length) parts.push(`目标缺失：${missing.slice(0, 6).join('、')}`)
@@ -962,7 +970,9 @@ export function syncChangedToTarget(
   if (!existsSync(tg) || !statSync(tg).isDirectory()) {
     throw new Error('目标目录无效')
   }
-  // 真工程直改：文件已在目标盘，同步=校验存在并认账（不做拷贝、不回滚）
+  // 真工程直改：文件已在目标盘，同步=校验存在并认账（不做拷贝、不回滚）。
+  // 体积上限只约束沙箱拷贝。直改时 dotnet build 常改出 >2MB 的 dll，
+  // 若在这里整批抛错，源码已经落盘却会被结论记成「同步 0 / 空跑」。
   if (isSameWorkspaceRoot(sb, tg)) {
     const written: string[] = []
     for (const raw of changedRels) {
@@ -973,14 +983,13 @@ export function syncChangedToTarget(
       if (!existsSync(dest) || !statSync(dest).isFile()) {
         throw new Error(`真工程中缺少已改文件：${rel}`)
       }
-      const st = statSync(dest)
-      if (st.size > MAX_FILE_BYTES) throw new Error(`文件过大，拒绝认账：${rel}`)
       written.push(rel)
     }
     if (!written.length) throw new Error('没有可认账的有效文件')
     return written
   }
   const planned: { rel: string; src: string; dest: string }[] = []
+  const skippedOversize: string[] = []
   let totalBytes = 0
   for (const raw of changedRels) {
     const rel = normalizeRel(raw)
@@ -991,7 +1000,11 @@ export function syncChangedToTarget(
       throw new Error(`沙箱中缺少待同步文件：${rel}`)
     }
     const st = statSync(src)
-    if (st.size > MAX_FILE_BYTES) throw new Error(`文件过大，拒绝同步：${rel}`)
+    // 单个构建产物超限只跳过自己，不得让同批源码整单失败
+    if (st.size > MAX_FILE_BYTES) {
+      skippedOversize.push(rel)
+      continue
+    }
     if (totalBytes + st.size > MAX_TOTAL_WRITE_BYTES) {
       throw new Error(`本任务同步字节超限（>${MAX_TOTAL_WRITE_BYTES}）`)
     }
@@ -1000,7 +1013,12 @@ export function syncChangedToTarget(
     planned.push({ rel, src, dest })
     totalBytes += st.size
   }
-  if (!planned.length) throw new Error('没有可同步的有效文件')
+  if (!planned.length) {
+    if (skippedOversize.length) {
+      throw new Error(`文件过大，拒绝同步：${skippedOversize.slice(0, 3).join(', ')}`)
+    }
+    throw new Error('没有可同步的有效文件')
+  }
   const written: string[] = []
   for (const item of planned) {
     mkdirSync(dirname(item.dest), { recursive: true })
@@ -1041,4 +1059,32 @@ export function applyDeletesToTarget(target: string, deletedRels: string[]): str
     }
   }
   return removed
+}
+
+/**
+ * 本轮应交付的删除清单。
+ * 真工程直改时 Cursor 已经把文件删掉，applyDeletes 再 unlink 会得到 0。
+ * 目标上已经不存在的请求路径仍算删除完成，不能记成「沙箱删除 0 个」。
+ */
+export function deliveredDeleteRels(
+  workspace: string,
+  requested: string[],
+  unlinked: string[],
+): string[] {
+  const tg = resolve(workspace)
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of [...(unlinked || []), ...(requested || [])]) {
+    const rel = normalizeRel(raw)
+    if (!rel || seen.has(rel) || isSensitiveRel(rel)) continue
+    const dest = join(tg, rel)
+    try {
+      if (existsSync(dest)) continue
+    } catch {
+      continue
+    }
+    seen.add(rel)
+    out.push(rel)
+  }
+  return out
 }

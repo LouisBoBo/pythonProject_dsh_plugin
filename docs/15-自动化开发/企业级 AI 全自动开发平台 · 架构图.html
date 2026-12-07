@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html data-page-node-id="If5ZLS2GGFuzchkU68TQBH" lang="zh-CN">
+<head data-page-node-id="OGh5WyzPdLDJ4z7qJ9bIwf">
+<script data-page-node-id="8JUm7NL4tQt2brsQ6TPQVe" src="/page/page_comm/inject.js"></script>
+<meta data-page-node-id="BVKI0FY74bvP4FjQyzPy1V" charset="UTF-8">
+<meta data-page-node-id="TLtadtCjDcdTLbgAnuukle" content="width=device-width, initial-scale=1" name="viewport">
+<title data-page-node-id="Nge0R6dRezMLdwGAGUsdwt" data-pnid-children="crnIz5CdUqbySsxFHi6Blt">企业级 AI 全自动开发平台 · 架构图 v1.0</title>
+<style data-page-node-id="C4MgWGkibfaBKo2oEUOUdE" data-pnid-children="j7Ao2RcdLhSj28d5bhfeyO">
+:root{
+  --bg:#f5f7fa; --card:#ffffff; --ink:#1b2536; --ink2:#4a5769; --ink3:#7b8798;
+  --line:#dde3ec; --line2:#e9edf3; --navy:#1e3a5f; --blue:#2563eb; --blue-bg:#eef4ff;
+  --teal:#0f766e; --teal-bg:#e8f6f4; --amber:#b45309; --amber-bg:#fff5e6;
+  --red:#b91c1c; --red-bg:#fdefef; --purple:#6d28d9; --purple-bg:#f3edff;
+  --gray-bg:#f1f3f7; --mono:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;font-size:13px;line-height:1.6}
+.wrap{max-width:1500px;margin:0 auto;padding:28px 30px 70px}
+header{background:linear-gradient(135deg,#1e3a5f 0%,#24508a 60%,#2f6bb5 100%);color:#fff;border-radius:14px;padding:30px 34px;margin-bottom:22px;box-shadow:0 6px 24px rgba(30,58,95,.16)}
+header h1{margin:0 0 8px;font-size:27px;letter-spacing:.5px}
+header .sub{font-size:13px;opacity:.9;margin-bottom:16px}
+.badges{display:flex;gap:8px;flex-wrap:wrap}
+.badge{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.28);padding:5px 11px;border-radius:20px;font-size:11.5px}
+.meta{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:18px}
+.meta div{background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:9px 12px;font-size:11.5px}
+.meta b{display:block;opacity:.72;font-weight:500;margin-bottom:2px;font-size:10.5px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px 24px;margin-bottom:18px;box-shadow:0 1px 3px rgba(20,40,80,.04)}
+.sec-head{display:flex;align-items:baseline;justify-content:space-between;border-bottom:2px solid var(--navy);padding-bottom:10px;margin-bottom:18px}
+h2{font-size:17px;margin:0;color:var(--navy)}
+.sec-head span{font-size:11.5px;color:var(--ink3)}
+h3{font-size:14px;margin:20px 0 9px;color:var(--navy);border-left:3px solid var(--blue);padding-left:9px}
+h3:first-of-type{margin-top:4px}
+p{margin:8px 0;color:var(--ink2)}
+table{width:100%;border-collapse:collapse;font-size:12px;margin:10px 0}
+th{background:#f0f3f8;color:var(--navy);text-align:left;padding:8px 10px;border:1px solid var(--line);font-weight:600;white-space:nowrap}
+td{padding:8px 10px;border:1px solid var(--line);vertical-align:top;color:var(--ink2)}
+tr:nth-child(even) td{background:#fafbfd}
+code{font-family:var(--mono);font-size:11.3px;background:var(--gray-bg);padding:1px 5px;border-radius:4px;color:#244}
+.mono{font-family:var(--mono);font-size:11.3px}
+.tag{display:inline-block;padding:2px 7px;border-radius:4px;font-size:10.5px;font-weight:600;white-space:nowrap}
+.t-have{background:var(--teal-bg);color:var(--teal)}
+.t-mod{background:var(--amber-bg);color:var(--amber)}
+.t-new{background:var(--purple-bg);color:var(--purple)}
+.t-hard{background:var(--blue-bg);color:var(--blue)}
+.t-human{background:var(--amber-bg);color:var(--amber)}
+.t-rec{background:var(--gray-bg);color:var(--ink2)}
+.t-deny{background:var(--red-bg);color:var(--red)}
+.note{background:var(--blue-bg);border-left:4px solid var(--blue);padding:11px 14px;border-radius:0 8px 8px 0;margin:12px 0;color:#284a80;font-size:12px}
+.warn{background:var(--red-bg);border-left:4px solid var(--red);padding:11px 14px;border-radius:0 8px 8px 0;margin:12px 0;color:#7f2020;font-size:12px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+/* 分层架构图 */
+.arch{display:grid;grid-template-columns:112px 1fr 190px;gap:10px;align-items:stretch}
+.layer-label{background:var(--navy);color:#fff;border-radius:8px;padding:12px 8px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:5px}
+.layer-label .lv{font-family:var(--mono);font-size:11px;opacity:.7}
+.layer-label .lt{font-size:12.5px;font-weight:700;line-height:1.35}
+.layer-label .ld{font-size:10px;opacity:.75;line-height:1.4}
+.layer-body{border:1px solid var(--line);border-radius:8px;padding:12px;background:#fcfdff}
+.layer-title{font-size:11.5px;color:var(--ink3);margin-bottom:9px;font-weight:600;letter-spacing:.4px}
+.cps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.cps.c3{grid-template-columns:repeat(3,1fr)}
+.cps.c5{grid-template-columns:repeat(5,1fr)}
+.cp{border:1px solid var(--line);border-radius:7px;padding:9px 10px;background:#fff;min-height:74px}
+.cp .cid{font-family:var(--mono);font-size:10px;color:var(--blue);font-weight:700}
+.cp .cname{font-size:12px;font-weight:600;color:var(--ink);margin:2px 0 3px}
+.cp .cdesc{font-size:10.5px;color:var(--ink3);line-height:1.45}
+.cp .cfile{font-family:var(--mono);font-size:9.8px;color:#6b7789;margin-top:4px;word-break:break-all}
+.cp.new{border-color:#c9b6f0;background:#fbf8ff}
+.cp.mod{border-color:#eacb96;background:#fffbf4}
+.cp.have{border-color:#b8ded8;background:#f6fcfb}
+.cross{border:1px solid var(--line);border-radius:8px;padding:12px;background:#f8fafc;display:flex;flex-direction:column;gap:9px}
+.cross .ct{font-size:11.5px;font-weight:700;color:var(--navy);padding-bottom:6px;border-bottom:1px dashed var(--line)}
+.cross .ci{font-size:10.8px;color:var(--ink2);line-height:1.5}
+.cross .ci b{color:var(--navy)}
+.flowdown{text-align:center;color:var(--blue);font-size:15px;letter-spacing:8px;margin:3px 0;line-height:1}
+/* 流程泳道 */
+.lane-wrap{overflow-x:auto}
+.lane{min-width:1180px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.lane-row{display:grid;grid-template-columns:66px 1fr 1fr 1fr 1fr;border-bottom:1px solid var(--line2)}
+.lane-row:last-child{border-bottom:0}
+.lane-row.head{background:var(--navy);color:#fff;font-size:11px;font-weight:600}
+.lane-row.head>div{padding:7px 9px}
+.lane-row>div{padding:8px 9px;border-right:1px solid var(--line2);font-size:11px;color:var(--ink2)}
+.lane-row>div:last-child{border-right:0}
+.lane-row.zebra{background:#fafbfd}
+.sid{font-family:var(--mono);font-weight:700;color:var(--blue);font-size:12px}
+.owner{font-size:10.5px;color:var(--ink3);margin-top:2px}
+.stepname{font-weight:600;color:var(--ink);font-size:11.5px}
+.art{font-family:var(--mono);font-size:10.5px;color:#3b556f}
+/* 门禁条 */
+.gates{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin:12px 0}
+.gate{border-radius:8px;padding:10px;border:1px solid var(--line);background:#fff}
+.gate.human{border-color:#e7bd76;background:#fff8ec}
+.gate.hard{border-color:#a9c3f5;background:#f1f6ff}
+.gate .gid{font-family:var(--mono);font-size:10.5px;font-weight:700;color:var(--navy)}
+.gate .gt{font-size:11.5px;font-weight:600;margin:2px 0 4px}
+.gate .gd{font-size:10.3px;color:var(--ink3);line-height:1.45}
+/* 契约卡 */
+.contract{border:1px solid var(--line);border-radius:9px;padding:13px 15px;background:#fcfdff}
+.contract h4{margin:0 0 7px;font-size:13px;color:var(--navy)}
+.contract ul{margin:5px 0 0;padding-left:17px;color:var(--ink2);font-size:11.5px}
+.contract li{margin:3px 0}
+.kv{font-family:var(--mono);font-size:10.8px;background:var(--gray-bg);border:1px solid var(--line2);border-radius:6px;padding:9px 11px;color:#334;white-space:pre-wrap;line-height:1.65;margin:8px 0}
+pre{font-family:var(--mono);font-size:11px;background:#1e2a3a;color:#dce6f2;border-radius:8px;padding:13px 15px;overflow-x:auto;line-height:1.65;margin:9px 0}
+pre .c{color:#7f9ab5}
+pre .k{color:#8fd0f0}
+pre .s{color:#b9e6a5}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--ink2);margin:10px 0}
+.legend span{display:flex;align-items:center;gap:5px}
+.dot{width:10px;height:10px;border-radius:3px;display:inline-block}
+footer{text-align:center;color:var(--ink3);font-size:11px;padding:16px 0}
+@media print{
+ body{background:#fff} .wrap{max-width:none;padding:0} section{box-shadow:none;break-inside:avoid;page-break-inside:avoid}
+ header{background:#1e3a5f !important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+@media(max-width:1100px){.arch{grid-template-columns:1fr}.cps,.cps.c3,.cps.c5{grid-template-columns:repeat(2,1fr)}.grid4,.grid3,.grid2{grid-template-columns:1fr}.meta{grid-template-columns:repeat(2,1fr)}.gates{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body data-page-node-id="40OnWuz6TgQmLVNeOb0MT9">
+<div data-page-node-id="nMW5TMY0iVZ2HgzgTGqbs0" class="wrap">
+
+<header data-page-node-id="rnN1rYx1dca7KnFNsBaBVJ">
+  <h1 data-page-node-id="ZrflPSTQmnUoAieg6fjZAI"><!--pnid:U9WYnH1SZdteV7DKdTJyWK-->企业级 AI 全自动开发平台 · 架构图</h1>
+  <div data-page-node-id="qIHXeF9qKnilUPdFORZyqy" class="sub"><!--pnid:Qnu7K1rqkoQrpW96DPCEKv-->基于 DSH 主仓与插件仓现状的改造蓝图 —— 把验证性插件 <span data-page-node-id="O6WuwqhQRsEPzEhehJJipg" class="mono"><!--pnid:CL58QYqI38yxWeXFB3Ix9X-->@zhongruan/dsh-dev-pipeline</span><!--pnid:AJF06zAnAh8n1BAKU0HUkp--> 升级为生产级全自动开发插件</div>
+  <div data-page-node-id="MBGn0DWZ3oxRo6uaEhySQm" class="badges">
+    <span data-page-node-id="BADeRMq93sKNtwFpjBdCDR" class="badge"><!--pnid:eT1m2EI4TJJZqAH4NHPQMp-->可控 · 审核了才进下一步</span>
+    <span data-page-node-id="mWyT2x9m7I3gJxEhPvy5zE" class="badge"><!--pnid:y1j2T8ZdLZulxYBf4V9653-->安全 · 唯一入口 + 确定性拦截</span>
+    <span data-page-node-id="hlmtVVUPz7QSu0QYeOL8v8" class="badge"><!--pnid:TSDIjJQTj9L0xj9DlnxbCL-->可恢复 · 锚点回退 + 熔断</span>
+    <span data-page-node-id="4h1BvADOjcRyzzTSveTcc6" class="badge"><!--pnid:C9uN9Saju7V9PdoOiyS4vW-->可审计 · run_id 贯通 + 哈希链</span>
+    <span data-page-node-id="r3gu0z55pXmzFmALaIBLcS" class="badge"><!--pnid:Ociv8CXbe2iL1EpORO29wF-->受控自动化，非无人管控</span>
+  </div>
+  <div data-page-node-id="nVNwHYfcCXZQUK00gS9Rjt" class="meta">
+    <div data-page-node-id="KGs3hRwJHuPq5Sg7fZcCWm"><b data-page-node-id="vlEQmsUeC8NabDd7kWt7kI"><!--pnid:hQCZjXAwZWpuEJbQXIE1oX-->版本</b><!--pnid:FFVQp5fPIlvUGsrcnyWDJU-->v1.0 · 2026-12-01</div>
+    <div data-page-node-id="ATu93c65aMVlS6dzxya9Sg"><b data-page-node-id="e2LwQu1BUTJfq2Jq2SjOpA"><!--pnid:ZUWQf3uX0H2VI8C0cvon6w-->主代码仓</b><!--pnid:CzYJVz2lpNEIQNFd7d6CyE-->DSH_MOM/pythonProject_dsh_mom</div>
+    <div data-page-node-id="u1GyULAbjpFtqv7YToEJLi"><b data-page-node-id="IqDO6N87xgiEsGhggg996f"><!--pnid:fYjb5y1iCNNSY2WzXEQne4-->插件仓</b><!--pnid:Ud0sZnPhRMR8CoA2SwTHHr-->DSH_Plugins/pythonProject_dsh_plugin</div>
+    <div data-page-node-id="RgS2MYWaUPfEm1WEIVJAfu"><b data-page-node-id="zOFORNLTeJnS686WU1EKoN"><!--pnid:1zST5WjcSJ8wCkiBdEoXqH-->改造对象</b><!--pnid:17i8R1yZc7od0uyrSfbW0t-->dsh-dev-pipeline 0.1.1 → 0.2.0</div>
+  </div>
+</header>
+
+<section data-page-node-id="30K5OoFOHUpJkkap5dV7bI">
+  <div data-page-node-id="WU9KR7m1nEssJpQfyerb3k" class="sec-head"><h2 data-page-node-id="hLvEyYzu13FlJPCyjpKNsA"><!--pnid:i4PyWNqPoQuGH0rSY2YYdi-->0 · 现状基线与改造边界</h2><span data-page-node-id="JfEerGUei3xzaIylOoFvw8"><!--pnid:34iuFGHRurbHRVvp8Dbv1i-->只基于指定的两个仓，不引入外部编排 / 执行框架</span></div>
+  <table data-page-node-id="PIp5FHIRo38Gs0L5CLvzAJ">
+    <tr data-page-node-id="lXCS7nROY2ngIweF0ZK5zA"><th data-page-node-id="wN0it4YkTIOwi8v4Gvzer1" style="width:110px"><!--pnid:IjDu4DUkGNlJbHEwxSr7mj-->维度</th><th data-page-node-id="jv235tKkZnc4Vs3URiDXM6"><!--pnid:2i9FtyeFOAg809jtpxc1z4-->现状（源码事实）</th><th data-page-node-id="taNVMAzuGBYFQ52Tul5lQ0"><!--pnid:ViZwUZb07whHg0LOhFjf9H-->本架构的动作</th></tr>
+    <tr data-page-node-id="HYbPwN0Ri6uEAjZ5M6Gfib"><td data-page-node-id="O5fmidajZMbKS5N5LYDRDy"><b data-page-node-id="siOTSYyhPXzwfKqQOvsoNn"><!--pnid:YtrbJNsMdZVebqmOzTBGxY-->主仓定位</b></td><td data-page-node-id="CcYpUSr74EhrnyEP5nZULd"><!--pnid:WUzkPMcKkeUHYATXncJ3nL-->Electron 桌面壳（企业登录门禁 / 会话 / 更新 / IPC）+ MOM 网关（<span data-page-node-id="2R9VWHXKQB5rtoC8A0rIni" class="mono"><!--pnid:JTWYBzfJza6bQpU0Arvdgm-->UserLogin / Models / Chat / Usage</span><!--pnid:3SuBpa2IFdNiHrdmD28MLt-->）+ DSH Host（Cordis 组合树）；<span data-page-node-id="2QB3fxrQ11JxV3pUIketMk" class="mono"><!--pnid:pT8TkiH4XbQUzxF7uewun3-->src/dsh_mom</span><!--pnid:T2mZoYoHSrVQBelNiYKWqZ--> 6 个 py 是 <span data-page-node-id="0uJVH8iQ5aV1mSCJUbt0nj" class="mono"><!--pnid:Xvo6mYTYRx6TM1T6Nc1G4s-->DeepSeekHarness(profile="sdk-minimal")</span><!--pnid:1zkeDs9e9GcpndCmCwM7fc--> 开发 Harness</td><td data-page-node-id="EdWqTGfEMB9AA7X2nGTRkX"><!--pnid:M7L1D9PeuYPoQOMcAsWk1p-->作为交付与身份层保留；<b data-page-node-id="b4d4S9kzwAwTY5ui5udZb3"><!--pnid:XxYPmDSUCtAjgRMNr7fkUd-->不作为写码执行面</b><!--pnid:ZAFrTocCCGEzHrYzLi6sQk-->；其 P0 安全项列为上线前置</td></tr>
+    <tr data-page-node-id="ykvi7NQGqVYt0KOPyyf5xz"><td data-page-node-id="bFYaAToXtH9kkMBodUu7li"><b data-page-node-id="hX8L0B39FW7QT6TqiRCVDk"><!--pnid:9JGp2JNRcXoAdvyaEdhWW9-->插件仓定位</b></td><td data-page-node-id="O2kEkFiGHcbrWi8ez1VO9j"><!--pnid:lDaATw9yrz2V1B8lzZlabu-->12 个插件、约 260 个源文件；<span data-page-node-id="bgTU05P7gaG5Xgn4V12RG3" class="mono"><!--pnid:LdhxZaUE8UHDHmZhBx5jPg-->dsh-cursor-chat</span><!--pnid:vQ4TwzNBluXmWmDd6xWFWn-->（0.3.83，76 文件，<span data-page-node-id="7LvxDZUIQ0MIqaCRkjQ8p7" class="mono"><!--pnid:yoSNsTh4nri2CZqUtv22jZ-->@cursor/sdk</span><!--pnid:4GNfl4JPOsrdndcBOBF1j1--> + <span data-page-node-id="zFAB99FtIv1uW3uA2ZRPeG" class="mono"><!--pnid:3UArWP1qZGjyUGztgun5ol-->:18791</span><!--pnid:YeoUGSMUgbMFzxvLQlrO7m-->）是写码主链路；<span data-page-node-id="rTjq8iw3E4CwjmIOpYanGr" class="mono"><!--pnid:Xdbmh86aKMLYjB269hihJk-->dsh-dev-pipeline</span><!--pnid:BAcHkCTMDQGsYg6bB8t2Mu--> 是十步验证性流水线</td><td data-page-node-id="46HSWCUS5lEE8lTNJs1F0k"><!--pnid:YcyNWXM82qprT8hdJikIrt-->全部业务能力留在此仓；新架构以 <span data-page-node-id="oGtvWXjA7ty0MZXwIfJOeY" class="mono"><!--pnid:zLX0BexoKCRfH11h66J1Kg-->dsh-dev-pipeline</span><!--pnid:71FtFrBwt6QXyTRu8VRpbH--> 为编排主体原地升级</td></tr>
+    <tr data-page-node-id="8uExqWjA8pP4OwALNpKwKb"><td data-page-node-id="J85bTkJMLegiL6TuoaBznZ"><b data-page-node-id="eXanXalRykuQw3wZQDEj6C"><!--pnid:KxY0HRTnPsyYVRSSBzLGGo-->运行时链路</b></td><td data-page-node-id="PjzBDpn1xqZJVBljVX2OUW"><!--pnid:HoC7Ip4Bvcb1v7537gPajK-->宿主 → 流水线插件 → <span data-page-node-id="UGGSrKBIX5qVOw6lhk1XPc" class="mono"><!--pnid:JliJF94bl4w4V3t935BGcQ-->127.0.0.1:18791</span><!--pnid:c9Ml26bSjG4iqClWg9Tezp--> → 写码插件 → 客户工程，四段进程边界；两仓各自独立 git、经公司私有 registry + <span data-page-node-id="ZHn0Ywi1gTanaswairVozX" class="mono"><!--pnid:clm1gqkg9Dkb7wH9Cs5jIr-->compat-matrix.json</span><!--pnid:gOJPQcX3G2tzOu1GvrvE6O--> 分发</td><td data-page-node-id="6YQd4KGBvRKjhRtlBfEujC"><!--pnid:PiYQfbb1xS6LFDhj2tfeiL-->用 <span data-page-node-id="BZpI1Zd4bizpyF84c7LuUk" class="mono"><!--pnid:Cz2FRoxuUDkG8uFw3h2rH0-->run_id / epic_id</span><!--pnid:lR5vX3Od6PLPWWM3I1z5nP--> 把四段账本串成一条链；补版本协商</td></tr>
+    <tr data-page-node-id="hLlAej3I5en3CUYs1MyKCN"><td data-page-node-id="mwjTcVgawhkt0YZH7H9Cfc"><b data-page-node-id="tQ9d2PhOO7fnc7mqpVCTlp"><!--pnid:h8Ywk4UkUyXDrVF6qIfmjm-->已有可复用</b></td><td data-page-node-id="sBrpe7uKeY0REbx1tUW8WL"><!--pnid:xAnZcQjEErCaBEh84INAug-->十步状态机、<span data-page-node-id="a3Gt2WefZC3wYl5RPabKCy" class="mono"><!--pnid:Gxm5cpgHqFM2mRK0qLl1pm-->Prd/Plan/ContextPack</span><!--pnid:TuG3u9129ThkprV4wXRjM1--> 结构化产物、写码前 <span data-page-node-id="YyfHNRW888zjnj0A7Hgqzl" class="mono"><!--pnid:nQgAVs3D53hWZb1Xl95ibs-->scope_baseline</span><!--pnid:z8amJh2RD3EUkejfSjYpAe-->（文件内容 SHA1）、修复循环上限 3、infra 重试 2、原子写、<span data-page-node-id="6bLzsJjKBWqQHPR5tSy6pH" class="mono"><!--pnid:8T6XMdOAULzEnBAO73Gqr5-->redactSecrets</span><!--pnid:z7zSbLH5QK6bAGH3mm1LmJ-->、HITL 一次性 nonce、项目画像可写范围</td><td data-page-node-id="Ga5Dx4K84OynN1EGDEO8WJ"><b data-page-node-id="CaJhbTuTEzpHkV5SyrVHdA"><!--pnid:MxQ1nCAd9EuvlFdtPSfLMC-->骨架全部保留</b><!--pnid:ufdoBTdIYaQTVe5guc9p9i-->，不推倒重来；补门禁、审计、回退、验收四块</td></tr>
+    <tr data-page-node-id="fXTP3O1bsBkgdpVJpnDMyw"><td data-page-node-id="Ax4WRKjqoDlep6DMX0SJCZ"><b data-page-node-id="mOsSWIr3fdAXRZATlRmT8N"><!--pnid:skXuCNcN45KU8LtOxonlBi-->权威规格来源</b></td><td data-page-node-id="3AgMV0Bm3lkOecA8Ighrel"><!--pnid:3LXAhXwSA8fVmyClap96m3-->插件仓 <span data-page-node-id="rfEhOnWnXJbObCkyrUe5Mv" class="mono"><!--pnid:YmD299uE5pIMO89XXPwoUD-->docs/04-.../对标企业级AI-Coding-差距与排期.md</span><!--pnid:RaVCZj1NBjFNsQ8fdJyhQw-->（P0–P4）、<span data-page-node-id="mqoDQioTXyDaG3KsXjBAHV" class="mono"><!--pnid:qAZimgLfUTvGmldqydPMBI-->docs/15-自动化开发/</span><!--pnid:XHB5LazemganQIQL06hGFq-->；主仓 <span data-page-node-id="6j6RmKDluQVT2JCqi6FC8p" class="mono"><!--pnid:sCQ2NhHpi27hWKReq8J3tz-->docs/代码审核报告.md</span><!--pnid:npSNIqmy2uTxq6HzyWcoiq-->、<span data-page-node-id="zgDvWbjqYGeGFEiGR74hNy" class="mono"><!--pnid:WwFCBGwJNcOAuHCzNeeFoP-->企业应用架构差距评估.md</span></td><td data-page-node-id="YHvpCRv5lp20S5si6lb3vL"><!--pnid:m2OVVOje3IWyIVVoNgAfHN-->本图与实施方案对齐其 P0–P4 口径，不另起一套优先级</td></tr>
+  </table>
+  <div data-page-node-id="nm4zbnv73qVPWPWf5etlqX" class="note"><b data-page-node-id="hOM6XAAP4UZOKfLpEMZdhT"><!--pnid:jSbcQEGBRbI3zRFLMMOjWq-->改造原则：</b><!--pnid:cI1ftFQMr0lJtIQWRQYR3q-->① 不换编排心脏（不引 LangGraph / Temporal）；② 不换执行引擎（不引 OpenHands，<span data-page-node-id="1mvtLaHvqrIhDpTdYmGJsQ" class="mono"><!--pnid:0hIdlZb8YDUqUHPpcpAaSO-->@cursor/sdk</span><!--pnid:2C1BMnVnDjn4QXjClORZ5w--> 已在跑）；③ 十步扩展为十二步，保留原 step 1–10 语义；④ 门禁凭证复用 <span data-page-node-id="Bm8HGp0glLtQwQuXXvNNIw" class="mono"><!--pnid:tY6zXWU70X84JGQwA3piyo-->dsh-cursor-chat</span><!--pnid:md3tRrun2KmZgsGqMBWeKy--> 已有的 <span data-page-node-id="fgyPv5qGyBCrKzOaD59o22" class="mono"><!--pnid:uHQOTcnCHRuyIH6N2xRa40-->confirm_token + issueNonce + HITL_CONFIRM_ACTION</span><!--pnid:zyw71lLAuMi8nS146iWori--> 链路，不另造审批体系。</div>
+  <div data-page-node-id="BmZpDwCfk4mm5sUrISk8VH" class="legend">
+    <span data-page-node-id="9oecbCgJuPSG0SwENjo2YT"><i data-page-node-id="A3xj1b6N1yKLvypkmmvhtT" class="dot" style="background:#e8f6f4; border:1px solid #b8ded8"></i><!--pnid:z3XuzL7q1sNzAiZ79AH5CS-->已有（保留）</span>
+    <span data-page-node-id="0epjMcRKGonbg4AHjz8XBO"><i data-page-node-id="pdUthWLWtIXPY41b10q46x" class="dot" style="background:#fffbf4; border:1px solid #eacb96"></i><!--pnid:Xt9l7JtoozeaoV0zT9LvUo-->改造（改现有文件）</span>
+    <span data-page-node-id="y3vuy9bNZENRBZtzMEcElE"><i data-page-node-id="Q5lyrNnPxsfOMVb6cj04Ex" class="dot" style="background:#fbf8ff; border:1px solid #c9b6f0"></i><!--pnid:hnImCiiSarySdRz35xt0eC-->新增（新文件 / 新步骤）</span>
+    <span data-page-node-id="eNGrBibI4bJMaYCDK6APHy"><i data-page-node-id="l0I8JyNYzHb9RFSoXefGnL" class="dot" style="background:#f1f6ff; border:1px solid #a9c3f5"></i><!--pnid:S1ojK3imrDt3pFWN3xEtru-->自动硬门</span>
+    <span data-page-node-id="lPn4iceNTN9WQrgdr6BaNU"><i data-page-node-id="J6JxfS9FnuJzmzvK5Y76eg" class="dot" style="background:#fff8ec; border:1px solid #e7bd76"></i><!--pnid:xP9IIfoMamT8mDvZXwik2V-->人工门</span>
+  </div>
+</section>
+
+<section data-page-node-id="XaWTKRMy9sv0tHm6HqXAeH">
+  <div data-page-node-id="oPUhzsO3nz8oujIUdFB8kL" class="sec-head"><h2 data-page-node-id="okXgxyIgnaIivMiJD1dk3v"><!--pnid:gm3LaO1vGjI7EeIzsGaBOj-->1 · 分层架构总图</h2><span data-page-node-id="tFjIp4tljGsILuUf4TTzUs"><!--pnid:u7kUCpEm9TTww08XFFeJVB-->左：层次 ｜ 中：组件与源码落点 ｜ 右：贯穿全层的信任链</span></div>
+  <div data-page-node-id="KpnwNUOjXTfFvWaNQfWhNN" class="arch">
+
+    <div data-page-node-id="7nlH1GHLwNJ80JVJ3SKSis" class="layer-label"><div data-page-node-id="r3QuUYKmDOW4Xrob81fZNI" class="lv"><!--pnid:vXj2skdKYpD87qCf7rDYns-->L0</div><div data-page-node-id="eIc3BxvChEWBpJhBkV630p" class="lt"><!--pnid:HiPrAyR2pYK4vdFEEEs3Z3-->交付与<br data-page-node-id="Hw2f8DoTP8k6teBOrYmjZl"><!--pnid:nBEZQZlXScR02665uJSil9-->接入层</div><div data-page-node-id="PU5Q2MCUbeZ3w3Uih8IXrc" class="ld"><!--pnid:EAJmm8Y4AGWMN85G6Bbb7o-->主仓 · 产品本体</div></div>
+    <div data-page-node-id="fPL7r1uQYH0Xy5i2XXFoCX" class="layer-body">
+      <div data-page-node-id="is6orlbOfWUhIH9AvUZT93" class="layer-title"><!--pnid:m8nPYkF7fSnyCEF6P6jkdF-->桌面壳 / 企业身份 / 模型路由 / 插件分发 —— 主仓 <span data-page-node-id="kO5G9eSWLgc3LD4wNpL7B8" class="mono"><!--pnid:A41RjFzajK5wtDcb7YkLJo-->pythonProject_dsh_mom</span></div>
+      <div data-page-node-id="IE9K337FSVhb9lsjD1tEys" class="cps">
+        <div data-page-node-id="N43mZjjjoOn9rtEG7BfDC3" class="cp have"><div data-page-node-id="Uje0Ymi5EIhpFhAHhEVZtd" class="cid"><!--pnid:yyNOnJEeDqdgqtIiPHVl5p-->CP-00</div><div data-page-node-id="EUumfnducylUJIjzgzlIV4" class="cname"><!--pnid:lZ7VBQuJ71tFqBtlIByKzP-->Electron 桌面壳</div><div data-page-node-id="63zAmtwbiEYbCRlo5ishh0" class="cdesc"><!--pnid:j7yP6ETgzaWm4prpMyKbCb-->登录门禁、会话、更新 feed、IPC、渲染进程 sandbox</div><div data-page-node-id="ZalElqikjKSkFSAWKMcdbq" class="cfile"><!--pnid:9AFgNY7GexNFR2Kgt6b5a8-->desktop/shell/apps/desktop/src/main.ts</div></div>
+        <div data-page-node-id="FQkd4DbpACzh16de1DxATf" class="cp have"><div data-page-node-id="LFllEppX5ujy8kXYVU5pIq" class="cid"><!--pnid:zILo7mGSWUCWE34lZOTaus-->CP-01</div><div data-page-node-id="cjzrCUQR6bNaP3XJ8p56Jn" class="cname"><!--pnid:y2S77XjHCufnVhSJCX7jve-->MOM 网关</div><div data-page-node-id="lg7onFdt7J1bSaCmeGeLBm" class="cdesc"><!--pnid:8A2d0MuzvVP8l3qRiKVoJi-->UserLogin / Models / Chat / Usage；厂商密钥不出端</div><div data-page-node-id="8Qor33tMkOJktBW9biJmq2" class="cfile"><!--pnid:FXwlWuRTEt6R44Cjv15ubn-->model-gateway.ts</div></div>
+        <div data-page-node-id="TiMhPLBcWJBIXvSBJymnnr" class="cp have"><div data-page-node-id="WxO8TE0r8mYVtwVUf7fgSM" class="cid"><!--pnid:HhuXm1sifMwPSGpVkOfNG6-->CP-02</div><div data-page-node-id="ygnWPvhuEKckP9Fz0kDGaI" class="cname"><!--pnid:4KtuxL8xKDklCZJYpilVyk-->DSH Host</div><div data-page-node-id="9qNijQoKf20D1eyuRQh9fs" class="cdesc"><!--pnid:JPqpmCyWcwJX9kGhJuQr0K-->Cordis 组合树、ctx.llm / ctx.skills / ctx.tools、会话树</div><div data-page-node-id="zcfCtIKWwCYl4pxDuKEdPM" class="cfile"><!--pnid:sj7oslaA4GM4fHMrmBxgEb-->cordis.patch.yml · AGENTS.md</div></div>
+        <div data-page-node-id="1lhaDFSmWwcPSDtviPKJrs" class="cp have"><div data-page-node-id="X1S2fW7ghwcAW6NZQSFxmV" class="cid"><!--pnid:x21rF8wKTkcNXecBOvNqbb-->CP-03</div><div data-page-node-id="gfEIlTUxR2pHk01AauCLXJ" class="cname"><!--pnid:fX1nSOP4AXS5O0mncu4kJJ-->公司插件市场</div><div data-page-node-id="2U4cqbkdg9aHWdprvRf4oI" class="cdesc"><!--pnid:PX79xmqy4i38jebPv2NFMx-->私有 registry 分发、版本治理、compat-matrix 校验</div><div data-page-node-id="vHrn8v3tkcSSFWnzEyAwTT" class="cfile"><!--pnid:EAWkmvIh29qvO2NuO2alf8-->scripts/ · compat-matrix.json</div></div>
+      </div>
+    </div>
+    <div data-page-node-id="LogOTHOpdhE1oqZOGSqXoL" class="cross">
+      <div data-page-node-id="t5dtf0VC8FupRZvk8B8VpT" class="ct"><!--pnid:zidFD7ucSfHXijyuSJydMq-->贯穿 A · 身份与凭证</div>
+      <div data-page-node-id="UtvqC707WEKxk4v3hkSt6F" class="ci"><!--pnid:slEVUgVXiifTYDFzQBBWha-->企业账号 → 网关令牌（<b data-page-node-id="m49stRfKjB7dwZ1EMhOifU"><!--pnid:DoZbrsadcT6MPybwxweqOL-->safeStorage</b><!--pnid:Mu8FTtb90X5BLUB75YZHeY-->）→ 宿主进程；<b data-page-node-id="9IVi2mtv2m5yKBWSleiWFQ"><!--pnid:W7evaJftWooS4yedP7tsAp-->Agent 与插件不持有生产库 / 部署凭证</b><!--pnid:MPCpN9StIOwF3ofRYasmdy-->，写码子进程只拿到白名单 env 子集。</div>
+      <div data-page-node-id="6VExpmpoTplLwnqj0wvyFM" class="ct"><!--pnid:S412NPqOsGyPgmkcAgtp7A-->贯穿 B · 唯一入口</div>
+      <div data-page-node-id="LUewKF4GHXFILJ6NrqSPX8" class="ci"><!--pnid:1KuUszFeMPttU5jYvxd9Zk-->所有 commit / push / PR / deploy 只能由 <b data-page-node-id="AdgBrv8Ru2F0pPR9FE82DP"><!--pnid:jhuISm2y4jlqQdydT3X4vC-->编排器经策略引擎</b><!--pnid:D5wMPqEJBdogmAyIVyJz8j-->发起；<span data-page-node-id="DIXudNWXTXf4BIDGgv8M6Y" class="mono"><!--pnid:5IxZOGpsEQaXY4vkQXxujQ-->step5</span><!--pnid:eWstb2SkT8xOz5O4npb7bF--> 发给模型的「禁止提交」提示升级为 <b data-page-node-id="gn90k4VZj2jC5CAQwMX4Sw"><!--pnid:OeWnisBGg3YNX06YxEUlJw-->代码层拦截</b><!--pnid:ZOyncPyMAS1aUTD6WT9CiA-->。</div>
+    </div>
+
+    <div data-page-node-id="LHXEq2R4wqSvvuHCkJnbD0" class="flowdown"><!--pnid:o9LTGSs7yUKMnCUsAuFvOm-->↓　↓　↓　↓　↓　↓　↓</div><div data-page-node-id="Qqza0s2IY0rA4rgAkUNl1k"></div><div data-page-node-id="8odpbDVf1dgpf5N1chZXww"></div>
+
+    <div data-page-node-id="BNINcPfbdWR6YfkiWLcGVn" class="layer-label" style="background:#24508a"><div data-page-node-id="v5kfsnWDK6jRmnMoFdW8Rq" class="lv"><!--pnid:qxZ3jmOkJakNkW5WcyOX7n-->L1</div><div data-page-node-id="ezIB89W1ONWw6jXx5PlQEL" class="lt"><!--pnid:Mwy21FyYE2MqFDpwRX4Kic-->编排与<br data-page-node-id="rfKojGyGseyTkphPIFiGJR"><!--pnid:nb0j4xysWunlmo8umIpJES-->控制层</div><div data-page-node-id="YnRRCgWQiIn2aeK33K5Ift" class="ld"><!--pnid:0d6cdmqP8NsJjqg9NjF2JE-->本次改造主体</div></div>
+    <div data-page-node-id="TIrfSNOSg3mFgNOI2a8MiH" class="layer-body">
+      <div data-page-node-id="prbD7Alcd3l7rS6FPgAcxb" class="layer-title"><span data-page-node-id="5X39AIijAUOQBFsQdjnvb9" class="mono"><!--pnid:K51GC1zerMUGGl9zLjGFi2-->@zhongruan/dsh-dev-pipeline</span><!--pnid:898dAVWj38yQbavSpuWkwn--> 0.1.1 → 0.2.0 —— 插件仓 <span data-page-node-id="rVRR4gH3lmgvBO2AGgmX1O" class="mono"><!--pnid:FPk0yrp6bwv1ucijM4XQgQ-->plugins/dsh-dev-pipeline/src/</span></div>
+      <div data-page-node-id="est8S9nIetgGTPA3hil6Wz" class="cps c5">
+        <div data-page-node-id="ezZOWQSAQOJinDGbAfn4Qr" class="cp mod"><div data-page-node-id="f45HOIeXCZsT2jWXeu6dWZ" class="cid"><!--pnid:G3yELMilgGY1FD0F4jBsOc-->CP-10</div><div data-page-node-id="YxqPqdfEAgIFjg5cw3x6WP" class="cname"><!--pnid:qfXKUEQeHSgNHpVYq5Ooa9-->编排器 / 状态机</div><div data-page-node-id="4BmejpM6qh3Rfx15FUYkjI" class="cdesc"><!--pnid:Krk8VOOtRNMMqP0PrUKpnV-->12 步推进、挂起恢复、修复上限、并发互斥</div><div data-page-node-id="ATbqo5eQqUJGpAVkiplzRH" class="cfile"><!--pnid:BoiBKUdUnYT0TjX7nh6qp5-->runner.ts · index.ts</div></div>
+        <div data-page-node-id="6quPP62j4wrUXvtlvC4P2c" class="cp new"><div data-page-node-id="ubfv86t8dREQ9RuYg1cot4" class="cid"><!--pnid:4NrD8bdVjlweC1QvojiWRH-->CP-11</div><div data-page-node-id="MewFdKSuYPBsU17xsvLLYq" class="cname"><!--pnid:FHZ14Mk0PnC8AnJiSFgEmy-->门禁引擎</div><div data-page-node-id="j9ct1JYcfpj39v6Ay5aZBP" class="cdesc"><!--pnid:6k6JKutHwO2ZPISMOcOUSU-->按步骤可配置门 + 风险触发规则</div><div data-page-node-id="jKcvtljXpMLpM3gvuO95BB" class="cfile"><!--pnid:38xgdy37gpEXaf6FoxHtDR-->gate.ts（新增）</div></div>
+        <div data-page-node-id="iAGlM41PeGQ73wDaBkZhE7" class="cp new"><div data-page-node-id="F0hIhGDgf9lEUBaZQVpQHm" class="cid"><!--pnid:BBBYHHnJ1m44AwYaf9QGgP-->CP-12</div><div data-page-node-id="KN09F669vUhyAUcJaTsvn5" class="cname"><!--pnid:AyUGGK5oHs6eSl0o9jWkCN-->审批凭证</div><div data-page-node-id="w2kP3uBeexFQ8WDAcYPBhZ" class="cdesc"><!--pnid:TNpvsxcqwVA78adgMJ8WI2-->artifact_hash 绑定、改动即作废重审</div><div data-page-node-id="9bfnVQdjE9qwNUhJOOiLkO" class="cfile"><!--pnid:IryVkhPDIK5kmbMOEDe2Sl-->approval.ts（新增）</div></div>
+        <div data-page-node-id="XDMajDpr2Fvb8D6z917yiK" class="cp new"><div data-page-node-id="p7VjAokuQXVu1h9NJErByn" class="cid"><!--pnid:0DiDTGLIGjMJWYcCjLMp8O-->CP-13</div><div data-page-node-id="073AknviNPfM1IYTVaNsex" class="cname"><!--pnid:LNvQ8rfgEFn7SUnPG4NVJo-->策略引擎</div><div data-page-node-id="ewQPA0g4ixXRZRnuvwOvCL" class="cdesc"><!--pnid:jLmKH0UrxfR5njdWel0WZc-->denylist / safeCommand / env 白名单 / 出站</div><div data-page-node-id="YLjFNOU7bWE1C3XWWYLthB" class="cfile"><!--pnid:Hil2Qa59ELNZr8DeRf6oKH-->policy.ts（新增）· exec.ts</div></div>
+        <div data-page-node-id="VHYgnIJ7pyGWX4kxG1qwrw" class="cp new"><div data-page-node-id="BboIaHL9KSSp8q4BZAllfI" class="cid"><!--pnid:oGk9fU7VQWGlwQBGuwnqO8-->CP-14</div><div data-page-node-id="Vd3fFZbHTZ3zKmUTpN9Msm" class="cname"><!--pnid:MivqPePGRgYimv0lpRJXPu-->审计写入器</div><div data-page-node-id="NzGAwlcrbpBya1dWxUcygs" class="cdesc"><!--pnid:jpNqbueFfNskJhGa6Mxwtn-->append-only jsonl + 哈希链 + 无事件不推进</div><div data-page-node-id="mtaBQzgyzti4QDSysxebsu" class="cfile"><!--pnid:ba9O7rdAzReAO0w9cPushE-->audit.ts（新增）· store.ts</div></div>
+        <div data-page-node-id="qRtY9HfPuNKyTBTiJBlx2h" class="cp new"><div data-page-node-id="M92wWVBmaWaAcGpgtJwe79" class="cid"><!--pnid:56klNVOlwcRdNz8ZlDkgdW-->CP-15</div><div data-page-node-id="Nsc0fv7KncfApsAIBokBHc" class="cname"><!--pnid:DxEJ3p6XHMaFnI1nVuCpgy-->检查点 / 回退</div><div data-page-node-id="cuXjXaMzD7gvxaxEOrSXcP" class="cdesc"><!--pnid:jcxNYqrJjgfM2iQGitOJAo-->scope_baseline 恢复 + commit revert + 对账</div><div data-page-node-id="DjFBn9IVIiiuJV25XF6MHM" class="cfile"><!--pnid:Q8ByC0I0QcAzMhRGqsVXSi-->checkpoint.ts（新增）· scope.ts</div></div>
+        <div data-page-node-id="DTFWAAecYMImK9v5lJwqSV" class="cp new"><div data-page-node-id="Tvks3EF5w2sQ9kGmYf101C" class="cid"><!--pnid:qQZneCNwpGhuLmeU1vLgkT-->CP-16</div><div data-page-node-id="OsoMkyFkjI20k5KGth4sd5" class="cname"><!--pnid:EFENYT3Mw3AYtNewaHfwWn-->事故与工单</div><div data-page-node-id="gTBFJIdGQMdEoZnWHVKjjO" class="cdesc"><!--pnid:EfFMPQfzRPHDEzW7GSD2Tl-->熔断、降级人工工单、告警与指标</div><div data-page-node-id="JWWc2fJzNfdfN6i4qEEt4j" class="cfile"><!--pnid:mPcsskhiigZDz3dND6onod-->incident.ts（新增）</div></div>
+        <div data-page-node-id="fuLIS589ulmGN5bdvfYzh1" class="cp mod"><div data-page-node-id="sbOcVjZRp4puvstg8HI21N" class="cid"><!--pnid:sIavt6iyrl9kCO12yqQUIT-->CP-17</div><div data-page-node-id="tf1ux2AFZkQGIe7LoVplMi" class="cname"><!--pnid:JwOzYY3TPDZAQJUEvq4TLn-->验收与归档</div><div data-page-node-id="cl6PioKFwM0OmYb1OLhDYL" class="cdesc"><!--pnid:bgCZTzXWViC0AjyVlOYf1Z-->AC 逐项判定、终态、模式沉淀</div><div data-page-node-id="LrlU62SbdLdIz8T9EIgrKe" class="cfile"><!--pnid:yZ4gmQ0TsvcBiq9qJZDn7o-->steps/step11.ts（新增）</div></div>
+        <div data-page-node-id="mH42C7BaSorEXUhb327lgL" class="cp mod"><div data-page-node-id="flskkQ6tVd6xDxigGeKuDK" class="cid"><!--pnid:3ypri6FlSqu3mQ4CQhHKJp-->CP-18</div><div data-page-node-id="zP3jQHynBTSmfhOFnAXjrX" class="cname"><!--pnid:fQAZdt2v1xMEtQ1JS2Hqbl-->账本</div><div data-page-node-id="1kVjsc1HbEJcgRmdRj9LFM" class="cdesc"><!--pnid:MpNQJ2UZbWS0eVJVSvmrAQ-->run / epic / events 分离、O_EXCL 跨进程锁</div><div data-page-node-id="iBwE1OVepGJCkpH518IfOz" class="cfile"><!--pnid:PbSeEmxE8P62XUdnU12GYm-->store.ts · types.ts</div></div>
+        <div data-page-node-id="9sSo5vtsSZF6XzwXuChSFx" class="cp mod"><div data-page-node-id="hLlRsTelaxz2Xfxy49PzX9" class="cid"><!--pnid:aS3TrthIandfFt2HrL23aH-->CP-19</div><div data-page-node-id="MKO3A4mAJnSDxudj24jAqM" class="cname"><!--pnid:tau7p3RAwFmN2nXxGLp2Xl-->工具接口</div><div data-page-node-id="xUiywtpMLtvlwazgJCBbDI" class="cdesc"><!--pnid:3gKiLVoSpfAPNGU99fBEMc-->7 个 zr_pipeline_* 工具 + 新增 gate/accept 工具</div><div data-page-node-id="5Tbls0FPIsFXRfMRo8bL1T" class="cfile"><!--pnid:STsBZTqnK0LnowLBYrdzhs-->index.ts</div></div>
+      </div>
+    </div>
+    <div data-page-node-id="YxKfmhu7bqqsh0pZzxARPl" class="cross">
+      <div data-page-node-id="INiWiJ9Y06oi6WCOjWrUUO" class="ct"><!--pnid:60sormfxd7S26IKRdU2fJ7-->贯穿 C · 审计链</div>
+      <div data-page-node-id="v3Jd6hEOiMUEpqP0GBsFOO" class="ci"><span data-page-node-id="clotOVYDVoL9JIuzmdmhHL" class="mono"><!--pnid:9JSx3r20PJMLupGJwHbBIK-->run_id → step_id → event_id → artifact_hash → approval_token → checkpoint_id</span><!--pnid:4joCeMPJSGLw9yybOiIUZA-->。<b data-page-node-id="Ms4XJjyoravrQPNfMjx2zI"><!--pnid:4HYpHYf4cloZjr9ANH5gS4-->放行时 in-line 写入</b><!--pnid:WgQvIxLj2Mcx63rQGbPCvc-->，不依赖事后上报；缺事件即拒绝推进。</div>
+      <div data-page-node-id="uu6vc5UjEtdVKTncHomifw" class="ct"><!--pnid:hnMyGKYfz15uWZg3apenZn-->贯穿 D · 状态机</div>
+      <div data-page-node-id="c1PlHPbiSmhzQlY7hOBcDx" class="ci"><span data-page-node-id="L3sHYYFeF24uh04gCvcQXS" class="mono"><!--pnid:S9g5WXNHbCnZhMMxYhfkZK-->queued / running / waiting_gate / paused / frozen / needs_human_review / succeeded / failed / cancelled</span><!--pnid:Sy5ArgcVlnNmJJkNHnGiZS-->；挂起持久化、可跨天恢复。</div>
+    </div>
+
+    <div data-page-node-id="jBPVDoFUZShtrIFLP8dZSO" class="flowdown"><!--pnid:LLHznVJTF8BDfq1Jz7eJoy-->↓　↓　↓　↓　↓　↓　↓</div><div data-page-node-id="VC6LIAfolv2Omusz4Eshmb"></div><div data-page-node-id="RwZIznRUQJo9DGBcuBTodz"></div>
+
+    <div data-page-node-id="zou7xSeoIT3jtKr8bN6F3A" class="layer-label" style="background:#0f766e"><div data-page-node-id="Rw77fHl877pLwRvm6iFJjr" class="lv"><!--pnid:HyzptZSlPBFoho4nICvfVx-->L2</div><div data-page-node-id="wXiyHXx26rjYXZeMT6TaFe" class="lt"><!--pnid:jtfMsHO6GKHwlWwR6aiDkD-->执行层</div><div data-page-node-id="ZCasVDtpNgOcpxcsHnKRUo" class="ld"><!--pnid:hJuuXmifs3gjQtTegF4Vu3-->写码能力已有</div></div>
+    <div data-page-node-id="I2Z0bIHjk89woCUYJNeqwT" class="layer-body">
+      <div data-page-node-id="7mhw9yGxlAYTaeRpBfR1nJ" class="layer-title"><span data-page-node-id="amc5vpgqsifwD4bJ4v3fi8" class="mono"><!--pnid:NNiAMvoY1MQtk9Z4bsV9L5-->@zhongruan/dsh-cursor-chat</span><!--pnid:zrF7A2gSOq71UfkOf0zWKw--> —— 独立插件，经 <span data-page-node-id="rJWDMJoACjXmwxcpbv9RnS" class="mono"><!--pnid:7bENS2QCg8wa7RXJmkrmwy-->127.0.0.1:18791</span><!--pnid:xt6OEqriHxccvF9wM5sIuX--> HTTP 调用</div>
+      <div data-page-node-id="64R10c5LGk0lH6BxDIlj9J" class="cps c5">
+        <div data-page-node-id="6HVZzj576JFc6k4NAE7xdv" class="cp have"><div data-page-node-id="VWa98KOEXTcAchJcmFjDvV" class="cid"><!--pnid:5WxsnIhdZZOcBz5BVD1lFx-->CP-20</div><div data-page-node-id="QZmCQLEFkx7PuXzUzKhxXp" class="cname"><!--pnid:q1EwxKjqdXOjRjua1yrVha-->Agent Server</div><div data-page-node-id="J7jzTmll7gMBhOeJiVX43C" class="cdesc"><!--pnid:HYq9XWZb2ug638oFvvZSpV-->/api/cursor-chat/* REST + 会话 / Job 状态机</div><div data-page-node-id="v0uRfutSGtzr3g47WxAITI" class="cfile"><!--pnid:wYdPuSK9xQsv7P9WavDwsJ-->server.ts</div></div>
+        <div data-page-node-id="HLGpEhmWRzAOPLMrtFb7GH" class="cp have"><div data-page-node-id="8EEC2uXO3exLq776qgwL2l" class="cid"><!--pnid:CIwGlMTFCKaIIKiJyhG844-->CP-21</div><div data-page-node-id="Ag0R9TxwvyI7K58rSHtFjy" class="cname"><!--pnid:nUII6CUD0jzXQOcaCouA3U-->@cursor/sdk 写码</div><div data-page-node-id="law2obUtiwP2BeWRyVHBtX" class="cdesc"><!--pnid:9XTywbi6aSMNi70qaNR3qe-->Agent.create → send；本地 SDK 真改工程</div><div data-page-node-id="pi3FQujr9Tg7kYJ6QmtVHy" class="cfile"><!--pnid:oLy5nnckgvW1x74p658CtG-->cursor/runner.ts</div></div>
+        <div data-page-node-id="T6maFc8yaLnuZksTrbS0u0" class="cp have"><div data-page-node-id="O1SXRYnwp99L7ubPk99bn1" class="cid"><!--pnid:ICwhoQa5KmvY0NPhDhLyr8-->CP-22</div><div data-page-node-id="0rQa8rTsJ6qkVYyVT5PFg8" class="cname"><!--pnid:g3m7x1WRvi5aJFEE8khGeD-->项目画像 / 可写范围</div><div data-page-node-id="BUidSZAfgVmNNtPMAaRICw" class="cdesc"><!--pnid:uCSmZlm7tmscdo6XOLayx1-->autoWriteScope（auto / open / config 硬闸）</div><div data-page-node-id="wGi5apuGrPsuw0Timf0yYq" class="cfile"><!--pnid:TV3Mpetz81nFMXdnCajmAx-->autoWriteScope.ts · config.ts</div></div>
+        <div data-page-node-id="DT6e5ZwBRnL0AkWhYrok30" class="cp have"><div data-page-node-id="oiH8wT6wcWroPQNHmAx21e" class="cid"><!--pnid:XUA145IZiNxPqBfiiYhyCC-->CP-23</div><div data-page-node-id="oE71ro5DWJSxaqQStUjwX4" class="cname"><!--pnid:NKUluR6L5BjUynNp8OYWVi-->HITL 一次性 nonce</div><div data-page-node-id="vbnH685V02ElAQtMV5l5Ml" class="cdesc"><!--pnid:UfpAGeiGVOTHnil8ARWqOw-->≤5min、单次、绑 workspace + 动作 + 摘要</div><div data-page-node-id="sTdBooTD8ZdHhHGr9eWUMG" class="cfile"><!--pnid:O3shUuE4QhcYcZOt6iiSvO-->hitl.ts · server.ts:394</div></div>
+        <div data-page-node-id="KBYMGmyUI3JFFuMLoGhGKg" class="cp have"><div data-page-node-id="b9yyUvGkFuOrh0E6XAQaoV" class="cid"><!--pnid:ygHSN2LUJ2PWqzTMHko9JF-->CP-24</div><div data-page-node-id="0UrAP8bqhTGDNlZ1D1lP5a" class="cname"><!--pnid:3Aw6SPQxvbehh2u0EqvGZE-->Job 账本 / Git 出口</div><div data-page-node-id="YFXzJXVzgJniKcCEb1Q6qD" class="cdesc"><!--pnid:OVHn6CYwMwhWNHzwXwcQEp-->jobs/、交付审计、本批审码闸、git_deliver</div><div data-page-node-id="2MMWoNmYVBX87cPGMWz8jR" class="cfile"><!--pnid:1IZUf2RgzoiXiIuMPMLsxk-->gitDeliver.ts · gitDeliverReview.ts</div></div>
+      </div>
+      <div data-page-node-id="RsYQ3PtJAAcpqnu8ypQ1xk" class="note" style="margin-bottom:0"><b data-page-node-id="aF3wXAOB24KgM57aTz43dT"><!--pnid:SbDbXxFTOfzMAn464bylVP-->本次对执行层的唯一改动：</b><!--pnid:SgeYVo7qZE4KZX3LNBaj73-->所有请求 payload 强制带 <span data-page-node-id="MrtwnKeCxNGA274yYcgqJD" class="mono"><!--pnid:7xjBOf06cS23W8KPmW63aK-->run_id / epic_id / step_id</span><!--pnid:qxMpec5ZlwME15EgGrBfMg-->，<span data-page-node-id="wYQqvVwZcMPPsnY6DnBUyI" class="mono"><!--pnid:zALUpOCUP7PQW9LyvCJddk-->getJob</span><!--pnid:n32CDEj3NS2jZ7YSz314yS--> 加响应 schema 校验，<span data-page-node-id="L811U0do5M9VVtWONHNoi7" class="mono"><!--pnid:dHeKHpc070pR8NfacWu2ZO-->probe</span><!--pnid:TQdsxxRbArkZg6ZAWbFKwT--> 增加协议版本协商；其余能力原样复用。</div>
+    </div>
+    <div data-page-node-id="wCEZsOdeeyby1LatE18upn" class="cross">
+      <div data-page-node-id="aPAUd19cWUNGF8mUVrXX2Q" class="ct"><!--pnid:aH6sUEumrAbktkgeuabbFo-->贯穿 E · 沙箱与范围</div>
+      <div data-page-node-id="FVmJgJsjDGNhFMTEP9z0Zg" class="ci"><!--pnid:vLaTugq09OLZuN2n3C48sk-->写码仅落在工程目录内；路径净化拒绝 <span data-page-node-id="C5MZ94KlQktWh8OVM20ygX" class="mono"><!--pnid:Yqef16fBnEUdTJnvPIKZ0H-->.. / 盘符 / ~ / .git</span><!--pnid:nkAMexEH9BTRmwIriC83Fn-->；数据库、二进制、依赖目录过滤；原有脏文件由 <b data-page-node-id="oj0fxk5XUzzhQJwSjI4DJK"><!--pnid:X1Qk0ye4BHBWkYb2pKdei9-->scope_baseline</b><!--pnid:3ylCbiYivU7eTccBdJ52sn--> 排除出本次交付。</div>
+      <div data-page-node-id="r9qHP1jS25yddkDkTlgszY" class="ct"><!--pnid:ZPBFUHaPBGhaBPqyZG9HTl-->贯穿 F · 出站控制</div>
+      <div data-page-node-id="DmvAIL9DXAktQFs2kiuEWJ" class="ci"><!--pnid:d3ivDEWQGrwIN7YWDjiLRE-->模型调用统一走 MOM 网关；客户业务数据 / 库口令不得出网，脱敏后的骨架才可进模式库。</div>
+    </div>
+
+    <div data-page-node-id="mEAHBLLyMYc27r7LKmVCKw" class="flowdown"><!--pnid:irnI4X1gKvcfTHUKl2YDUI-->↓　↓　↓　↓　↓　↓　↓</div><div data-page-node-id="8Mgu5F8QWEcETSQZ5v4gt2"></div><div data-page-node-id="RyksolyqVhHuQcG5ANK7ef"></div>
+
+    <div data-page-node-id="oiukNGJxlagamKdm1T8WjT" class="layer-label" style="background:#b45309"><div data-page-node-id="jSt3R3iNg2Llj58apCPZa4" class="lv"><!--pnid:7NPLYIwYS0GzGPqEPiC1Ql-->L3</div><div data-page-node-id="u1gNJcfexr1eVT3TrJRneb" class="lt"><!--pnid:6vri3gfsTGR6mQPqLcL6wD-->工程资产层</div><div data-page-node-id="nGWbWUyN5FaX7qeS1k21t2" class="ld"><!--pnid:TxBEhlgQetuLaz6aNdn5sU-->客户工程 / 研发流水线</div></div>
+    <div data-page-node-id="reTgYrKvTXKOTt0GBdzihU" class="layer-body">
+      <div data-page-node-id="b9LYKbHlPXdGwh1Vx6JAnB" class="layer-title"><!--pnid:sGmWoquadp3b0GzhYBBnsz-->真实 PCB 工程（MES / ERP / 报价系统客户分支）与日常研发节点</div>
+      <div data-page-node-id="2J6FYisLt4vbtpeyCKTusv" class="cps c5">
+        <div data-page-node-id="576YWQin6fRQv3GKGj1mEQ" class="cp have"><div data-page-node-id="VhNnr4ByvkwmJ4ssNw5t3U" class="cid"><!--pnid:f8xWOzQfoosrNRH0ni6gjf-->CP-30</div><div data-page-node-id="dvx0PlZdrcWGIwXh3nzRXB" class="cname"><!--pnid:0dQh0J6fKpbGp3M7DB6rHC-->工程级配置</div><div data-page-node-id="A2SRe6gNIPFBQip2tXPwQo" class="cdesc"><!--pnid:Wg8BJtxLdd6uYjRk219JgC-->.dsh/dev-pipeline.json：栈、测试命令、门禁</div><div data-page-node-id="vYzGssRQlKiObPH6eBbqHd" class="cfile"><!--pnid:16XwJr5SuIpKvcJah7SXmo-->&lt;workspace&gt;/.dsh/</div></div>
+        <div data-page-node-id="FpVuEX48oQnEYx2nc5hmvc" class="cp have"><div data-page-node-id="hpzdawB7kRnbPAxRaUEPGZ" class="cid"><!--pnid:cofxLquwi3yoZnUtj7rYru-->CP-31</div><div data-page-node-id="Kfa9HjzlRV2hapzvOdI5fJ" class="cname"><!--pnid:BtHNL7uI5t4kmvIc1jkQP4-->隔离特性分支</div><div data-page-node-id="GkPFAj8rqKCsLuRwubGO5g" class="cdesc"><!--pnid:t9Cjd5RB65jS7NGb40bNC1-->一任务一分支；主干 push 进 denylist</div><div data-page-node-id="mb88SXeE5h1RtmSGUNUanj" class="cfile"><!--pnid:Koo9HDNSqzEndDu2FigZrR-->steps/step8.ts</div></div>
+        <div data-page-node-id="Bc50RAjKSvEOjdYJjgKbin" class="cp mod"><div data-page-node-id="LeVDofCPw86ynUKQXT8hJN" class="cid"><!--pnid:yLPTr1dRBL03tSgi47bfy2-->CP-32</div><div data-page-node-id="LGtJAOK4p6rkiW1hk5Od0r" class="cname"><!--pnid:utN6YyTxn1FeBECY9SAooI-->构建 / 测试 / CI</div><div data-page-node-id="7GV27T7DI0IJxpMdZAzWyl" class="cdesc"><!--pnid:KfpysSlcVZDBK8i5A7RHGd-->validateCommands 从 skipped 升级为硬门</div><div data-page-node-id="qtvvBuNKT82e7h8FwUtV9S" class="cfile"><!--pnid:5kZEO3g036ST0ElJnIaAi9-->steps/step6.ts · step9.ts</div></div>
+        <div data-page-node-id="JbXxWZmvsPlqs4yytBHtBD" class="cp mod"><div data-page-node-id="NhkV60OEG9q23Dy8P977rj" class="cid"><!--pnid:ECflmb791Qv4wN40Yl1WuX-->CP-33</div><div data-page-node-id="cJhYpKM33xALh86YSKDcFd" class="cname"><!--pnid:hAKtF1ld0ajJvufGbnh6bn-->commit / PR / Review</div><div data-page-node-id="ycKgAkFESn1LCeO2GwIu3w" class="cdesc"><!--pnid:G8CptghUUHZihDh1G9aZDl-->commit --only；PR 附 AC / 影响面 / 报告</div><div data-page-node-id="ZbmQXxL7xecgEABEUwhWIq" class="cfile"><!--pnid:TcivvjiKbvvKuNyKRMbl6R-->step8.ts · step9.ts</div></div>
+        <div data-page-node-id="UlEZBl4Khl3oeJ7Y3X63nm" class="cp mod"><div data-page-node-id="JNdjxiD9qNCXLmX5SFHxaQ" class="cid"><!--pnid:YvCZg4Ul63c0elt74lcnlf-->CP-34</div><div data-page-node-id="oJAi5fcDbesaNXZwArDNfY" class="cname"><!--pnid:UiXli5v9cSiVXvlywekoiR-->部署 / 探活 / 回滚</div><div data-page-node-id="wUkETtGweo4xLhPqeNfTiY" class="cdesc"><!--pnid:cLoppw2mYsbB3euvKgSAcP-->命令白名单 + 部署前快照 + 探活失败回滚</div><div data-page-node-id="Z5rpmrOzYu4cg5SVYD7XFY" class="cfile"><!--pnid:6GGsIC4nCBNiB748A7L08c-->step10.ts · exec.ts</div></div>
+      </div>
+    </div>
+    <div data-page-node-id="gnyNLaoUVyArLdWiBneAc8" class="cross">
+      <div data-page-node-id="OO5Dfp5IibMVGJm2yrAxxs" class="ct"><!--pnid:2nUOQ1BKeZFeZPrQSikchA-->贯穿 G · 多客户隔离</div>
+      <div data-page-node-id="TVzFsoKWLOCypkcBxzZIOl" class="ci"><!--pnid:rL3Py2cf0C3JUyoru4CIqq-->工作区与分支按客户工程隔离；客户 A 的定制逻辑不得进入客户 B；沉淀只取<b data-page-node-id="mEWrrEOtC2PJomSLgGcJJo"><!--pnid:dfTwPqlbzinCTywVybOUAl-->抽象骨架</b><!--pnid:siaEeaZDLXHXbf304Tncl6-->。</div>
+      <div data-page-node-id="kuIuIG8gUOqWMTiGa9gGVD" class="ct"><!--pnid:SHyNbOI7On7DGWpR8W06ut-->贯穿 H · 回归基线</div>
+      <div data-page-node-id="ZtWv5VdxZv6TgAFKFJ7RwH" class="ci"><!--pnid:KSMR3SFnSLW8P5kyGj8rei-->S0 先跑既有测试，<b data-page-node-id="q9A0PHgp9yesDx3LbVKbzX"><!--pnid:k0txkGEkB5EL7K0ABdiWle-->基线不绿禁止进入写码</b><!--pnid:LACF9kC0l8xPnPzIEpSjx0-->——否则无法判断是不是 Agent 改坏。</div>
+    </div>
+
+    <div data-page-node-id="4pwBEXxUdrRrtmdtJX6lr3" class="flowdown"><!--pnid:wzTLT1bLVdGGZCfNBWWs4F-->↓　↓　↓　↓　↓　↓　↓</div><div data-page-node-id="7x2nZCB7J3bQsyRSn8nBHo"></div><div data-page-node-id="J7R4R1C2KOK3yRLwrjSO08"></div>
+
+    <div data-page-node-id="gWwU29qrAZKob9mGA1X3Di" class="layer-label" style="background:#6d28d9"><div data-page-node-id="zH25nJu3DModrhpIwjzOeC" class="lv"><!--pnid:FhgAxSOzpO4PYKakRuPuqL-->L4</div><div data-page-node-id="fuqDg09d8SuZu5HqpdF919" class="lt"><!--pnid:n4vXbKV0oJv9FXXqV7ni87-->平台支撑层</div><div data-page-node-id="ib9kADtdFDHyf9nVApdhLs" class="ld"><!--pnid:hlRGpCxCJkPKnhqwlvStiI-->现成可复用插件</div></div>
+    <div data-page-node-id="q8HkWdXHokES1ISJN8Wner" class="layer-body">
+      <div data-page-node-id="5pUrWOcVBFWcL2XXSZStZA" class="layer-title"><!--pnid:klwgw1flPMtdNo4sY0a8pe-->插件仓其余 11 个插件 —— 不重复建设，按接口对接</div>
+      <div data-page-node-id="UcTHmF4S1oWUld1tMiGeHh" class="cps c3">
+        <div data-page-node-id="I9M7ZjylJW1MDQcPog2Ope" class="cp have"><div data-page-node-id="XGl5PeRqcJElPUlI46Ww2s" class="cid"><!--pnid:9v6Yi7ypNI6TL5ydYSu07Z-->CP-40</div><div data-page-node-id="AUXk3oysfdncn7i5jK4pKu" class="cname"><!--pnid:rehHHKvVlJgQN2twlxvqXl-->dsh-knowledge</div><div data-page-node-id="WjzRq3KaXCovjTFMdm6LIH" class="cdesc"><!--pnid:58yaSURMAtHZEAGvsmysC8-->知识库 / RAG；version-hash 绑定审批与幂等收据的设计范式</div><div data-page-node-id="bpUpi0EI4jt3JSxAB8Bq9g" class="cfile"><!--pnid:uHzloBKIROzZV5B7V18tmi-->docs/architecture.md · lib/</div></div>
+        <div data-page-node-id="KRXshzH0cCgf3QclQaGwe0" class="cp have"><div data-page-node-id="0ootXbi1L20Ji0J2rJIjWx" class="cid"><!--pnid:CclYiZ36LxW3aNLyQzMYzO-->CP-41</div><div data-page-node-id="GauXL1aVOY9HcMjGXaRU7M" class="cname"><!--pnid:oIFtweaV3UoLz0ZSMzQyTT-->dsh-batch-review · dsh-remote-review</div><div data-page-node-id="fAb3nauEkYqC4BCq6YNlG1" class="cdesc"><!--pnid:0zPlEHWBpkJaIGEOejrFTD-->本批审码闸、CI 结果接入、高危阻断</div><div data-page-node-id="QKseYqcOJA07CJsJxrNaPu" class="cfile"><!--pnid:TgWs6erT4oqInCRd2tWXa7-->dsh_batch_review/ · pipeline.ts</div></div>
+        <div data-page-node-id="b6CaHVT71VNcN75wuP7jEM" class="cp have"><div data-page-node-id="Ae9jVFHeQHif6zpAk8dXin" class="cid"><!--pnid:3gxMNNPZKcozUFlvMg2QLe-->CP-42</div><div data-page-node-id="kzLjdQtgjzlwRS19sXfj3m" class="cname"><!--pnid:qvDYfOBXHw3GByvwXKwJdV-->dsh-key-quota · dsh-llm-meter</div><div data-page-node-id="VWvE2CWvDRQiwZpUHCwpe7" class="cdesc"><!--pnid:eFRNkk3yghBSKVvU25ljwB-->Cursor 消耗计量、配额熔断、成本看板</div><div data-page-node-id="SEB0e4WJlMjqBND0SxyD70" class="cfile"><!--pnid:YGOk2y9pv4tv6YP42u7YdN-->cursor-ledger.ts · usage.ts</div></div>
+        <div data-page-node-id="ZkLxtdHASKqLHZPPG1z0BZ" class="cp have"><div data-page-node-id="dkzx1pKKNNlvqjsKAYrYuW" class="cid"><!--pnid:neHAT6L0I1wKp7mhxzdvDS-->CP-43</div><div data-page-node-id="1jsZXnufsYClMPLvHTk4la" class="cname"><!--pnid:LIAMcnexSR3aQjzJDwahoL-->dsh-agent-context · dsh-transcript</div><div data-page-node-id="4BZqEn3MZs5LmCGEVkvJBS" class="cdesc"><!--pnid:gbh4jEaBpzIJPECnUSEzY4-->上下文侧栏、会话归档、可观测事件</div><div data-page-node-id="SLBmga5J9P1CbWz4jum4Sr" class="cfile"><!--pnid:IXYAg4lwZigrkXfrvq83O2-->panelLogic.ts · archive.ts</div></div>
+        <div data-page-node-id="zMywJ945GHpXuMGA89Kqk2" class="cp have"><div data-page-node-id="z5PTRRB4yYs8jM1QekJypb" class="cid"><!--pnid:PVYLQmvT12TG4sChfp6BzZ-->CP-44</div><div data-page-node-id="GoICrUu2CuXma6OjTmh8Bk" class="cname"><!--pnid:Jvv2bPrQoxX1DgYiSIomyA-->dsh-automations · 企微/飞书投递</div><div data-page-node-id="tj2H42QwrcogeSgedGQHuF" class="cdesc"><!--pnid:z6gaLgcQxKVJbcUCEHFhzF-->审核卡片推送、超时提醒、工单通知</div><div data-page-node-id="LsfshyRa4fGzSTOfltklSL" class="cfile"><!--pnid:2vzKJdRUB6fAuuaNXp3Lwf-->dsh-automations/</div></div>
+        <div data-page-node-id="pEgJsDCyE49qCQwFW2smGK" class="cp new"><div data-page-node-id="mcGX9eTDwCn7b4s8rET0Hd" class="cid"><!--pnid:S98KhvRSgzZ45s25yEbkSy-->CP-45</div><div data-page-node-id="DvWabosnkq8hjnwfCJ8L33" class="cname"><!--pnid:y9lzmuZvOYH8oMnbljBgo1-->模式资产库（新增旁路）</div><div data-page-node-id="aX8DSSifLitd7NbrwQvxTT" class="cdesc"><!--pnid:McD9ucuHvIGcTRSfvhupeo-->需求摘要 + 影响面 + diff 骨架 + AC → 可复用模块样本</div><div data-page-node-id="i5zOoWbUhIC37pbxlGhRhw" class="cfile"><!--pnid:FYZuHf5LpsfNnBc1Yfdrzn-->pattern.ts（新增，仅脱敏骨架）</div></div>
+      </div>
+    </div>
+    <div data-page-node-id="KDR5KlrO1r6qYG2O0N08R4" class="cross">
+      <div data-page-node-id="rOzrs5zBHw4NBZqXDn0OWw" class="ct"><!--pnid:85DVcDaTwZq83uvLE9cd8P-->贯穿 I · 可观测</div>
+      <div data-page-node-id="bOu1MbNJW99TDWUEeZPWrw" class="ci"><!--pnid:DW51OQkhdR0N4HmfrXSAyz-->成功率 / 首次验收通过率 / 返工轮次 / 越权成功数 / 不可回退事故数 / 人工介入分钟数。</div>
+      <div data-page-node-id="H4SA87ilR7ppy39R2nDGjM" class="ct"><!--pnid:1nBIR4SJXfCdloPE6Qg63x-->贯穿 J · 度量闭环</div>
+      <div data-page-node-id="mbQgqodEFG4X4Qx9S0fCiT" class="ci"><!--pnid:g5JeqkQRhwnAx7wGbYFBxu-->验收结论反哺 PRD 模板与门禁阈值；<b data-page-node-id="ZuWdEyChfYKWblMRAO4gaD"><!--pnid:yowc01A2LeijQAo8rmC7S6-->门密度以净效率为准</b><!--pnid:Tpo9FT58zS2dGrItMUYYR0-->，不为「全自动」牺牲划算性。</div>
+    </div>
+
+  </div>
+  <div data-page-node-id="SvzO6seNRrTuFPIa6DGPvk" class="warn"><b data-page-node-id="IClAd4jRWPiqR1MPr1QXoR"><!--pnid:h3wLMPO1rDhY0TY9cPgWC3-->结构性前提：</b><!--pnid:bIenVfqqugW54yooCG3ZmY-->四段进程（宿主 → 流水线 → :18791 → 写码插件）与两套账本（<span data-page-node-id="AjQgG71cFNISp8WHqtVwoN" class="mono"><!--pnid:UCRTIUgjDSOYzbCS360FKr-->~/.dsh/dev-pipeline/runs/</span><!--pnid:s6qy5I1if9nTzH3sS5QBmE--> 与 <span data-page-node-id="ag099AD6wNS2X1WCSHNG1z" class="mono"><!--pnid:KezwjpK9EpkVVGP9WO2l2B-->~/.zhongruan/cursor-chat/jobs/</span><!--pnid:ZnBlZgkix3SgWTeSfsRxWe-->）是审计断链的根源。上层所有门禁、回退、合规导出能力，都以 <b data-page-node-id="36lhOWkdwbdbk7iNDk1Bgv"><!--pnid:8RG84NJfIIq27ZoWe2JGxL-->run_id 贯通 + 协议版本协商</b><!--pnid:lQ9A6ldjuOBWHm6xzYa14p--> 为先决条件；此项未落地，其余机制无法证明「全流程可审计」。</div>
+</section>
+
+<section data-page-node-id="5L2eJXDfPuIzVsT99ESBCm">
+  <div data-page-node-id="rIc67cHnT7W9I0wgSjoqHu" class="sec-head"><h2 data-page-node-id="fWYIGpe4b3ej1QeNQdOad9"><!--pnid:dUK0U9VS6ZuSPDqZ4EGvuL-->2 · 端到端流程泳道</h2><span data-page-node-id="coEZ6RO0IcdcrmComBHmo2"><!--pnid:emyHgdF9eAMZh7fHqMXQCd-->十二步 · 展开到构建 / 提交 / CI / PR / Review / 验收的真实节点</span></div>
+  <div data-page-node-id="yaVMc1T2lMLUD3550HnBhe" class="lane-wrap">
+  <div data-page-node-id="LBQD5x69eoDjVh3qPnOOaD" class="lane">
+    <div data-page-node-id="imG7lCq6MYwzCmblLlrqyt" class="lane-row head"><div data-page-node-id="UOMBXF810Y0BqAlj2QmTem"><!--pnid:n2q9VFiKyKSKM1danhT1c3-->步骤</div><div data-page-node-id="hwLDHLl73inskrBcqBLtDS"><!--pnid:tmVuWOE3FoA3gXiFHzdvdK-->责任岗位 · 做什么</div><div data-page-node-id="dKuqMCvSuT3xTLWOqtMlPV"><!--pnid:PRAiy0odkntopP8SDeTJYq-->门禁 · 判定</div><div data-page-node-id="QOYGC0qR1gE16K8XHMcaKq"><!--pnid:Duxabxvs4qNn6eZeLjIO69-->产物 · 锚点</div><div data-page-node-id="WbZymNceHMt8rMVjsCbU9Y"><!--pnid:TMRZheXafP0ZWSvMGHZkyZ-->审计事件 · 失败出口</div></div>
+
+    <div data-page-node-id="GE4oOHfPSK7IEaiCaUMxg8" class="lane-row"><div data-page-node-id="wwr4pJgLmrMHWPZacZeOlK"><span data-page-node-id="74msO6lkkigsR45aYitArW" class="sid"><!--pnid:qg4B9tXekEejbUwp9c2IjV-->S0</span><div data-page-node-id="L0YsVkSnA7YO1ib5OhJK9B" class="owner"><!--pnid:JklSX2a84X6XKBI1UyXwOw-->准入</div></div>
+      <div data-page-node-id="CpunYFrNOZERBn3qXfv4ka"><div data-page-node-id="VjMf0zUX2tnSLqofCQrHpK" class="stepname"><!--pnid:modA1aNVbzFUaf3yhmhgyG-->工程准入与基线校验</div><!--pnid:M9DnmG60XzrLZMRDTjqCK1-->平台管理员 / 编排器：加载工程画像、校验工作区与分支、跑既有回归、拿跨进程锁、检查写码服务版本</div>
+      <div data-page-node-id="Hy7zUJ9sHRBMx11Onf8SgD"><span data-page-node-id="STrUhVrCAVcUrr7VvX6QBB" class="tag t-hard"><!--pnid:DXC94IjZRWucjFOjOYsmli-->自动硬门</span><!--pnid:lIaBOZIOvFNJuPjhuw4Lki--> 回归基线必须绿；工作区必须干净或已登记 baseline；:18791 协议版本匹配</div>
+      <div data-page-node-id="1YdEXDgSqAG2au3Hx1xbxR"><span data-page-node-id="d6I9fvwPm6yZ7T1iS6yD6u" class="art"><!--pnid:dh0i467AesrrD8Tnpr9EVC-->ProjectProfile / ScopeBaseline / lock(run_id) / probe.version</span></div>
+      <div data-page-node-id="zbAyPM3ZihTtKllOzLWmZ9"><span data-page-node-id="Jk8oraYCA5NYuud84EXOFp" class="mono"><!--pnid:LMSw1mWe6UQMSTDzFKujEX-->EVT_RUN_START · EVT_BASELINE_GREEN · EVT_LOCK_ACQUIRED</span><br data-page-node-id="OitgO5fSB8bUcft0qHuwQb"><!--pnid:mANvyQsRhYL2e2aRmGWwLM-->失败 → <b data-page-node-id="igmF1hXdJD5noX0nHWDr0O"><!--pnid:LMawf3tJit4jlYmBbYDdBT-->拒绝开跑</b><!--pnid:Qr6FJNirFK4qUB4VnqXlyG-->（不进入 S1）</div></div>
+
+    <div data-page-node-id="w0U6PF2lYyke93HloPCCDe" class="lane-row zebra"><div data-page-node-id="6hzlGKSRGkzQmPYQuIiVvH"><span data-page-node-id="MsV8dVUz13DQuffZ8t5GBr" class="sid"><!--pnid:vYmXnXQaa7gcVkJuXXT31u-->S1</span><div data-page-node-id="vWwDTVKDUXOyDKIHPMOppt" class="owner"><!--pnid:G4uaVcS2Wxo7VLJWyaTC66-->需求</div></div>
+      <div data-page-node-id="Z3OwyKGwk61S7MksUPW1NG"><div data-page-node-id="LutiUrqBVHV93MhUM8GCmu" class="stepname"><!--pnid:FM7knM08Q0hJoY56ZWs15l-->需求采集</div><!--pnid:iVwq76R4imFdlVX9a5xxOJ-->产品经理：清洗用户原话与附图，写进账本，生成 <span data-page-node-id="5Jd3qMSSFNKNghbRGdK1Mj" class="mono"><!--pnid:h1KKddWPixuYKrwyoU4KWw-->RawIntake</span></div>
+      <div data-page-node-id="J1giSs4d7zcgl6mgU28qKF"><span data-page-node-id="Lpa2Kp4WMVKVoFQF8ZcNFR" class="tag t-rec"><!--pnid:42JtfOaY0scLG8Te4sFgCP-->自动记录</span><!--pnid:v94ciKKoGHGOcoOJjmcaE5--> 无门；来源、字数、附图数量留痕</div>
+      <div data-page-node-id="A8S7DCT2OACiqRvxqPOp5M"><span data-page-node-id="UAeXBsWCSFdj4A6Cn2yAOH" class="art"><!--pnid:2716yiJ8jrYp8AczNbVw7v-->RawIntake{text, images, one_liner}</span></div>
+      <div data-page-node-id="iuP9nJIF5PtJa85zF309ow"><span data-page-node-id="fdzC60Zu38QSSPx4iUMrsK" class="mono"><!--pnid:gh3ruz7LBdhwxIWiD5wYbu-->EVT_INTAKE_SAVED</span><br data-page-node-id="QrJGNZxlUZJds8Ut8x8KQF"><!--pnid:72sslg8GkfxrO92MoiQF38-->失败 → 任务 <span data-page-node-id="xIXQqwWtS0Pxk4DX2AR3wb" class="mono"><!--pnid:XmKq4bPSc1gqXm1MArtGvG-->failed</span></div></div>
+
+    <div data-page-node-id="6vFNQoNEntCJgFQbO29Awa" class="lane-row"><div data-page-node-id="QE1peIYQaCaHPIqnJsXS4l"><span data-page-node-id="6CrhwLMIwpE8dMvBRSpNAE" class="sid"><!--pnid:ylHQeasIZlghpJ1d2cGPuZ-->S2</span><div data-page-node-id="KeVgS9BtCfmEgFbhYc5MEC" class="owner"><!--pnid:5UsYr4Sn6izokEettpIgrM-->产品</div></div>
+      <div data-page-node-id="qVfPYrp6otKryV40UJn6co"><div data-page-node-id="AdNIKW809B7VikL4VYggUs" class="stepname"><!--pnid:sGGirkGzfLaTgHW64ilHhS-->需求理解 · PRD-lite</div><!--pnid:wvNEG70Xx9QlZYN6ianVbo-->产品经理：做什么 / 怎么干 / 验收标准 <span data-page-node-id="BThJbU8owVWTmmgiObxv4r" class="mono"><!--pnid:eOhpXnUQCa1clpX0cPMVp0-->done[]</span><!--pnid:NwL2AVEW3iZOMXSZrlERh4--> / 非目标 / 范围内 / 改动上限</div>
+      <div data-page-node-id="02xpMmQIngSKXihD9Xhu7C"><span data-page-node-id="7ZT3KijIkJJ64CZkVLY1ne" class="tag t-human"><!--pnid:gRd5ECiREliYC5AsD4Y8Bv-->门 G1 规格确认</span><!--pnid:CcaZfK03Oj9W4gfvWjAHKp--> 业务用户逐条确认 AC；冻结 <span data-page-node-id="mHwGMctxiDaUntazwCzdcq" class="mono"><!--pnid:rOZBHHg5l5s2RGbDO3g9wp-->requirements_hash</span><!--pnid:xEvv6waKXgV6JWsYU2nJol-->；变更需求重走 G1</div>
+      <div data-page-node-id="uB3fcgBVh7rR91PgeaJOYF"><span data-page-node-id="b4b6PvGl97k56Xfxpq7sJ4" class="art"><!--pnid:CSmtaS15fFDLAQvh6Kp0Tp-->Prd{rev, done[], non_goals[], change_limit}</span><br data-page-node-id="CRlPd2zHblX0AF9fDKyRz8"><b data-page-node-id="VpjB8Xw7E48UJJ3hcu9z9R"><!--pnid:Abf9pJEclhkrAsEKQyPI84-->锚点 A1</b><!--pnid:y5nGeuQ2pxlI7tPSaR4PW7--> requirements_hash</div>
+      <div data-page-node-id="UsX3hU0fI1vGIHs4gNm0zo"><span data-page-node-id="thtk5MM06Lb8IzRVMpYMfH" class="mono"><!--pnid:UJNpqE63T8u1KTNCvZ2ZhD-->EVT_PRD_FROZEN · EVT_GATE_APPROVED(G1)</span><br data-page-node-id="0kWuzuhHlunWUmdS1JdE2e"><!--pnid:PtfSu7z1K9SjK5yIWgaktI-->退回 → S2 重生成；超时只告警不放行</div></div>
+
+    <div data-page-node-id="YHiT1oZg2Au31g6nrpsqhk" class="lane-row zebra"><div data-page-node-id="WziPCUyj9E1GBHUfnEBO1Y"><span data-page-node-id="ElGw0LfEWq0tU3oLHKZk8F" class="sid"><!--pnid:1N4ctNAWwBDR9AnUXkpNJr-->S3</span><div data-page-node-id="eIaQrdRIfgmJThQ7HDGpuZ" class="owner"><!--pnid:xfp1Y0BKxMve3OJD8VC2J2-->架构</div></div>
+      <div data-page-node-id="GZKfZbHnjUJqYLWL3DgZL3"><div data-page-node-id="yRhx1fC1nJaqTNMiPj8D30" class="stepname"><!--pnid:wW5c107nNAKWygmRrvYBCX-->读库上下文 · Prime</div><!--pnid:wngW4ZfvG0eu0dEtEzGKx0-->架构师：技术栈、顶层目录、关键文件摘录、必读清单、风险清单</div>
+      <div data-page-node-id="APK9tLipLZhi48b5EQhKiN"><span data-page-node-id="eCQHtCuOxL21M4bhqWki3S" class="tag t-rec"><!--pnid:sZypqTNVXcDKVVCiSdsbdz-->自动记录</span><!--pnid:4FUFYNnsBRlDjjuzALBMaa--> 检索命中率与上下文预算写入事件</div>
+      <div data-page-node-id="T2o94Et72OzeJnCdhmqHJf"><span data-page-node-id="xXzGCx5xOj4AO2CtywTvlj" class="art"><!--pnid:1zcqBloRvzIhkoFHZcHGsP-->ContextPack{stack[], key_files[], must_read[], risks[]}</span></div>
+      <div data-page-node-id="M4KQO26Jg9uT13Djv3i6xJ"><span data-page-node-id="OINWK4zT4iX5oSHNLxxGP5" class="mono"><!--pnid:cCQqhZCIAbi29LDM5GSMO5-->EVT_CONTEXT_BUILT · EVT_RISK_FLAGGED</span><br data-page-node-id="VF2QxFOo2VRo4as40JQ3Ot"><!--pnid:6DmHAV2oSpjdKQ7OoKiaQ4-->无命中 → 标 <span data-page-node-id="oNxMk5fgNeNt659dlnspBi" class="mono"><!--pnid:kSm3QIEpadVy3VE8KEBOMS-->needs_human_review</span><!--pnid:FXzfayYbof6ZHq5py25WpV-->，不得静默继续</div></div>
+
+    <div data-page-node-id="8UmtK3Tpn8JfTBkmXeb9Nl" class="lane-row"><div data-page-node-id="FT5WfJtA0RhZHQMzQ4cU2s"><span data-page-node-id="rlc2WJbQcNK581HAOEyNNy" class="sid"><!--pnid:bT6pzAlzqs84jQCLa7ufYy-->S4</span><div data-page-node-id="mOtFwuR6rzrRnAqy5t3XTu" class="owner"><!--pnid:Ql7Wgjw05qzpsTvVsUF8lG-->项目经理</div></div>
+      <div data-page-node-id="FWsBVkOKH2d9MDtH9ZzCFA"><div data-page-node-id="o0r7RHf0bZa4mwsGaNhqwy" class="stepname"><!--pnid:hhaGpjj3PEetfmMvSovsCc-->规划实现</div><!--pnid:CHfA5wq3qY5dFwwBzcFgfk-->项目经理：validation-first 计划，列出改动项、预计触及路径、验证命令</div>
+      <div data-page-node-id="okKzWRoyt9yz18eVkxcu3m"><span data-page-node-id="2w6s7yW29Z8tqULzHGaF3D" class="tag t-human"><!--pnid:GfHRAsC4MuH6niB4SZsaHA-->门 G2 计划评审</span><!--pnid:463VFS7Oq5sgqpWSa2SP1l--> L1 抽检 / L2 必审 / L3 不进入；计划变更必须重审</div>
+      <div data-page-node-id="0ZZ1gQOgTgCw0YVxs3Eang"><span data-page-node-id="Ep3JIWf6u2Fa5qBQNaUkpI" class="art"><!--pnid:NHrStrhP10znJ4wyIRsJom-->Plan{rev, changes[], paths[], validations[]}</span><br data-page-node-id="g6P5kbYScvJKehYdodO0D3"><b data-page-node-id="dIrF6W1t5KUWMfAv6W0kNo"><!--pnid:w6686DFDkICiwZilqAlkvj-->锚点 A2</b><!--pnid:AiUm6QEuX5v8anLsBAIPJJ--> plan_hash</div>
+      <div data-page-node-id="2J8aR7rjv7ijJJATe4a23c"><span data-page-node-id="CkXSD3wbfnqosb2LfCtOXF" class="mono"><!--pnid:Zo0XXii71p469Z2LBF11My-->EVT_PLAN_FROZEN · EVT_GATE_APPROVED(G2)</span><br data-page-node-id="feaWt0bAv86BNPjYurBJsV"><!--pnid:JrQeqdjrFJRj1IvoTuI871-->偏离计划 → 退回 S4，不进入写码</div></div>
+
+    <div data-page-node-id="pCdhlwMyj2CMlXlKUe3XOc" class="lane-row zebra"><div data-page-node-id="yyrQpAmm6Q5oGhqnz7qdYy"><span data-page-node-id="W4kgFQpYXvxxNv4XCKmNUx" class="sid"><!--pnid:rV0UbkSkazazsmHwLfj4Gh-->S5</span><div data-page-node-id="LpiwWs3IQQw7GpeU0Jl8k2" class="owner"><!--pnid:FStpKGppmSXSKf4UA6p5Dc-->工程师</div></div>
+      <div data-page-node-id="xrtHbr63hPrH3mMhrUDk4f"><div data-page-node-id="aYelrGMQM7XifNJgl7m1SJ" class="stepname"><!--pnid:CLv5CP4VCaMG0tBmRygCcr-->写代码 · Cursor 插件</div><!--pnid:0NxGgpvjC6f9wNRlx4VuYE-->工程师：<span data-page-node-id="P3W1dsF7CqI80RgymfVORy" class="mono"><!--pnid:gJ0j68z5iG7ohBgmXzc0bY-->createPending → confirmStart → waitJob</span><!--pnid:SnLChH7ZXhzDIzPk0kpsWW-->，实际落盘范围用 <span data-page-node-id="fG018sdmRy2NiWM5rSampy" class="mono"><!--pnid:R8wL3eN4qBHNxVSkDkRmdX-->deltaSinceBaseline</span><!--pnid:7qg8QWwuzQTXbD6GnL14Y9--> 对齐，写码阶段<b data-page-node-id="ZmbjmyMkTcceB4qgKqw8At"><!--pnid:6HYR4YmHCsKVddVSapLEnL-->代码层禁 commit/push/PR/deploy</b></div>
+      <div data-page-node-id="3sFeFQQ2KSBYpU9DWfmPBh"><span data-page-node-id="gaPyTHeFi3xWbwcnaDmXeh" class="tag t-human"><!--pnid:asfvNPDkH3PcqO1HeY982u-->门 G3 开工确认</span><!--pnid:oZse7cXuKKSNJaLVym5DXG--> HITL nonce 绑 workspace+摘要；<span data-page-node-id="c9DB6E0HUMzjrwp7b5oSm8" class="tag t-human"><!--pnid:xWT8dMxgrPJoyPKbkADnXv-->门 G4 diff 预审</span><!--pnid:pyD0nTfAnMiw1GWOSvU7VD--> 仅跨模块 / 权限 / 超 change_limit 时触发</div>
+      <div data-page-node-id="Za6EmyoMBz80tnV8bMvboj"><span data-page-node-id="fVaiy4n2h18pYu8YtDvrNp" class="art"><!--pnid:gUVshTKKOBWOBgJhbGSf3W-->ImplementState{job_id, changed_files[], gate}</span><br data-page-node-id="g4tOC6cPxiZHEnuzWrdSDz"><b data-page-node-id="nKWyvhKgBS3FI977rGpfpb"><!--pnid:zFVSUkWTTrKgQty2J7e9lf-->锚点 A3</b><!--pnid:Bdwn56uDL6knR2xmkGdnUx--> scope_baseline（文件 SHA1 快照）</div>
+      <div data-page-node-id="ygpQAQoTPHkIjNYrjZkJIz"><span data-page-node-id="G2J717PQwJlby6WtrvWPCP" class="mono"><!--pnid:DsW96Ypyb4DXXNy7H0m950-->EVT_JOB_STARTED · EVT_SCOPE_ALIGNED · EVT_WRITE_DENIED</span><br data-page-node-id="tvbiYa3dPC6eSgk5LxRyi5"><!--pnid:Z6U1ll4lbAohOuNYTm92qE-->无落盘变更 / infra 断连 → 分别判 fail / 原步重试 2 次</div></div>
+
+    <div data-page-node-id="xTwsv0wcECFDteaFBENzRn" class="lane-row"><div data-page-node-id="WsssswafgMw9MEMIlfQovm"><span data-page-node-id="H2SYGpv6UPEoZwynV65rQd" class="sid"><!--pnid:vog4Fvg2za87oOQ99bzN1S-->S6</span><div data-page-node-id="caFeTTycSbVYC7R1qwG1zC" class="owner"><!--pnid:oJsrjzBRY3NZIp0yaWiOnF-->工程师 / CI</div></div>
+      <div data-page-node-id="SAvcCAQUbYEKilXRZ3GXKq"><div data-page-node-id="t7ReJ1D92w1w7lakPXmn7B" class="stepname"><!--pnid:cDj5kmvXFHXY6XeR9zMmrN-->机器验证 · 构建与测试</div><!--pnid:YknZt7Cn6IGFAaix5T2kja-->工程师：按工程配置跑 lint / typecheck / build / test，只认 exit code</div>
+      <div data-page-node-id="MAIqFyMANe77VzYGR09Dqo"><span data-page-node-id="STlt5CoiawPLG4TjKWzhzd" class="tag t-hard"><!--pnid:cSvQaOE3UkwwJ8k1xKJMYI-->自动硬门</span><!--pnid:dLkXT2DBXGHyMPU8qgynzB--> 命令缺失<b data-page-node-id="nQpwWP8nKSJkw9y9vg7GbE"><!--pnid:XbhUHXe82IV4Z6I3wCt5Mf-->禁止 skipped 直通</b><!--pnid:irOjz0Ou8UKwVsodebtyeC-->；任一失败即阻断，人工不得豁免</div>
+      <div data-page-node-id="YCyqckih7zLvn0fgeLWF8Q"><span data-page-node-id="hb0pcpusp39sH3iGDOQ1nb" class="art"><!--pnid:oAlaBc30ZrHupwkJTBGjXm-->ValidateState{commands[], verdict, output}</span></div>
+      <div data-page-node-id="uDnyzGadjdkGpVQNmjLud9"><span data-page-node-id="GR79RGKbpbS5vyAYMTfYpx" class="mono"><!--pnid:IykRSnXhmSoZnIkrtffaCy-->EVT_VALIDATE_PASS · EVT_VALIDATE_FAIL</span><br data-page-node-id="DjkEeBgkiiFZt2LZ0HDMNu"><!--pnid:28TtIUu1LZ8u8tpibthySL-->失败 → 打回 S5 重写（上限 3 轮），附 must_fix 清单</div></div>
+
+    <div data-page-node-id="1U6circ1mrKuEukU5Mdtxs" class="lane-row zebra"><div data-page-node-id="ScPaVme2P9MOZQQeNmyIuT"><span data-page-node-id="FeJdb0RunbHxN4QVBYTdHe" class="sid"><!--pnid:s1QR7qWPlqBxgoshyXxn7k-->S7</span><div data-page-node-id="2bfZWfnHLJQtDpCiJocvO6" class="owner"><!--pnid:eFwighN6JmS6oEL4daqrty-->审查人 / QA</div></div>
+      <div data-page-node-id="UIRXnCeWT87ShGMkWaKvyb"><div data-page-node-id="8t9w0DhLWEDeTYf2CVJNVD" class="stepname"><!--pnid:UvjWeMM2dFL5R4sDozHH20-->复核 · 仅本次 diff</div><!--pnid:gJXteeSgE8XZpZWj9GFjJT-->QA：静态密钥扫描 + 范围比对 + 模型语义复核；<b data-page-node-id="dPhqcAbTjmWFt7kcXMUm0p"><!--pnid:5rk6L5HAB1IJWDPi94Oz07-->模型不可用不得降级判 pass</b></div>
+      <div data-page-node-id="DOYfFKSJQSWK9IYND2sviv"><span data-page-node-id="uGw0ubnDkP5Gjnp6UNsMsH" class="tag t-hard"><!--pnid:nRX1wnEHqBZTymMlgLZWcM-->自动硬门</span><!--pnid:95ZRM6rjjFbUe3R0A22FZn--> 存在 blocker / 密钥 / 超范围 diff → 阻断</div>
+      <div data-page-node-id="4CwL11bpbfUiFugqX4B53Y"><span data-page-node-id="4ips9Upcetf5dghF4iyfrS" class="art"><!--pnid:4DrCHNN7v48t5nToyDfgFa-->ReviewState{verdict, blockers[], diff_bytes}</span></div>
+      <div data-page-node-id="CRDG9ePL6Td2Lx8bhQU3Bu"><span data-page-node-id="OArL2yiwVaeBGXkTPv2S7u" class="mono"><!--pnid:LyBVtBJYGYLESWBXzBCpv7-->EVT_REVIEW_PASS · EVT_REVIEW_BLOCKED · EVT_SECRET_FOUND</span><br data-page-node-id="PoxtrxLTfBv0IC3BdG4jSx"><!--pnid:mIxHVhuBM90ydsp1nvsCc4-->失败 → 打回 S5；发现密钥 → 直接熔断</div></div>
+
+    <div data-page-node-id="rNvHDGXHBIfUiwnwPo9sXq" class="lane-row"><div data-page-node-id="uL3Sc55HcLthGYoSVxaH6s"><span data-page-node-id="5FYp5fs0rvIvBpJuZqsXAP" class="sid"><!--pnid:x1hbhzFzWRlxtjVZAsNoTz-->S8</span><div data-page-node-id="Ol5JD7rZWIp4wQjx1qZ4nZ" class="owner"><!--pnid:s6n8OSjJM2vBqztMlKr7CW-->配置管理员</div></div>
+      <div data-page-node-id="SX6Xp19X81FgutECmfuLEu"><div data-page-node-id="XAB7eW1CIGHMiEB0PoV1c6" class="stepname"><!--pnid:sHRs6CrAtp9P3UDL1UjfDO-->提交 · Git commit / push</div><!--pnid:IeuyvRdB7QRcMzb7YIhFqp-->配置管理员：<span data-page-node-id="z4TWHKhUj1i04wmUxofflh" class="mono"><!--pnid:OnVuvTiBRv6sggsr9GPsre-->git add --only</span><!--pnid:B3rqK9uOAVS1AfbyhxMX9O--> + <span data-page-node-id="q9cjsRZHXZYodNpPCVuavG" class="mono"><!--pnid:JmuS10AQyNsyZoyDieE1rz-->commit --only</span><!--pnid:D3eau9AUZcxy0CEf0fqn5y--> 只提交本次触及文件，push 特性分支</div>
+      <div data-page-node-id="JblokoqFoW1qqyAcbnUxLs"><span data-page-node-id="fLRpOQHbyfQPK8Byn2audZ" class="tag t-human"><!--pnid:N4zoh4MlVxRHtZxoHQO5jS-->门 G5 提交前</span><!--pnid:0fVKXrEBJnSVgWLlWKvjgC--> 按风险触发；主干 / 受保护分支 push 进 denylist 直接拒绝</div>
+      <div data-page-node-id="nf6uj3kPbmUXnc2R9qr8QB"><span data-page-node-id="xMUXVZuhnIIqVO2bLebGWJ" class="art"><!--pnid:BDLxnt8IbFkj1d0TWqumu4-->CommitState{sha, message, pushed, files[]}</span><br data-page-node-id="QDQqIck9ak8Ol2LXPkhjoJ"><b data-page-node-id="HKP1ZGwX3bffVlPpgAIkl2"><!--pnid:CFidnSKEVAJxAUhRgUVde6-->锚点 A4</b><!--pnid:9nc98a5177pJeGCr6UMiCz--> commit_sha</div>
+      <div data-page-node-id="gXXW1DXXjIZSH7RoPmDu59"><span data-page-node-id="j0wlONweGTWknDl7fcpDbm" class="mono"><!--pnid:HsUmH0KpoeSqxFmD9P9ufg-->EVT_COMMIT_SIGNED · EVT_PUSH_OK · EVT_POLICY_DENIED</span><br data-page-node-id="VFDbypevJ2c1PHngjtRO1X"><!--pnid:9roxmM4xquDt4GGcvmcNf7-->push 失败 → 终止并可按 A4 revert</div></div>
+
+    <div data-page-node-id="JOAR1LJ2wBCn7HCfcMuvCn" class="lane-row zebra"><div data-page-node-id="WBVp55yFiY11EDVQtOI5Xd"><span data-page-node-id="THogXGSnoImkGtYzOnCz7A" class="sid"><!--pnid:wfM4r7ivq8yBtez8h1WI2z-->S9</span><div data-page-node-id="4CTWETxoDkMu3LP42rIdyv" class="owner"><!--pnid:PexKlNV4msa1V7xw6MkDAl-->审查人 / CI</div></div>
+      <div data-page-node-id="bsFX7rPUULTm07h3N3hTiN"><div data-page-node-id="5dIBJnSFFPAwSZCd4MN0ag" class="stepname"><!--pnid:8XOKkuJF1K6pM4WXKlZ9A7-->开 PR · CI 全量 · Code Review</div><!--pnid:XdHWWJX3q72gIjX8LxqHbs-->审查人：<span data-page-node-id="4haTPRaS4ZSkt6pIJrRNax" class="mono"><!--pnid:A7PwNDPLT2odnE1eXOs9ob-->gh pr create</span><!--pnid:NUsOVzyKSv5MAdw59cjYp5-->，PR 自动附 AC 对照、影响面、测试报告、构建指纹、change_id、回滚方案；CI 绿 + 审码无高危才允许合并</div>
+      <div data-page-node-id="fRh4JPkvUAJhJYmV23YBBi"><span data-page-node-id="y168zwSrtacEgDb7mLjPUl" class="tag t-human"><!--pnid:LbSTYYZpLod3yIHTh5bmbM-->门 G6 人工 Review</span><!--pnid:6U4o2U989VaMEvbR9yPcwl--> 审查人按意见退回 S5 重跑整条链；<span data-page-node-id="99exWL0yEMLcKF9VqtyPsk" class="tag t-hard"><!--pnid:hRKRpNg3Z1FdzZbnzIoJwI-->CI 硬门</span></div>
+      <div data-page-node-id="6l7WTa2DnX7QfkyN64wXQP"><span data-page-node-id="M5WchJt8u1mhq06nO5sIcV" class="art"><!--pnid:yyZKAzdOrKKhM0OVnndLFS-->PrState{provider, url} · CiReport · ReviewDecision</span><br data-page-node-id="JTy02CxcUWDXGSMl7W9lnQ"><b data-page-node-id="908vHPtOAjkI2Kgb2tK5GS"><!--pnid:4f4EFRGMpBBD5IhevjXOx4-->锚点 A5</b><!--pnid:atq5jBnVqB1D0WATCyTMpS--> change_id</div>
+      <div data-page-node-id="2NJ2iPMMlhYfvFwyyxd1en"><span data-page-node-id="a71mRwGyaacT5Orr5dCGoP" class="mono"><!--pnid:TpXGm7x4EE0UwypxFImJUB-->EVT_PR_CREATED · EVT_CI_GREEN · EVT_REVIEW_APPROVED</span><br data-page-node-id="hRDXeoaKSAZ3OCCcRnRXdF"><!--pnid:oMKhR44emiSxo4srHmwA4G-->评审循环上限 3 次，超限 → 人工工单</div></div>
+
+    <div data-page-node-id="HT26Fk1B5zfLmJlHGh4QaI" class="lane-row"><div data-page-node-id="RBxioNKIXbS8n7rUlwapGS"><span data-page-node-id="Xr8uAlOGMEEUOrNZGWmOyd" class="sid"><!--pnid:fBOrVcS44H1q6iVMIYm5uB-->S10</span><div data-page-node-id="zONHDCYyLZqW5Zp76qGtjO" class="owner"><!--pnid:sMRsEQrpeKrpsepCyKVoQm-->运维</div></div>
+      <div data-page-node-id="o18LEmdaZ38oy328nIaLYd"><div data-page-node-id="ojAQiYKVhyZit1nyWfrXlw" class="stepname"><!--pnid:wzvhWIPbpsnRcrgQkSLAWM-->部署上线 · 健康检查</div><!--pnid:WuZOpubFJ8v3IOtRPtkr9Y-->运维：命令必须过白名单；部署前快照；<span data-page-node-id="tfsT0FPEDMy0Ij9jf56VOH" class="mono"><!--pnid:DQS67zYIc6MTtlcEf4kiSr-->healthUrl</span><!--pnid:8dTd0opFDU1SEd4jHHTRJo--> 探活；探活失败按快照回滚</div>
+      <div data-page-node-id="qPOfQKp3L2VOtdYR3gy3Qo"><span data-page-node-id="azNOSG35pzjfoXZ1JjTEqF" class="tag t-hard"><!--pnid:IS69bTAfmE9XUiVtbyWkBW-->自动硬门</span><!--pnid:V28zh05HFEv0iA97cixWPs--> 命令未登记 / 探活失败 → 阻断并回滚；env 只下发白名单子集</div>
+      <div data-page-node-id="WlWduNnVaUUXzgAA44SjMY"><span data-page-node-id="w2Huk4UPBDHskM1KZzxbwv" class="art"><!--pnid:0yUGYWBmLWfkMPUeg6hp74-->DeployState{attempts, exit_code, health_ok}</span><br data-page-node-id="vY6D1EVF1JTkq1mbar8vDw"><b data-page-node-id="bEy4pdbCtaNHUoDXQ9zxhi"><!--pnid:7LQ5OAYm2frIxVQs5at3a9-->锚点 A6</b><!--pnid:qIMRNgjaSJ6hOdcA5uuFVs--> deploy_snapshot_id</div>
+      <div data-page-node-id="c8IISHfWtcbFfo6fNYavZw"><span data-page-node-id="2oknM3vnmj6VZF4QOQJI4d" class="mono"><!--pnid:4cajoW6LBvQd0tVvM7bleY-->EVT_DEPLOY_OK · EVT_HEALTH_FAIL · EVT_ROLLBACK_DONE</span><br data-page-node-id="hCc0hWkVSBlMUu7t2us43d"><!--pnid:SybqLeoczL16dEZ2xNOfzh-->重试上限 3 次，超限 → 回滚 + 工单</div></div>
+
+    <div data-page-node-id="NuHxNx9xbrWa4lw2f0PvVz" class="lane-row zebra"><div data-page-node-id="U5ar1PjR5Hjff11GAfsqlM"><span data-page-node-id="GjaZf1kzfLqfOn51BGWVny" class="sid"><!--pnid:bmFkxFXwtEwhFY6L1HQWYr-->S11</span><div data-page-node-id="DqIfnh9Y8rP7HcJ6PofXDR" class="owner"><!--pnid:tzY0VsZWchcZp2ox2GO0t5-->业务用户</div></div>
+      <div data-page-node-id="f7XORe14tZARml1e9anwAM"><div data-page-node-id="tX4OS4iXMFRS4UIbVBI55m" class="stepname"><!--pnid:uarXXwcgATtipsvqJeS2Le-->人工验收 · 终态归档</div><!--pnid:kyoGgdpsqGBXevCRzDYZCz-->业务用户：看可运行预览，按 <span data-page-node-id="uX4Vk9bi3WptQNBsh5Om4R" class="mono"><!--pnid:e5yzd2FfVYPNuXWC1IUt6K-->Prd.done[]</span><!--pnid:8WqaugnmaklnaiAdPmoAuA--> 逐项勾选；审查人看 diff 报告，两套视角分开</div>
+      <div data-page-node-id="S1csuno7mjBgoQNsFxM9ET"><span data-page-node-id="5YA1Fp0iGltskVEHvexYSy" class="tag t-human"><!--pnid:soGptzpUHOXe3CEUIzgzDZ-->门 G7 验收（强制）</span><!--pnid:xZZlE4W0VK3paq4K6ECjxL--> 硬门槛：requirements_hash 一致 + 验证全绿 + 复核无 blocker + CI 绿 + AC 全勾 + 链完整</div>
+      <div data-page-node-id="N1VmtTow2XS4Ox1kWs4Nzr"><span data-page-node-id="anEHO5VwuJJU88zweymS5k" class="art"><!--pnid:vV7McH9zS3DWKNe2R4OCT0-->AcceptanceRecord · ChangeSet 终态 · PatternCandidate</span></div>
+      <div data-page-node-id="abMvEH10MShX36iWfjmBMv"><span data-page-node-id="HRlaKHBisR6myIh670Wnpm" class="mono"><!--pnid:D5fitosysxVICLZnhLcQqg-->EVT_ACCEPTED · EVT_AC_REJECTED · EVT_PATTERN_REGISTERED</span><br data-page-node-id="rQyRof8jJjkXU718RiqpI7"><!--pnid:cXLnZSDKJ3fO7Qesbpmans-->不过 → 不通过项映射到 step_id，按锚点回退重跑</div></div>
+  </div>
+  </div>
+
+  <h3 data-page-node-id="LlvOkl3dQqoBwRrsKmfNnR"><!--pnid:ADqIYoMgXiCj5pDiMckE3R-->门禁矩阵</h3>
+  <table data-page-node-id="B1QkOT7YyjT4WmMdWf1iTG">
+    <tr data-page-node-id="jhntzbF0qnL7k2UBUw6RDX"><th data-page-node-id="cllZSlpd1GrH8KxyJat4xe"><!--pnid:YLrikrwlyYj9L8XCMDyJPd-->门</th><th data-page-node-id="XUq8oz96gwUGSIC3T0gnyL"><!--pnid:HwDvkD4rDXB4HzLMec1gIA-->位置</th><th data-page-node-id="4ut0Tz6xRVIG8BI0tnpr64"><!--pnid:JQILM2gYrUB8kSpxZQ0K01-->类型</th><th data-page-node-id="6RgEzGssuMcjf7qR7wh9Ki"><!--pnid:C3nNVqsXGh3mD9HMCgQmmv-->触发条件</th><th data-page-node-id="FYBGlgmso8J79JACU3vLNp"><!--pnid:EVgfewQACRr4ywvazgYjws-->绑定产物</th><th data-page-node-id="j1DrOY0Pj3sQqtjPrI35ug"><!--pnid:5LJHvJHXDpfr9VV1EdhFLF-->超时 / 作废</th><th data-page-node-id="MAoCLlKfsPYMLnvTNtwKmB"><!--pnid:I5WMyMcIAL2VXUhCE345Jr-->拒绝码</th></tr>
+    <tr data-page-node-id="oGrbl9r34OvDfxTvEuhRnd"><td data-page-node-id="fix8cAHyEkBfhl2b7X130N" class="mono"><!--pnid:SiPPUJxF7Ezrkbl6dIG7ev-->G0</td><td data-page-node-id="K8frQjyWSQgNBKJFU4HXX7"><!--pnid:5jZD4X00bIB7OffpzFkpAV-->S0 准入</td><td data-page-node-id="23EmQBoBY9TvTSVyXVw9Bg"><span data-page-node-id="95WWiwF7WDSZb2V8bCnlY5" class="tag t-hard"><!--pnid:v4YvWYB6vdzw9wqHGeW85g-->自动硬门</span></td><td data-page-node-id="7QiP0tZOLFIT3EwLfbJl2w"><!--pnid:lsYqWPPmfVaScO6Hsi7es7-->每次开跑</td><td data-page-node-id="R3RdxWTBmOsedxSkGsfFnK"><!--pnid:lP6toKNIesFa0rsw2TXWIf-->baseline / probe.version</td><td data-page-node-id="o3fg4LZ0hpaQPpocFEMpIF"><!--pnid:7MFRzVAQ7Y2lbi2e3KIYjT-->不适用</td><td data-page-node-id="SxJ0VUXDbD8Ov7QRzNwoy6" class="mono"><!--pnid:RQkgBgITKwaLo9L3qoxGFl-->BASELINE_NOT_GREEN / VERSION_MISMATCH / LOCK_HELD</td></tr>
+    <tr data-page-node-id="TuP9cfXjkk4cXGX1zq31gt"><td data-page-node-id="AbSskPwVyKyHY43Tae29ph" class="mono"><!--pnid:eFDzURmrpNyZy4w1XfJArh-->G1</td><td data-page-node-id="3M2iPED0OFZ9PBZPryWZgO"><!--pnid:TX8zdS5cyTE9AQkdywGUwN-->S2 后</td><td data-page-node-id="GVZgweaFoT7BjW7txj3L5c"><span data-page-node-id="M4Gf7UepMFvwwkrYHy4znX" class="tag t-human"><!--pnid:8T6dDij3U4YgZrjyM062Ls-->人工门 · 强制挂起</span></td><td data-page-node-id="MsHEsckKfscOCBMAcD6RXA"><!--pnid:dDIdLjgyHpTcyZn10zcGGF-->每次</td><td data-page-node-id="NHMYyImZhsC1UdFGodwKh0"><span data-page-node-id="GwWKmGaYe4XWcCAcSjK814" class="mono"><!--pnid:SXtR7T0Fz6Y5Idk9fI89ye-->requirements_hash</span></td><td data-page-node-id="xdSprOzPA0pPW7D2uHIXyD"><!--pnid:EzuuEx6NmkYlYLadrQVmXZ-->只告警不自动放行；摘要改动即作废重审</td><td data-page-node-id="WaoQR26dBW3CsjbUAQle51" class="mono"><!--pnid:Osq5YQuAEgvXbELhDbfDAg-->GATE_ARTIFACT_CHANGED</td></tr>
+    <tr data-page-node-id="SQxMdo3BMv2Bu69zUrpmik"><td data-page-node-id="1qGAYWJdjWIKa1CpzqIqHp" class="mono"><!--pnid:heH7749Lwa7YiMsH4GyrJ3-->G2</td><td data-page-node-id="Y16d5CwQ7epxgragFCkRks"><!--pnid:96OtacRurw2wvU3dh6bSyl-->S4 后</td><td data-page-node-id="LC0S37CMYngaKl01HjqKOi"><span data-page-node-id="347ry4gTkC3vZFgA3BLUOA" class="tag t-human"><!--pnid:KdIMhlHBvLgMWhD1dSs5oO-->人工门 · 分级</span></td><td data-page-node-id="Jq26v2yQguneE21fpUrpr6"><!--pnid:79BcWkfJ7R60ffs4q1oKAh-->L1 抽检 / L2 必审 / L3 转工单</td><td data-page-node-id="gIZlfVSWN5vSFCjL4kyfpv"><span data-page-node-id="VTleaesxoDYnK1lq8QOzNP" class="mono"><!--pnid:bGhPBlz3XfCVLFlma5gJYJ-->plan_hash</span></td><td data-page-node-id="juIJanncgdHSZXjdUUoaUF"><!--pnid:8jCLYniyDWBeLFwHRi7D8Y-->同上</td><td data-page-node-id="LSVhvDl9ToxyCuKzOLbI7Q" class="mono"><!--pnid:9gYzGvPgzW3xr5AxKFsrTF-->GATE_PLAN_STALE</td></tr>
+    <tr data-page-node-id="hL0f4PWqSuVQU4xuWMSHd5"><td data-page-node-id="Up8O7h9rCYsP5rMJJ9oQQV" class="mono"><!--pnid:bi9Vl5aafXWVXFPETSng5Y-->G3</td><td data-page-node-id="KlCjimWj5zhLZcYl9TvJ7o"><!--pnid:JlUy9evgQMgEJ5OWc6UPWq-->S5 开工前</td><td data-page-node-id="jqwxPnT70kYDJfiuHBwlnz"><span data-page-node-id="GRnSJUVBbdryRBBu0y1xUN" class="tag t-human"><!--pnid:i6iuVLmXJJGoLTY1nqDIIk-->人工门 · 可配置</span></td><td data-page-node-id="cNAxJ7cIEHHVAr2G0AIrwV"><!--pnid:CjBA6fxg1sK24FbFhvEK2D-->autoRun=false 或 mode=manual 或风险命中</td><td data-page-node-id="V2QuffUGiy6ExYDHlnJHyC"><span data-page-node-id="uWXtOuM5j4duH0fzvRoKQj" class="mono"><!--pnid:xUlP3x5znArMiKOaThGlI3-->confirm_token + 需求摘要</span></td><td data-page-node-id="BlCNnBs3vVH3PjWlGHkkye"><!--pnid:fXqUzzCEPBQf3FvB7GGZSS-->nonce ≤5min、单次使用</td><td data-page-node-id="0mVFiLtsxVT0KQkd6OhzEO" class="mono"><!--pnid:sSnkJ05CKt2OOznnMu7N2s-->hitl_nonce_expired / hitl_nonce_invalid</td></tr>
+    <tr data-page-node-id="sddnwMznGvC7jQ5n5RhHsE"><td data-page-node-id="6Kc3Te3kW7B206trSO27g9" class="mono"><!--pnid:yNNC9ZIAXws7gjqc5438gy-->G4</td><td data-page-node-id="JGRKS7Ov6mEUPwnS35u9L7"><!--pnid:VSlJgl2MEjAj8O0TEaaw5O-->S5 落盘后</td><td data-page-node-id="JcsG8haVj1s0xmECpqMrik"><span data-page-node-id="dL9SvXK8vhlHMXFCI8LXud" class="tag t-human"><!--pnid:7pTuUE982FFDgKOwJwo6j1-->人工门 · 风险触发</span></td><td data-page-node-id="raGtU49zULj0Us1UgF63Dp"><!--pnid:9KP3jOJGeRz6V19KwJaFtq-->跨模块 / 权限相关 / 超 change_limit / denylist 邻近</td><td data-page-node-id="kaVhQjh9xsmrPnbUTfnxX2"><span data-page-node-id="iFvNxGFBfLOtZaKNqrH6jQ" class="mono"><!--pnid:E9X3pXau5AZRgPIlYRtfj5-->diff_hash</span></td><td data-page-node-id="xpaokFk1kk4OdEi6UxrrD9"><!--pnid:pNkc1QoeM8tlvXY7J90Huk-->同上</td><td data-page-node-id="XOFSeH1WaqOjVoMPjNRWxH" class="mono"><!--pnid:ogTQQuRuloCQAHcHfU8i0g-->GATE_DIFF_PREVIEW_REQUIRED</td></tr>
+    <tr data-page-node-id="pas4LngIObi1DRjQy6QV2H"><td data-page-node-id="lhLTQUXlQvOwemzoOuvkHy" class="mono"><!--pnid:sMGxbj78Er7r7XH4MaGLxU-->G5</td><td data-page-node-id="FNeO55utq6tjWVvkMtKHyO"><!--pnid:ADRa7sXkaKUU3xyJWguM2V-->S8 前</td><td data-page-node-id="2ucAULePZQk0xu7PkMdKvk"><span data-page-node-id="XTTQ85BljHFMufsbe1NXhe" class="tag t-human"><!--pnid:YlltCzZDfsypazaoMGhmtL-->人工门 · 风险触发</span></td><td data-page-node-id="aRbZimn2H1FkFjEmKPNT0E"><!--pnid:m4DAKv6s6srtJY8LOTmcgH-->命中提交风险规则</td><td data-page-node-id="LrCfMkW2N7vxMCOBgxrFcZ"><span data-page-node-id="ncagQ2lgE81coRmIzMh2Cd" class="mono"><!--pnid:Fc0HUI7VwUHbc635pqz9u6-->commit_scope_hash</span></td><td data-page-node-id="xT0HTazMCeaMqRZcTKHnXc"><!--pnid:XytXjpmzciKTQmy7dMpWDu-->同上</td><td data-page-node-id="zdlMXDDmMD2BORnIfMYAM6" class="mono"><!--pnid:1ARzwg4cTqviA6Yw9iU0m0-->POLICY_COMMIT_DENIED</td></tr>
+    <tr data-page-node-id="wEzYP20QEzOZ9jEAgFAB8f"><td data-page-node-id="VfPyCBAVVfImESdpb7sHiM" class="mono"><!--pnid:SDtf4WR3vEjli4ftV2hrMV-->G6</td><td data-page-node-id="HpBszj0VlOWmuiMT0w2KV9"><!--pnid:CPkQh9725ihBK3jvfzxUJr-->S9</td><td data-page-node-id="WlPo9hRhQs45WubHG9oNz2"><span data-page-node-id="dnKVio03TYbk8G8lY6mLLh" class="tag t-human"><!--pnid:KRs7FunAvYZkIxlCMFuygg-->人工门 · 强制</span></td><td data-page-node-id="vOkBZvsvGjcotPtzms3cEj"><!--pnid:ShuOEe9KANHRn8ELMW22CN-->每次 PR</td><td data-page-node-id="a28xYf7qAoPUosITDyATzc"><span data-page-node-id="jGt4Et6Hg1PU0fzuSgRSd1" class="mono"><!--pnid:pijIYHuyMwJbxZ0MNuFynk-->change_id + CI 报告</span></td><td data-page-node-id="m5T80GUWwU825pemjuKmJx"><!--pnid:u6RSvSeJPVgSghWBWPVpuM-->评审循环上限 3</td><td data-page-node-id="k37MzfTWJRmCy5b0WzSwzB" class="mono"><!--pnid:4IGltXpfgXPEr1PWFoqqYP-->CI_NOT_GREEN / REVIEW_HIGH_RISK</td></tr>
+    <tr data-page-node-id="KZPcsxZ90nsmLavBq1VJ6S"><td data-page-node-id="d0lIjg8ltb18owbMp7ZTlo" class="mono"><!--pnid:mZQLS31PfOuBdZxAMDn9VA-->G7</td><td data-page-node-id="ZSNZyktpBqSXYtVi0jmVQH"><!--pnid:egpkCFUvaQh55FnDQ8wBvM-->S11</td><td data-page-node-id="cMDTYxuMbh2hqxebhkc9em"><span data-page-node-id="FeNl4GtRPC6axlfYmf2fga" class="tag t-human"><!--pnid:VQFZq8b4HVP5ChZ8YPVdFB-->人工门 · 强制</span></td><td data-page-node-id="m4tZii0PN1xxhBy33MAsq2"><!--pnid:CScEcozOnZkEaBYsgetDxb-->每次任务</td><td data-page-node-id="VMpCphL8IJT6XCAEAiQF5R"><span data-page-node-id="BgCdrC0LwXAE30QifRZa78" class="mono"><!--pnid:uoytHjiYJ3XZZMFNxLRFly-->requirements_hash + AC 清单</span></td><td data-page-node-id="80RLTmNFi0hu07IzZqhr63"><!--pnid:ZwfyKm0XYIcxkIWsi4AcOg-->连续 2 次不过 → 冻结 + 工单</td><td data-page-node-id="99UloBcXrS1GJT5wQ7uE2b" class="mono"><!--pnid:vgUkUBDMbzaMIn91Kfjt5W-->AC_NOT_ALL_CHECKED</td></tr>
+  </table>
+  <div data-page-node-id="03lccqMy0QpH8qvzxAmpYG" class="note"><b data-page-node-id="x2umc1EeR8bWJU5ttTee88"><!--pnid:HpAR8PEjxTEAEQSsjHGy8d-->「审核了才进入下一步」的代码约束：</b><!--pnid:fRz1ehWAXh5RD3VnVFNFDJ-->门触发 → 状态置 <span data-page-node-id="ApRQDPq43dp0pWZzkioeMs" class="mono"><!--pnid:2bxpWF34jd3WKK9x8uprTa-->waiting_gate</span><!--pnid:WqrY81XzJiRQC16Nxb3HHR--> → 持久化待审产物哈希 → 编排器停止推进；恢复必须携带 <span data-page-node-id="zxljx4aOQqWh40QwziDS4F" class="mono"><!--pnid:jCKauYVT5jTslo5Zut6daJ-->approval_token{reviewer_id, artifact_hash, decision, approved_at, run_id, step_id, gate_id}</span><!--pnid:Y3kkfg5fZkVIcEXVqAWJUl-->。<b data-page-node-id="bhRgMyTdq3AcWmB3K64txu"><!--pnid:8CyxU9ysWSY0rTDaxvxYId-->产物在审批后被改动，哈希变化即批准作废重审</b><!--pnid:s19b6v01rzXwXRuHGlouKq-->；超时只告警、绝不自动放行；自动硬门失败不接受任何人工覆盖。</div>
+</section>
+
+<section data-page-node-id="pkJENWuKdMcjJC27B90VUX">
+  <div data-page-node-id="sucz8WUf9dqo8CbagjclIl" class="sec-head"><h2 data-page-node-id="JZcXOk71YPu9rnzjZopV99"><!--pnid:gycLCQeZftZQVCkFFpijMz-->3 · 四张硬契约</h2><span data-page-node-id="yaoQLpKEqNKwRq4GU8hHkZ"><!--pnid:d0KzF1AUuMNRAwex2STl6A-->控制面的可编码约定，实施方案里给出完整类型定义</span></div>
+  <div data-page-node-id="3dSlEDXATKwdYBiO0JT9Wt" class="grid2">
+    <div data-page-node-id="jy5ChvZuk6ztY4jMxfmo4S" class="contract">
+      <h4 data-page-node-id="4NyXpywij8zEzabYgvHuJB"><!--pnid:k8hhPe2tWSb2JxsbUKR1nV-->契约 A · 产物哈希与审批凭证</h4>
+      <div data-page-node-id="o7qR4XJX7dbZ7fwiM4aZMi" class="kv"><!--pnid:BfJbJdpjiY6vaMFUeIUXN4-->artifact_hash = sha256(canonical(该步 artifacts))
+requirements_hash = sha256(canonical(Prd))
+四元组冻结 = requirements_hash + baseline_sha
+              + project_profile_hash + plan_hash
+approval_token 校验 = 签名有效 ∧ artifact_hash 匹配
+              ∧ run_id/step_id/gate_id 一致 ∧ 未过期 ∧ 未使用</div>
+      <ul data-page-node-id="OyG6KxzwCPs0N40GZIYBLF">
+        <li data-page-node-id="xPxEFF7RQiFlUJp7J8IVGA"><!--pnid:uTm1sfBDzqoupwsOgVKJAa-->「批的就是看到的那一版」由哈希保证，不是靠聊天记录。</li>
+        <li data-page-node-id="bctBlb20YWxZhTCw977VUo"><!--pnid:mrEk8r0aqRYwYEjZsFiX7U-->审批凭证复用 <span data-page-node-id="xjxX6x0d5eJ9aibzT7jkPi" class="mono"><!--pnid:KOQLIFPJ0C1PDi5c6GDkaj-->dsh-cursor-chat/src/hitl.ts</span><!--pnid:HAPK2FbstnxZeY5fzUIGoh--> 的一次性 nonce 语义，扩展绑定 <span data-page-node-id="bLmIOk1UCsdCqVwUg4Dkb0" class="mono"><!--pnid:j07Z7Wmf1RqTpzHXsXpILH-->artifact_hash</span><!--pnid:3gd0SOTEVDuEofjlAK2Dnl-->。</li>
+        <li data-page-node-id="Wb6xVvIu0SMOgaaQtulzYG"><!--pnid:GICAJwOBm3qnk2slp98dMF-->设计范式参照 <span data-page-node-id="i2WGVspMjD4ip4ek4FDhcy" class="mono"><!--pnid:twaC5nxpJ1noTSdDzNNlC3-->dsh-knowledge/docs/architecture.md</span><!--pnid:sz5DhdiypuLMeJ9F0MwA8P--> 的 version/hash 绑定审批与幂等收据。</li>
+      </ul>
+    </div>
+    <div data-page-node-id="rF83S6OfovIsFzY3i1tUvP" class="contract">
+      <h4 data-page-node-id="qlxTYF4RlAGaGkkKNHhrjR"><!--pnid:GFNYTBUPygmfnHVCSxDYEZ-->契约 B · 审计事件与无事件不推进</h4>
+      <div data-page-node-id="VzYkYG0dnBcvapQbXVwPaE" class="kv"><!--pnid:nl09VXJuyyvrt5XApzJoMn-->event{seq, run_id, epic_id, step_id, event_id,
+  actor, actor_role, action, target, result, reason_code,
+  artifact_hash, approval_ref, checkpoint_id,
+  prev_hash, hash, ts}</div>
+      <ul data-page-node-id="wFsqVbA7BU7MWKy4BQKIzp">
+        <li data-page-node-id="qfKEtnx1SzSSHQLXDL1tPP"><b data-page-node-id="EboRnfmt2r6hLb7vwROWqD"><!--pnid:mzT9grsocX8otYZAoCxuVo-->append-only</b> <span data-page-node-id="lZGCKxt0GsLX89Wm0c2lgs" class="mono"><!--pnid:YlUSUoQUgozhV1FBqbIXfG-->events.jsonl</span><!--pnid:Sq7ArFgTwhhpfrd7cumLcp-->，不再 <span data-page-node-id="WUT5C8nL346MeZ1LiFajXR" class="mono"><!--pnid:TIbOFyWYe2CmHfaFvjX3yr-->slice(-500)</span><!--pnid:jqXchpXY3UpJThNVW4qPe0--> 丢弃旧事件。</li>
+        <li data-page-node-id="LirgiNZuEAxF341QxOAItS"><!--pnid:bEfR5SUxnEEKbBdn7Lve2f-->双平面：可查询面（run/epic JSON）+ 仅追加哈希链（独立写入器，Agent 只读）。</li>
+        <li data-page-node-id="JhlJKl0UrdnblRg65w1zay"><!--pnid:ibnLnmoaqSbVlJtLNDY4ar-->编排器迁移前校验「该节点必需事件齐全 + 链校验通过」，缺失即 <b data-page-node-id="QF7l59ZaSvGlk9k6zoSKUz"><!--pnid:dQlh3qndLdQyWNDTSQTSAA-->拒绝推进</b><!--pnid:ZGQ5cMAT73sWQtY1Xpx1my-->。</li>
+        <li data-page-node-id="eCecV2oKMatth8TAFtoQ6C"><!--pnid:0TNl9nwhnsENgo1Y5N7Ptu-->所有 :18791 payload 带 <span data-page-node-id="Ls4IGpxbuqfBcDxYdfZ6Bh" class="mono"><!--pnid:MtlpBF4zuSCLcqZID4GFlU-->run_id / epic_id / step_id</span><!--pnid:MltpGAuGeTz40UGT6Wnjjz-->，两套账本同键。</li>
+      </ul>
+    </div>
+    <div data-page-node-id="OOmKCCKOAK6XEowrUI3skx" class="contract">
+      <h4 data-page-node-id="l36aUrSpgM6MAptMQ3xfkU"><!--pnid:2X783tYuz970FQEnN9Hgch-->契约 C · 检查点与锚点回退</h4>
+      <div data-page-node-id="zYsb3D2EjOHGp9eOVf2qRr" class="kv"><!--pnid:4DqusX91NiAB2aEjyXRlTL-->checkpoint{checkpoint_id, run_id, step_id,
+  scope_baseline.paths{rel: sha1}, baseline_sha,
+  commit_sha?, deploy_snapshot_id?, data_policy,
+  artifact_hash, prev_checkpoint_id}</div>
+      <ul data-page-node-id="tkYlfrDcxPxeJYxwanPP8v">
+        <li data-page-node-id="FybZtSj05mTRWcXBFrAxG7"><b data-page-node-id="Y2p5pHIX9PEujxxvxbGCEm"><!--pnid:ULZcuWugH5aaLx2nwn306s-->现成锚点已存在</b><!--pnid:lRMOffH8O2ibWWPIkBYFHt-->：<span data-page-node-id="H12JB7gVOqzY7AhZx4JRdn" class="mono"><!--pnid:pZyJpB76cmUtF3Ibgh3aW7-->scope.ts:61 hashPath</span><!--pnid:AvOwFnZhPSmizNwN2soFeG--> 是文件内容 SHA1 快照，<span data-page-node-id="HH8Ft77P9B10cm1QXLHirh" class="mono"><!--pnid:BswDjo2P12DkpXEEPjWnGD-->snapshotScope</span><!--pnid:F5gnk9FuRTNMdRDfzdYuqU--> 写码前已落 <span data-page-node-id="OvGbiyW3zZ04Acz0HRBAXV" class="mono"><!--pnid:qLiqIWBfTsIePxBISVbXT4-->scope_baseline.paths</span><!--pnid:q4gr3evB19qTn1nghDrnfU-->；只差 <span data-page-node-id="KYT8prVZ303bSJm83qI4Ga" class="mono"><!--pnid:JBSghaIfmHezDSx8kXfjRR-->restoreScope()</span><!--pnid:a225OC5NObbZUe2Mc6WynQ-->。</li>
+        <li data-page-node-id="DKpaSon3inymTYsnvgjdET"><!--pnid:5zbepByX6j7NK6tgHpEzFM-->回退 = 恢复文件指纹 + revert <span data-page-node-id="5uHD8lyBl8AKfsFhygO55I" class="mono"><!--pnid:qNy5WzNat6vGOpjYOdePRp-->CommitState.sha</span><!--pnid:JPFJ0DTvbLJFpH36djuYgt--> + 部署快照回切 + 重建指纹对账；<b data-page-node-id="mxktESEFWayqAEYQaIXFdn"><!--pnid:4EDwN8Atdce3vUoCTBIn50-->不是</b><!--pnid:m17SfPFb3nTZ07ler38EvP-->「删 artifacts 从第 5 步重跑」。</li>
+        <li data-page-node-id="njp8MO8dDYG1KrkPEStzRz"><span data-page-node-id="GVtANnbdzZSPIYLskiOxCH" class="mono"><!--pnid:5yVvtt56K47cv9jEdJp8aQ-->data_policy</span><!--pnid:rjKjMhFkApnGNOtuoWEapw-->：keep / replay_migration / manual_only；代码回滚 ≠ 数据回滚，schema 变更必须登记可测 down migration。</li>
+      </ul>
+    </div>
+    <div data-page-node-id="gJKr37i4MltjPsC7sk8Xap" class="contract">
+      <h4 data-page-node-id="BoX3bz11FrK6Cs3EGrymjg"><!--pnid:mrY6pURwPHAlDev2aHqENR-->契约 D · 唯一入口与策略</h4>
+      <div data-page-node-id="tnpmsnvGe6YHGsU7moh4Hp" class="kv"><!--pnid:7Ev1pOa37MIkkc8sDeejKK-->policy{actor_role → allowed_actions[] → resource_scope
+  → deny_rules[]}    // 确定性，与模型无关
+denylist: 主干 push / 密钥与 CI 配置 / 公共库 /
+  破坏性 schema / 跨工作区路径 / 未登记命令</div>
+      <ul data-page-node-id="i72TMJxL3jEbv9fHeyBBsh">
+        <li data-page-node-id="OXgi4aF9bmx13hGTRGz13l"><!--pnid:T7D8UD30Y7U7XRhDh3sTwq-->写码阶段「禁止提交 / 推送 / 开 PR / 部署」由 <b data-page-node-id="gaiZZWorv5BoR8LkvYpL6T"><!--pnid:PhaJGK0Cet1I73D2MvDkqI-->策略引擎代码拦截</b><!--pnid:X46l6gYQzuj4v155enIkHX-->，不再只是 <span data-page-node-id="DPwCCP1lYSWmjw24kPy3fI" class="mono"><!--pnid:igJiI7pG3zDwGR1sctLmZQ-->step5.ts:32</span><!--pnid:89NifzABnBQMWPUwfw67wM--> 的提示文本。</li>
+        <li data-page-node-id="Fimb1BhQKsisHZmgiKaKlf"><span data-page-node-id="Tn0lOSeS5g4a5ym5Ok22G5" class="mono"><!--pnid:vtw1pAV9cHcDhve7jeD3qI-->deploy.command</span><!--pnid:Z8D6Y7lwoodk76UU5Suh2N--> 与 <span data-page-node-id="NGs6rfUxoQTUxjrWq4RDEF" class="mono"><!--pnid:as7hDeNliB11Q91qqDHxwq-->validateCommands</span><!--pnid:dRXuGQtze3ayHZ7WMGYRAT--> 走同一套 <span data-page-node-id="x7vWTQlTCP4qGoYKTv2RrB" class="mono"><!--pnid:jjBtXmNNB4fqWRxnbqgKwb-->safeCommand</span><!--pnid:Il3IIix4ORCOV37Vqw9AxM--> 白名单；子进程 env 改白名单子集。</li>
+        <li data-page-node-id="jH0QlAKmj76ehDu2n3AZxM"><!--pnid:ytPnPMUhksOd2B5griikhi-->被拦截返回原因码并留痕，不给模型任何可绕过提示词的信息。</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section data-page-node-id="zHgVmR1Z2Yi4PlByUoCyW7">
+  <div data-page-node-id="y9wIF34S7UmkVDYjL2Gzhq" class="sec-head"><h2 data-page-node-id="9ZRrfe1TWwTsKRRNOoUJBE"><!--pnid:zIfCfyse084KBajFs1YU3l-->4 · 安全与信任边界</h2><span data-page-node-id="EzGPhBjiRAzsZSLXYP4oFI"><!--pnid:Lupn40ojw5HcJpRg26yDwm-->主仓 P0 是上线前置，不与插件改造混排</span></div>
+  <div data-page-node-id="6WoKBBJHt0whDertFOq7aL" class="grid2">
+    <div data-page-node-id="jJDNHwIGWFFpd9SWwF59IH">
+      <h3 data-page-node-id="ZkuQfFvTHrPiWmpI2tEipK"><!--pnid:WIgStsLusl3BZ1hL7tU7nm-->凭证流向</h3>
+      <pre data-page-node-id="4i6fdcRDhRrB4hphWrTUDL"><span data-page-node-id="POYLB6COJ0cwHFdC2rnUdk" class="c"><!--pnid:Pi8DXi1j6vyZRwIPnM74cj-->// 期望态：Agent / 插件不接触生产凭证</span><!--pnid:iL2gSWqE34at5WS13bx1Cb-->
+企业账号 ──HTTPS──&gt; MOM 网关 ──令牌──&gt; Electron 壳(safeStorage)
+                                      │
+                                      ▼
+                              DSH Host（Cordis）
+                                      │ ctx.llm（模型调用走网关）
+                                      ▼
+                    dsh-dev-pipeline（编排，持有 git/deploy 凭证域）
+                                      │ HTTP :18791（仅本机、带 run_id）
+                                      ▼
+                    dsh-cursor-chat（@cursor/sdk，env 白名单子集）
+                                      │
+                                      ▼
+                          客户工程工作区（路径净化 + 可写范围）</pre>
+      <p data-page-node-id="GSCvyh647WmjLbSwsSTw6c" class="mono" style="font-size:11px; color:var(--ink3)"><!--pnid:B9aE3WKZRK5c3ferT5M8p6-->纵深防御：Git 服务端钩子 / 分支保护 / CI 独立凭证域 / 制品签名 / 出站过滤，不依赖「网关一层」。</p>
+    </div>
+    <div data-page-node-id="aH9XwChqqIytiUyQNcn07Q">
+      <h3 data-page-node-id="UehyNTXwCHbvc4HR2s03zK"><!--pnid:cxaXRCDOzDBp3FT74cpNFH-->主仓 P0 上线前置（团队自有审核结论）</h3>
+      <table data-page-node-id="1Uv2ee07qvS7KTFl7eWSOq">
+        <tr data-page-node-id="aqyDmslzsQJVE8BOeRmfJq"><th data-page-node-id="pzQXk6Uyn9E5xpPz0LmbyL"><!--pnid:hHqfweQLFsDdUk2p8aT7vc-->级别</th><th data-page-node-id="zbmdzpGXwVyTzccOC0NZbx"><!--pnid:UqFFPKhZ9heJNZrr3ru0mk-->问题</th><th data-page-node-id="mOz3zLleuw0wd0UQ32ChR9"><!--pnid:IKOKsg5gNNWfcF00rbryVS-->落点</th></tr>
+        <tr data-page-node-id="5U0tQ2JWxHGljzXMjaHBco"><td data-page-node-id="nQUI7EKyhMXhUHgTVWFUXj"><span data-page-node-id="kdmyq7fd3LdR74D4zpl8tF" class="tag t-deny"><!--pnid:V1mf8QC9XHpsrZdYTS0qb8-->高</span></td><td data-page-node-id="ZSMUCaxS7euyACkbxiYDOu"><!--pnid:yXIOC6SwlVGnppv3nhgl6E-->默认网关明文 HTTP，口令 MD5 切片 + Bearer 明文</td><td data-page-node-id="bs0Xv0VqxjvPvw6qxHGy4Y" class="mono"><!--pnid:i7eABQX6xD623pbeii3m3t-->model-gateway.ts</td></tr>
+        <tr data-page-node-id="2JAChznpPKV0lqGM0n5NEp"><td data-page-node-id="jJQGe6L09LpvNDcW7Ok2mi"><span data-page-node-id="Nu1ECSd0J7cFcNhbXmV4Ft" class="tag t-deny"><!--pnid:mhkNtKNkqALSwNsstUqzNw-->高</span></td><td data-page-node-id="Njk77JNY1nwLZASiAjccZL"><!--pnid:Swbm314qidMcQnEjmZMnsV-->过期令牌不赶出当前工作区；传输失败被当作令牌有效</td><td data-page-node-id="ZaXh6DSSuD8VlFmK5Eoypq" class="mono"><!--pnid:057s0iI0mvZMq4lormzr8g-->main.ts</td></tr>
+        <tr data-page-node-id="YkbuVDDcGdXULVGN36zZ9N"><td data-page-node-id="wI5zAN59Gs92xFK1W6MomG"><span data-page-node-id="KGEFvzdcXppBD3qdHjQsBu" class="tag t-deny"><!--pnid:2D3Fnw44WPh3ZzAJXLu6Gv-->高</span></td><td data-page-node-id="tZJIdmgx02NPaBYTHYyajE"><!--pnid:CFWL3vxyhqr1ERPM4OzQUt-->三家企业 CID 构建里为空，组织与用量归属对不上</td><td data-page-node-id="t2yjmWkzvZ6aMwepCHuRLV" class="mono"><!--pnid:6O3S5nKX6DoqNuZA9TZjps-->login-enterprises.ts</td></tr>
+        <tr data-page-node-id="5WX2UkCDUMjIkWToW3GPdN"><td data-page-node-id="ERdyaVVMEiEuoOe0xGclnF"><span data-page-node-id="1Qm3cmwLQugj5DnYPIoWrM" class="tag t-deny"><!--pnid:ziL89k8ycwWzPkuuYn0xIH-->高</span></td><td data-page-node-id="Pb8k8M23AODPuK2B4gkW0S"><!--pnid:e1GCgE5lu2lqy2LCfjDWjW-->问数脚本把 .env 中的数据库口令打进模型上下文</td><td data-page-node-id="16BeGWTyo5gikIbGM9calu" class="mono"><!--pnid:V8Nt5XXW8YfetYObiHvd7Q-->find_db_config.py</td></tr>
+      </table>
+      <div data-page-node-id="wAptiD8qyb9QWe9ezgc8D6" class="warn" style="margin-top:10px"><b data-page-node-id="F1hIr3KqLVqrAIn5DnKdGN"><!--pnid:98xa0nOlH8252Vjkt6XwAF-->先于架构改造处理。</b><!--pnid:aflIzdrx1mKyIPFRzv9cNT-->前两条直接碰到 PCB 客户库；第 4 条是本架构「出站数据控制」的破口。</div>
+    </div>
+  </div>
+  <h3 data-page-node-id="wtmy9DOawpvsvC0X8YsiUq"><!--pnid:9LdmYA15FxQNP6LbZQ84Wb-->多客户与数据边界（PCB 定制场景）</h3>
+  <table data-page-node-id="mojjcnI5o6aRGQlunt12re">
+    <tr data-page-node-id="Yfx3CW31WxbnjsMHVW60q9"><th data-page-node-id="O7nyHyGvbdwWGZlsKfx84C"><!--pnid:J9x3ju9WVlBzS4GqsxWwZA-->边界</th><th data-page-node-id="afOHSM1lLLbj7Y3Yw6R9Wr"><!--pnid:Q3HDbMLyXMZVLW0ipQiXxv-->规则</th></tr>
+    <tr data-page-node-id="Rsa9W1qiT1giPLebUwjUel"><td data-page-node-id="x3EFvVn7knuRwrMVNcbjBO"><!--pnid:c0Q68vY5eZVNqoTQVmyA4l-->工作区隔离</td><td data-page-node-id="z1ZHHeuaX9PhBpffM1nVKC"><!--pnid:g1Y0lPdb4ozIO4ozc6xTof-->一任务一工程一特性分支；跨工作区路径一律拒绝；<span data-page-node-id="5nNELow7f1UAfAVYXIeZ3k" class="mono"><!--pnid:T4TUECKKYXpQihEqmAoIkG-->resolveRun</span><!--pnid:xlxQtSWShAcYDBhRcXObGK--> 不再回退到 <span data-page-node-id="JPENyRfl1QKPXtTIr4Gydm" class="mono"><!--pnid:6Fq5nURaYYh77KlQ38MEni-->listRuns()[0]</span><!--pnid:pIMd4mdRM6fh7lRj7yGtYf-->（会取到别的工程的任务）</td></tr>
+    <tr data-page-node-id="jQAmGvfQErCQGloKgu73LU"><td data-page-node-id="0kEYhezewfiSZM2zDgsrH5"><!--pnid:Ye498KavcpAW5g70S5FwVM-->客户保密</td><td data-page-node-id="SUsl8px7hslT8EkOimQNuN"><!--pnid:0PrJ3AvwTIn4yQUwFHDTOg-->客户 A 的定制逻辑不得进入客户 B 的上下文与产物；模型出站按租户过滤</td></tr>
+    <tr data-page-node-id="OBG5uZONBCVMJovYgeoxSg"><td data-page-node-id="zfRkKVD1TNednmnOOcqIID"><!--pnid:FivIb3gAnQrJOKJvGy4I53-->模式沉淀</td><td data-page-node-id="msD2t0Xo2DfLyG405Ea6mh"><!--pnid:qnjRbh8nMzk8ILa951YPes-->只登记<b data-page-node-id="okLis5DDTixEmX9geRkltk"><!--pnid:tsc9tkVZdsmdlfDIpoqxww-->脱敏后的抽象骨架</b><!--pnid:3Fs8Zfkc8YqfLQUX84bRju-->（需求摘要 / 影响面 / 组件清单 / AC），不带业务数据与专有逻辑；命中已有模式时提示复用</td></tr>
+    <tr data-page-node-id="emwP3RYHm1wO140rd1cfie"><td data-page-node-id="nNJVvpwVM31mjX7BQ9Vber"><!--pnid:2GHPGV3yJfbltfxYqV4w1w-->标准版回灌</td><td data-page-node-id="oe7mR81Hqj1FMrxSoo2OmP"><!--pnid:st2ckd5nJ5Jb226UWImBpH-->客户分支改动是否回灌标准版需人工决定，不由 Agent 自动合并；写入工单的 <span data-page-node-id="BCA3wOqhVRhKpkxGsRfr2X" class="mono"><!--pnid:fRNBdJwP9YAVsJJ8gmxTLS-->scope</span><!--pnid:LmqB9KXorVMvP44d6fA7V5--> 字段</td></tr>
+  </table>
+</section>
+
+<section data-page-node-id="EGuKttNdVmLwmh06i0pa6Z">
+  <div data-page-node-id="bOjsr7oblCS6hHwULA37HW" class="sec-head"><h2 data-page-node-id="VjHbUhs93xfih6VgOjMgPJ"><!--pnid:fAK4i9vLU4OSHASrPcS8ls-->5 · 出了问题怎么办 · 分级处置</h2><span data-page-node-id="GPKJbuviiR8opLKEjZvDVz"><!--pnid:OyK5JHmrjjx1vgB6xDXIB4-->E1–E8 · 熔断顺序 · 降级工单</span></div>
+  <table data-page-node-id="XLy4YQr197Fm1KYHZJXgFf">
+    <tr data-page-node-id="XbE4BP39i7C7kNNtDfjaUB"><th data-page-node-id="D0yYcarn3sSGjEiL0j8p6J"><!--pnid:tK9GkPLhHIQG4mRbBW1Kqz-->编号</th><th data-page-node-id="elp2JqehPi22J0VrkS07p7"><!--pnid:w1saoiIA5lCZLcCOnbeaS0-->触发</th><th data-page-node-id="VZpHQFbU0USWW1N3qlVvZg"><!--pnid:is6pnpBBcyvu2Eew4LU3C0-->处置</th><th data-page-node-id="Kpi9wWvbJLnfjZ33YJ1wsF"><!--pnid:6mlj7K0STdgN1Z8zFjLG1a-->结果状态 / 出口</th></tr>
+    <tr data-page-node-id="4H9qdqOIW1BAAm1DIgV5tA"><td data-page-node-id="S5WUhQ9fT0GaAbtR5UbEYV" class="mono"><!--pnid:noNZThabUcXhaUBuiZWKQ5-->E1</td><td data-page-node-id="sjPPRNpSBthoHIzkHUqWqf"><!--pnid:PUSvbogxhHNzG9qbn3105W-->步骤内失败（构建 / 测试 / 复核 / 提交）</td><td data-page-node-id="AHKit1shX8Ed4vlw2b1WqZ"><!--pnid:5M5zl6hMyWN0UbySrXSZfb-->生成 <span data-page-node-id="BrsaSBJK4Wbo2zU6HdKlkr" class="mono"><!--pnid:4rBWHBSv4RRjoKmQZouoAr-->must_fix</span><!--pnid:TmLp9RE2qnVaathAUjaXWX--> 清单，打回 S5 重写；上限 3 轮；infra 断连原步重试 2 次不占轮次</td><td data-page-node-id="tABkXbziiazUfZjbdKSGxg"><!--pnid:zTWi7rr7HaIdy9OrS3YyZf-->超限 → <span data-page-node-id="Hu9remzXO3p8Iw8VN3vhlC" class="mono"><!--pnid:jTUesLHnjeDKCUNUsttCUW-->needs_human_review</span><!--pnid:IQLUK2SeqWJFTHlEp3OTn8--> + 人工工单</td></tr>
+    <tr data-page-node-id="J1OZTXnJjeoNGMyjxUE3g7"><td data-page-node-id="o8NPJeeMp22SXnQOk7mdlK" class="mono"><!--pnid:GoQMbBFB7qD9JDQ2wTMSD4-->E2</td><td data-page-node-id="rF2ENdTLEBK1QWZT6GIMs4"><!--pnid:UOKbJq4tJTtjv8zx6zWLKV-->验收不通过（G7）</td><td data-page-node-id="SCVpCBJh88x7ciUqts0HDw"><!--pnid:YxUCjX4VI1If5Y8EBFqTUL-->不通过项映射到 <span data-page-node-id="JSE4MrNvOCLxgCl2IVJtkm" class="mono"><!--pnid:00TlpK0GSKSYfoIyzmfglT-->step_id</span><!--pnid:2Depz8hwMvhEHPerJmBCMx-->，按该步 checkpoint 精确回退 → 重跑 S6/S7/S9/G7</td><td data-page-node-id="hIIAgxMb42J5ZBkJ9Wafv5"><!--pnid:vxMYL8K6KU4ZKeTGvR1YUz-->连续 2 次不过 → 冻结 + 工单</td></tr>
+    <tr data-page-node-id="6RTsiTDS9L8ZvaobdJ2iYo"><td data-page-node-id="svVSOdYQmZK4tzDKkEYpTG" class="mono"><!--pnid:pV2cS9j8GRnQfl7ggY2xNj-->E3</td><td data-page-node-id="lpUekcZbuaDxojMQEWHbQh"><!--pnid:XNXXNoNUxq9QoRjREknxfR-->越权调用 / denylist 命中</td><td data-page-node-id="JBZOSgEzaboUul3tpmMgBG"><!--pnid:iZZlNWuPBcovlgGQ6VXq3J-->策略引擎确定性拒绝，写 <span data-page-node-id="0Fs0oq3axkgfUeEWNR0owT" class="mono"><!--pnid:PHIFVVdP3cpOVvjYqSonKi-->reason_code</span><!--pnid:qkTcm19VDKcsoG20LQCD5x--> + 哈希链留痕；冻结该 run 的 deploy / commit 能力</td><td data-page-node-id="ZkVcmTiRRLpYnRqbEAX1B0"><!--pnid:5fSbvKdyNhHqjCNI1NqEMx-->越权成功数必须为 0</td></tr>
+    <tr data-page-node-id="BOJUJEx7HUzCbUz8637WxS"><td data-page-node-id="wfenImx9CRZ7KLUyssLZOS" class="mono"><!--pnid:yl6zN2TiZxZVKyhRyUoSlf-->E4</td><td data-page-node-id="uAlpchtLeKtiVhbsCVudAn"><!--pnid:SP3qdLQwCQz7mrT7leCz08-->审计链断裂 / 双平面不一致 / 指纹对账失败</td><td data-page-node-id="kctyHLpUCWgpT3pDQbCIga"><!--pnid:FWJTvRYlkMnOnas9i1hQDu-->立即熔断；任务挂起，保留只读与审计</td><td data-page-node-id="2jGILtXpDGJ1eksLeP5u6A"><span data-page-node-id="X1x5Asofr2Hq9LDOeZMFYL" class="mono"><!--pnid:mY3Pc6075FcKgRAHLlWfBs-->frozen</span><!--pnid:2MXhlJgtDAevSXGNDzXGzy--> → 人工处置</td></tr>
+    <tr data-page-node-id="MqPQsdXI8YtamCa4yOK4Zu"><td data-page-node-id="Infd0zfkPKgRpNRs2XHlh5" class="mono"><!--pnid:V7GtAmbOkd64654MOSoPE1-->E5</td><td data-page-node-id="zqv3DUGfAJnX6UNqvIfwK1"><!--pnid:kJ27zEvBg9W6c8OLJ8xmd4-->上线后故障 / 探活失败</td><td data-page-node-id="e4HTjl72z9f2NNoKaAZsz9"><!--pnid:e08hcO8yNT7YDHbxtKHKjx-->部署快照回切 → <span data-page-node-id="R3p7VaZXWhP6Q9IID7z1Wa" class="mono"><!--pnid:X1MmRfYMBGjJIJS3oxr1Gf-->CommitState.sha</span><!--pnid:2oEHzs6ycanyb4ZAf0RVDM--> revert → schema 按登记的 down migration 处理 → 重建指纹对账</td><td data-page-node-id="uJZYYoY1CTFUGeX9RVxNnh"><!--pnid:tOGeXR5CRdpuI8RG3kL4YK-->数据无法自动回滚时 <span data-page-node-id="BqcUnVVboW8sEOMvN4nLTr" class="mono"><!--pnid:XrHNnjovSo2ux316rqKtZe-->manual_only</span><!--pnid:oqNKMtNbgwuphjMlajRQed--> 挂起</td></tr>
+    <tr data-page-node-id="Xok1VRnvohei43rWlTXwSZ"><td data-page-node-id="A0Trhv5qnoK1XVFuufflAY" class="mono"><!--pnid:zDNGTOA0mgoniPTHAwSWO5-->E6</td><td data-page-node-id="MIsH0vdLMYU47yNgYjSKuW"><!--pnid:9mW9FmFt36udL4tgbwTP9D-->密钥泄漏 / 客户数据外发</td><td data-page-node-id="OPBrK4J89ZdbHHdMRyODyG"><!--pnid:lbDzuhtOlU33h9xGgZRXGU-->阻断出站、隔离任务、保留证据、人工上报；本 run 全部产物标为不可复用</td><td data-page-node-id="ix9gPRtAkydkDXLnPpG7zb"><!--pnid:Maq9lpofvNCbfKJPOkVKtz-->熔断 + 合规流程</td></tr>
+    <tr data-page-node-id="BVRwWClcEp5HfdCUw63yH0"><td data-page-node-id="72EhbwGq28dr8Ao05cWlzF" class="mono"><!--pnid:eJ01zphmBiM3RzPbdXRyFu-->E7</td><td data-page-node-id="dtMEpH9mvhMnuA7RZtKxIJ"><!--pnid:0WM8yUj8AWXfkv1MHdhvhP-->写码服务不可用 / 模型不可用</td><td data-page-node-id="2z1lJw3WzxA2kYCKmhf8lb"><!--pnid:BPxdtxM7xA2E1qmBBSB80V-->probe 失败明确终止；模型不可用时 <b data-page-node-id="WRZEMxO3AQTbzKc8pcgeDP"><!--pnid:05Tjm59o8jCyRrh8Fmw6al-->复核不得降级判 pass</b><!--pnid:Lee7iP8jCO76LM3fLFn2dE-->；配额耗尽走 <span data-page-node-id="DS7hoW4dRUZcGUHYdgeqpn" class="mono"><!--pnid:JPIORKoIzKt43iH9jxpunT-->dsh-key-quota</span><!--pnid:qmeBusA8XVHAG0OMCD0poi--> 熔断</td><td data-page-node-id="2cBgq5WAHYWRhWf3HkvDl2"><span data-page-node-id="f9gFvupBJPUx7ZTbQNl4SA" class="mono"><!--pnid:xd1YYZKfLcjWjVCmwvzo9I-->paused</span><!--pnid:zhE2jWdtdkfe0CXLbS0g4U-->，可恢复重试</td></tr>
+    <tr data-page-node-id="NM0H7XIxORoE6hBo2bFmVp"><td data-page-node-id="XUnfqUk6POiFLeV8DtETIP" class="mono"><!--pnid:hq2DEBtWrguXodVU4C84tc-->E8</td><td data-page-node-id="jj4biU8K5dTiuKf5HnQ79p"><!--pnid:lv4Z1TE41IKVlMNXTu7DpF-->需求超出能力边界（L3）</td><td data-page-node-id="kqTWUhGbCAlelwH63GQc9p"><!--pnid:ebMvEIYSELHpIJV59nISf7-->不进入自动执行；平台产出工单 + 影响面清单 + 建议方案 + 原型</td><td data-page-node-id="IV4aF1zMO3JSHUIf74L7cL"><!--pnid:o1oIDnzpIkbPvqqCmtC1dI-->转研发人工工单</td></tr>
+  </table>
+  <div data-page-node-id="cDtlAQudgZCrMHq4Nkgp92" class="grid2" style="margin-top:12px">
+    <div data-page-node-id="ulSw9jHB3C9k8RolYy0h0I" class="contract"><h4 data-page-node-id="HDav7LlsRPVqOKJOnBFi2c"><!--pnid:czOXeyOgIF8W3ApJKv7ZOi-->熔断顺序（不可颠倒）</h4>
+      <div data-page-node-id="8UOTMY5cueaALeI6hm3iuA" class="kv"><!--pnid:hxCYTBBanK9Y1x0U1xAgtq-->① 撤销部署 / 提交的写凭证
+② 按 checkpoint 恢复权限与文件快照
+③ 挂起或终止运行中的 Agent
+④ 保留只读 + 审计证据 + 生成工单</div>
+      <ul data-page-node-id="06La2JJPeSy6DQjLT72KGh"><li data-page-node-id="6LY94qRE93r6v1Iuhnrz3j"><!--pnid:84KBPzDiBVqCJqK5NJ3jy9-->先撤凭证再回滚，避免边回滚边继续写。</li><li data-page-node-id="hBHZ3J0DmYcyLzjlxYrFvv"><!--pnid:vCaoZvcQLgbVo7xP38ZuZf-->熔断期间不允许任何人工「跳过」恢复写能力，须显式解冻。</li></ul>
+    </div>
+    <div data-page-node-id="IQRB1ICwxjb0irgb12JKME" class="contract"><h4 data-page-node-id="20iHsyJltmTZpm27QWxZlx"><!--pnid:pxA9bLnQmpf1uBQCp6vJyE-->降级人工工单字段</h4>
+      <div data-page-node-id="hczTKpeCbsCQFFmAF48v6m" class="kv"><!--pnid:2K0r5W41P4D7cgWQyeSOrT-->ticket{run_id, epic_id, failed_step, attempt_count,
+  all_artifacts, diff, ci_report, review_comments,
+  checkpoint_id, tried_fixes[], reason_code, owner}</div>
+      <ul data-page-node-id="4NBcLAU4uRFMejXTl1ail1"><li data-page-node-id="i2NFHFbdoxDjkKgwiRL6sr"><!--pnid:pLIGjOdzkKCjHMhy50vzsO-->人工接手时不必重新翻聊天记录；全部上下文随工单交付。</li><li data-page-node-id="SoNIfmVbehRXnjQBgSyDmx"><!--pnid:30TmN3DmsUjrECKNKFgS82-->工单出口由 <span data-page-node-id="FJwWxbuMK0Rg5CFEs7ZNtB" class="mono"><!--pnid:JXkp72ikIAyu3TMqgHXZaF-->dsh-automations</span><!--pnid:6NFko7ybgoNE6X2NNwpxFa--> / 企微飞书投递推送。</li></ul>
+    </div>
+  </div>
+</section>
+
+<section data-page-node-id="L8ONBQfJNakZe5v8Mcq76B">
+  <div data-page-node-id="dGOEPEcmsM9omniYSFmUcW" class="sec-head"><h2 data-page-node-id="n3d5Oi5qRhWWcQEFsGlrMH"><!--pnid:BdEBKAOplGZeieg76mDZMR-->6 · 部署与运行时拓扑</h2><span data-page-node-id="50UtIHW3xeJyRJdVrBjecL"><!--pnid:XBCQekpX3idrCDYPgZINtv-->四段进程 · 数据目录 · 版本兼容</span></div>
+  <pre data-page-node-id="K9SnZdC0JFrpOhEtoxsE1N" data-pnid-children="Zloj7KT0GpqL63dpTn1KNI">┌─ 主仓进程 ──────────────────────────────────────────────────────┐
+│ Electron 壳 ──&gt; DSH Host(Cordis) ──&gt; 加载 12 个插件（公司市场）  │
+│   ├ ctx.llm ──────────────────&gt; MOM 网关（HTTPS，企业账号）     │
+│   └ ctx.tools.register ──&gt; zr_pipeline_* 工具                   │
+└───────────────────────────┬─────────────────────────────────────┘
+                            │ 同进程（插件）
+┌───────────────────────────▼─────────────────────────────────────┐
+│ dsh-dev-pipeline 0.2.0   runner / gate / audit / checkpoint     │
+│   账本：~/.dsh/dev-pipeline/{runs,epics,events,locks,checkpoints} │
+└───────────────────────────┬─────────────────────────────────────┘
+                            │ HTTP 127.0.0.1:18791（带 run_id / 版本）
+┌───────────────────────────▼─────────────────────────────────────┐
+│ dsh-cursor-chat 0.3.83   server → @cursor/sdk → 沙箱 / 同步      │
+│   账本：~/.zhongruan/cursor-chat/jobs/                           │
+└───────────────────────────┬─────────────────────────────────────┘
+                            │ 文件写（路径净化 + 可写范围）
+┌───────────────────────────▼─────────────────────────────────────┐
+│ 客户工程 workspace  ── git ──&gt; 特性分支 ──&gt; PR / CI ──&gt; 部署    │
+│ 工程级配置：&lt;workspace&gt;/.dsh/dev-pipeline.json                    │
+└─────────────────────────────────────────────────────────────────┘</pre>
+  <div data-page-node-id="xcgl1vX64PRMLfbZ8pZrHI" class="grid2">
+    <div data-page-node-id="PWDsZINVPucmejHXFbXquO">
+      <h3 data-page-node-id="7B5OcSrhihWHouk6Rm1mVL"><!--pnid:JNlhOgy4QPJ8JW51C6Igzm-->数据目录（改造后）</h3>
+      <div data-page-node-id="ehLSlH0ps7fs1A7HT9UAJq" class="kv"><!--pnid:1MSQaDSbwtblD8VKAVRL9u-->~/.dsh/dev-pipeline/
+  config.json                 宿主级配置
+  runs/&lt;run_id&gt;.json          运行态（原子写）
+  epics/&lt;epic_id&gt;.json         产物（原子写）
+  events/&lt;run_id&gt;.jsonl        仅追加审计事件 + 哈希链
+  checkpoints/&lt;cp_id&gt;.json     锚点（文件指纹 / commit / 快照）
+  locks/&lt;workspace_hash&gt;.lock  O_EXCL 跨进程互斥
+  tickets/&lt;run_id&gt;.json        降级工单
+  patterns/                    脱敏模式骨架（可选旁路）</div>
+    </div>
+    <div data-page-node-id="M0g4NGSemEoTmvqv3dW1kK">
+      <h3 data-page-node-id="WGyK05JlCEWU2BURguARH6"><!--pnid:qNJ8FHikSI1kR24hcJfUXX-->版本与兼容（沿用现有 compat-matrix）</h3>
+      <table data-page-node-id="Aye9ylMxgU1uUg9WHoybwQ">
+        <tr data-page-node-id="n0hxn624uJi6zyLh6YicFH"><th data-page-node-id="7MjwyRRkJXGzypaYHaJsJg"><!--pnid:coEIz9ToD3Mqn0T0eW3CXa-->组件</th><th data-page-node-id="UvEndvz7hzuKfKbmDxoNuL"><!--pnid:5jHplHnoXZfV3dGz6TGvub-->约束</th></tr>
+        <tr data-page-node-id="RasLKgqUL1ARjkjINHxJu3"><td data-page-node-id="NxrkPkoqkAatqvOTxdNm3l"><!--pnid:b1N11TBkopEXNApOfva5tY-->plugin_dev_pipeline</td><td data-page-node-id="oUpDNuW4g4Kp2hgPgehHM8" class="mono"><!--pnid:mFgYeeb6QPID2k9Fapn6oo-->&gt;=0.1.0 &lt;1.0.0</td></tr>
+        <tr data-page-node-id="GggKPD5blBuNRmzQHVVIxO"><td data-page-node-id="P95XaLZHgjJyyJhncmu3xY"><!--pnid:rKhiaQtuVQG3fC4wsIAv61-->dsh_runtime.cordis</td><td data-page-node-id="PBtLhzRuzh7zGZ7X1LUpPw" class="mono"><!--pnid:9JEG8cGLtj6GSKJEXSehS3-->&gt;=4.0.2 &lt;5.0.0</td></tr>
+        <tr data-page-node-id="MnJQDml9QrJFgtbxmzEwuw"><td data-page-node-id="JSqPwjSt3nFvfaIfx9cU3F"><!--pnid:VvCkgqWMve4QIRxVJUlkfH-->dsh_runtime.dsh_tools</td><td data-page-node-id="Ziv5Q8nsZ2II7PiYtS2aiK" class="mono"><!--pnid:VSCnoZwMU7UOjB3wtExkSj-->&gt;=0.1.1-rc.2 &lt;0.3.0</td></tr>
+        <tr data-page-node-id="1hMxKToigQOdMnWUbZbgRC"><td data-page-node-id="Gc5Y2Xhje3vTXsqqx3p5lR"><!--pnid:UX1VwSUHwQfA1y4CYfz7nl-->plugin_cursor_chat</td><td data-page-node-id="vg2ynA6OoCn9SVgvckginD" class="mono"><!--pnid:ncH2kg57vDkC6aXnZ9VYrY-->&gt;=0.1.0 &lt;1.0.0</td></tr>
+      </table>
+      <p data-page-node-id="A6HPqjgtAOPAzlzwyPnQlB"><b data-page-node-id="y6f1gfiin1JtTMezGQARCz"><!--pnid:dVmbcZBSlLcYyEISzdpO1K-->原地升 0.2.0 仍在兼容范围内</b><!--pnid:WVLzwpCefBVW5AXeK1ACGI-->，无需改 <span data-page-node-id="XG64sWGJOqaoPpnQm5hR7X" class="mono"><!--pnid:WiDVfxNFbW7CBv0gKVhRsK-->compat-matrix.json</span><!--pnid:wrGlnB7ElKBLzmxmAj5wG2--> 的 pluginVersionRange；但需新增 <span data-page-node-id="RIFSGW0HdDPCYyPH1GsUa7" class="mono"><!--pnid:xCnE27qvHPEGPjMD1smRSs-->protocol_version</span><!--pnid:60LMvwystr6CeGiNUMj4DH--> 声明，让 <span data-page-node-id="HiNKOAVDaBx3pMMrrD1Y01" class="mono"><!--pnid:tlRoFguJw8G0w1ssiITpAk-->probe</span><!--pnid:T3XedhwUiPKcCQOvIhT6EA--> 能做版本协商。</p>
+      <div data-page-node-id="bQrGkg0SBlcsN6lE9uznsY" class="warn" style="margin-top:8px"><!--pnid:qSIbciiABlA69OFgkOpF3S-->私有 registry 仍是 <span data-page-node-id="dlNhWokM9h0W5FfJGXpk3L" class="mono"><!--pnid:1TgP8a2bByVhO02xzjdXnm-->http://175.178.238.31/dsh-plugins/npm/</span><!--pnid:vul5rj4XYtEbysFWox3t6g-->；分发链未收口前，插件包完整性只能靠 manifest 校验，企业级需一并升级为 HTTPS + 签名。</div>
+    </div>
+  </div>
+</section>
+
+<section data-page-node-id="MTyQqsTtWTn6ewp9OtciY3">
+  <div data-page-node-id="B5C2oK9aYgOf8Svbt5ccS8" class="sec-head"><h2 data-page-node-id="SgbKCBDwia7iE3qAUl2goB"><!--pnid:pBeB3Cg5uQvENTmKKF64cp-->7 · 组件 → 源码映射</h2><span data-page-node-id="5Z668kuZN57RZZVSvsyl2D"><!--pnid:314u2HUarXgMc26XNPqWRq-->可直接作为拆任务与代码评审的索引</span></div>
+  <table data-page-node-id="vyWSIQGxVfLDfKBxUttMaQ">
+    <tr data-page-node-id="PES15lvOowkaEvivA5HsNj"><th data-page-node-id="29N5OlHCIjNpb548XodayC"><!--pnid:w3tz7pvFvfPRCn3Ah0Gvr4-->编号</th><th data-page-node-id="KMnAUkwInHBcvrG458pD7k"><!--pnid:gFc1SJnRlm910jOuwRqP0H-->组件</th><th data-page-node-id="w5AOxZoQ8Jpf1rVyC5diHv"><!--pnid:Lhw6Ti1bhJhOuO5AUF6USb-->源码落点</th><th data-page-node-id="pZcxb6W2RUli1hl44uMmyF"><!--pnid:dq2jLJYbJszjdzPJsM4Y39-->状态</th><th data-page-node-id="LSYQwkwoChvIOUo53cLJ4k"><!--pnid:kDKAsSMk6OSMIucp4LSl5K-->批次</th></tr>
+    <tr data-page-node-id="mBH3FEsNhDZUdbHG7Bxb9v"><td data-page-node-id="i0b09MFbliMXV1n9Lrx6j7" class="mono"><!--pnid:Q0T7FFc48laXTIELSyD4zX-->CP-10</td><td data-page-node-id="Sp3qdWPrORSbarnH1P1EXP"><!--pnid:kD3wU4HZOYxbXpiSJ9Smhb-->编排器 / 状态机</td><td data-page-node-id="34UscTnHrF5fmcWsE7KoiG" class="mono"><!--pnid:SNVTv4blUREdmvmadvQXZI-->src/runner.ts · src/index.ts</td><td data-page-node-id="X6OncXFuso1INgPmMXV9zu"><span data-page-node-id="Q3xfzctZtvkUEEMTUeSSyt" class="tag t-mod"><!--pnid:9TKwceu2jaT1X4kXKDe7Ok-->改造</span></td><td data-page-node-id="ar1B2zUwXDBHSids0eu99C"><!--pnid:T4NW6dWXVzcXHeiC6nz3or-->P1 / P2</td></tr>
+    <tr data-page-node-id="11JEWnfRU0UaVXmPpfdqYa"><td data-page-node-id="MZ8n6tDkzrM8et43hvHx2x" class="mono"><!--pnid:3TSyfVjg1HOMRt8MhRrbI1-->CP-11</td><td data-page-node-id="bLEZVk42Zkj7Q0ouEoLAwY"><!--pnid:sR78UstTWnSHUPNtvTgwy8-->门禁引擎</td><td data-page-node-id="tOu944lwNadv4ZalL87ntX" class="mono"><!--pnid:SKukIR5R2lcZku9CXpU9Jo-->src/gate.ts</td><td data-page-node-id="ajsWsp22LOGJwLzmign8f1"><span data-page-node-id="FIGMyjFlIWUdcpfOMwXo0o" class="tag t-new"><!--pnid:vUkg2KWL32t4lOVPJ7UkB2-->新增</span></td><td data-page-node-id="KpQQyNgarFzd2szBbuHSAq"><!--pnid:AcULoWQeIlpXHCfPlFheHU-->P1</td></tr>
+    <tr data-page-node-id="gof6H8dhRzFSMBLBs0KSI2"><td data-page-node-id="qJNsccmt44i6u6Yy4URCS2" class="mono"><!--pnid:Wk9WCszvJazsYke7BvXdpA-->CP-12</td><td data-page-node-id="Bp7QA4X3qxvmluJT9yz55C"><!--pnid:kD9XA9Am95VUruhKPeWNQ9-->审批凭证</td><td data-page-node-id="uQGbrB82nDUYSXyK09j8Ys" class="mono"><!--pnid:v6OX9LPltxUzziRR5rtrbm-->src/approval.ts（复用 cursorChat.ts 的 nonce 链路）</td><td data-page-node-id="WVPR1jC3wPXnLXWjMPpOg2"><span data-page-node-id="eevalarfrPlbu4ifX20etG" class="tag t-new"><!--pnid:ENan7SgCwoeflJnswcfHkl-->新增</span></td><td data-page-node-id="HYPVdmuR3wZjIYykJeqlqD"><!--pnid:RcFwn85wpbNBMN0wfsvRBD-->P1</td></tr>
+    <tr data-page-node-id="336SwJQ8I4mYtRFTtz5Mmg"><td data-page-node-id="uFPuPv0XXv1cv814pn0Etv" class="mono"><!--pnid:FIPqI2sOmnHLeRnJXhwx0P-->CP-13</td><td data-page-node-id="FLzji1mrXzjDz214WrgTMX"><!--pnid:hGfeAGoEJJv3IXenKBWXvI-->策略引擎</td><td data-page-node-id="BMonaObH13aTTrtWceYURt" class="mono"><!--pnid:0EOzuAwKC2AAPWqAaA0RZB-->src/policy.ts · src/exec.ts · src/config.ts</td><td data-page-node-id="QSjAnk3yx16Z7N8oGjnZWY"><span data-page-node-id="gW3jL1PUYwvSLMvJs6hRFD" class="tag t-new"><!--pnid:cEZaaSg0yohrm9Ys9FPSbQ-->新增+改造</span></td><td data-page-node-id="RNJ8x3TeS95fUKQ6jQEnmW"><!--pnid:TSOGdAqjeqQdLXbcyAz8Bi-->P0</td></tr>
+    <tr data-page-node-id="n5fk55ntYyu6ZlJZsHg407"><td data-page-node-id="Oxmhlifc9ULfun9PIjkckT" class="mono"><!--pnid:8GAZltphK7CFigJksG8Uq3-->CP-14</td><td data-page-node-id="mTjKyCFsZr3uCwahpsqaUZ"><!--pnid:dd3j9CG2zXGjeeypGZFXKk-->审计写入器</td><td data-page-node-id="WndyRl52inPBunhQX9ntYt" class="mono"><!--pnid:zulgCflEToAWqsB5DEccpl-->src/audit.ts · src/store.ts</td><td data-page-node-id="oGio8NxdjCQAGLaw22OhHE"><span data-page-node-id="UTxtZirxEsMbb2XeKRdZQG" class="tag t-new"><!--pnid:8onEVME0HyGbe294YMsZzC-->新增+改造</span></td><td data-page-node-id="9qaU0MN4D6rrWPghowBUXK"><!--pnid:sT5HObzzmjNptQmXSQlIuY-->P0</td></tr>
+    <tr data-page-node-id="VIQLX8sJ99uanfUgemUglc"><td data-page-node-id="hymCce1onNi1wayq1wvdY2" class="mono"><!--pnid:41lPuQOUaQid701l08bNHF-->CP-15</td><td data-page-node-id="PMDQCTFCdlh9awVYKUWtSi"><!--pnid:ssurQbjFmeu795jeFuyeHF-->检查点 / 回退</td><td data-page-node-id="bX9bVpTxYeo2q3zsWXP4C2" class="mono"><!--pnid:P7LIo6sKImjTm4k1bOWJdu-->src/checkpoint.ts · src/scope.ts</td><td data-page-node-id="cXXS4T0BF7NVCiGkWl00EP"><span data-page-node-id="Y1cpDUPvuL0mocKe8cZpmz" class="tag t-new"><!--pnid:8k5deEZxaYzlNKhJFCiceV-->新增+改造</span></td><td data-page-node-id="fQXme5fHVdRyRpDkUXu9vR"><!--pnid:nWR95zmzOgzvOCLU4tYaa1-->P2</td></tr>
+    <tr data-page-node-id="XryvwKJAwJa0AhyFXcygtK"><td data-page-node-id="tEG70OEDMkU6UdLaNSav6a" class="mono"><!--pnid:o4K8mUMZ1oNIDNvBN4so7e-->CP-16</td><td data-page-node-id="S8sytZzyilkecp9ApU7Q9d"><!--pnid:hQqJjQGOsTpdOywR9BOsWH-->事故与工单</td><td data-page-node-id="s4AVeDQE9oUsvgTecVcAb6" class="mono"><!--pnid:9MXowz2F3Zxo2Lu7Fl7L8O-->src/incident.ts · src/runner.ts</td><td data-page-node-id="OP7qqlnge0zg7YkleIZYqe"><span data-page-node-id="t668f7crfeT1GHuSKKK0hk" class="tag t-new"><!--pnid:OgBh3qlbiwnUiwyHUqgQsH-->新增</span></td><td data-page-node-id="sYy7vODap5BHdvYRUgpLo2"><!--pnid:dm76LlZSDYc3E66BtJKUpr-->P2</td></tr>
+    <tr data-page-node-id="wrTBGBMKQLtiIMnwQqT1Gu"><td data-page-node-id="zOOXsDvOS2RsoZ585C6w80" class="mono"><!--pnid:ivgqJ0Zfd523RWiJ1S8yIq-->CP-17</td><td data-page-node-id="fBzJTNShLiRAQxkpgyARmX"><!--pnid:XdT8wWn72aBJXhrPShBnO7-->验收与归档</td><td data-page-node-id="V0DadO0aBRlTcckQohkqr3" class="mono"><!--pnid:NVrI9f4yQL1qlX0ryYewNO-->src/steps/step11.ts · src/types.ts</td><td data-page-node-id="F6FJGhfqw7SZTfnxMYzYbS"><span data-page-node-id="mpkMlwE14v5vNhlYs5KJ7p" class="tag t-new"><!--pnid:BDz8lsG2yNdZPisBeceWTp-->新增</span></td><td data-page-node-id="CTNkoPGrDii80oyj7XKJRg"><!--pnid:Z4NkdVzWkkP004qqwtiUwP-->P1</td></tr>
+    <tr data-page-node-id="xTdY4JPPYiUSWc2X1qI1cr"><td data-page-node-id="FeTvpFMOTsttHbXhxIU3wR" class="mono"><!--pnid:IrlQdpdoj0s62vA3Mcekq8-->CP-18</td><td data-page-node-id="vtT3vZskQTIaOWxf2lwxby"><!--pnid:QhWmrEFuh2pQ2Vh4CgonRM-->账本与锁</td><td data-page-node-id="rxw0ifD1mQxknJiSy9wuAI" class="mono"><!--pnid:rpYI7C4GhwjTtm5YvVI2e8-->src/store.ts</td><td data-page-node-id="f5GI2bsafAWZ27JLaoBKDU"><span data-page-node-id="cYwqSt15eF6pbGfxga8c04" class="tag t-mod"><!--pnid:lWZ4WA3AGMBnhj0jMb4WHZ-->改造</span></td><td data-page-node-id="mbJHOvRckMRocNm3bqiM1E"><!--pnid:WSyhpmf5TDW0QXc5BdHc1M-->P0</td></tr>
+    <tr data-page-node-id="5UCBl0BLdJQrYRQIZ6MPDU"><td data-page-node-id="wSWyirWSMB0zTcpFikQ4nl" class="mono"><!--pnid:WIQROqVzy1afIbiokFVnhv-->CP-19</td><td data-page-node-id="ofDkFd95L9m96kXljM7vqy"><!--pnid:TdnrFwUyNewuZMJKDDEM7j-->工具接口</td><td data-page-node-id="yiVNytr78XCRSzXmbvBi4M" class="mono"><!--pnid:Z0tWRwvA3830u4kWESx0m0-->src/index.ts（新增 zr_pipeline_approve / _accept / _rollback）</td><td data-page-node-id="qe3vnDYsQGi6sFKEQNijKK"><span data-page-node-id="5inSkHGykH88j8kQnkPsNB" class="tag t-mod"><!--pnid:j3kqPQZSUARp1ehOGrpYNH-->改造</span></td><td data-page-node-id="Z0OWJWwoMXEZSidWpnD92B"><!--pnid:dEFSep6TMMmAGLnljF95y2-->P1 / P2</td></tr>
+    <tr data-page-node-id="WwvpKN8tNRtYgZXEXWrG7m"><td data-page-node-id="P3CW6FUp8kLZsTFAlIZTOX" class="mono"><!--pnid:E7aS7VOo94BwQWq2lqG3Rv-->CP-20~24</td><td data-page-node-id="vltWb7q4JDCz9oxINoycxU"><!--pnid:M8Jqer1rXZP8YvMsVhpVq5-->写码执行层</td><td data-page-node-id="ATiq65cM5YZz3WefGS6uyo" class="mono"><!--pnid:cmcusZXOxLFoj0u5AVDKVs-->plugins/dsh-cursor-chat/src/{server,hitl,autoWriteScope,gitDeliver}.ts</td><td data-page-node-id="ytIus3I4RugpwP8yFPo5GQ"><span data-page-node-id="sTFTR9LIitxRMCU1HGpicw" class="tag t-have"><!--pnid:MCjicGMwEyt0lMaURQpWna-->已有</span></td><td data-page-node-id="1SCgFLPEe2oH0uBoG2q1vD"><!--pnid:jLut6TOPNNe0iwT1MXumeT-->仅 P0 接 run_id</td></tr>
+    <tr data-page-node-id="nXzFafLVG0vo91c29oyWgV"><td data-page-node-id="chJNCrvVRLRIHyHr68LYjS" class="mono"><!--pnid:YxQ6c2q8wlHEaFdqCtRXcN-->CP-30~34</td><td data-page-node-id="cnL1jwwjyah7hsFhXrM4C4"><!--pnid:8oa9Ekdiozc1uSV31qrfJA-->工程资产层</td><td data-page-node-id="fhDHtaytbO1hptSow9ceQQ" class="mono"><!--pnid:Ld0CJBT6CHkJaxPuivqCxa-->src/steps/step6,8,9,10.ts · &lt;workspace&gt;/.dsh/</td><td data-page-node-id="vTURyNUKmTMk821aK02jsn"><span data-page-node-id="fqQoMoqEQtZqAlVtDtYQl9" class="tag t-mod"><!--pnid:tvanyFP6PspwFn3txZlxiT-->改造</span></td><td data-page-node-id="2vb1jvd2xU1ecnDEt2kwC4"><!--pnid:uQq57nDjj8GqmZLcvmaMmv-->P3</td></tr>
+    <tr data-page-node-id="yqFwyR9H40t6TiqkvKKSR1"><td data-page-node-id="JHTIbJ019NCyh8fDwBibga" class="mono"><!--pnid:Zjp1znMgAD4UumoEOK3S0x-->CP-45</td><td data-page-node-id="6YuzdT8Je1iXKrbfxr42EB"><!--pnid:Cyxq0oxADHK4FvUiAuWzVl-->模式资产库</td><td data-page-node-id="vUeNyP5aMdCGPsQBEGs5kh" class="mono"><!--pnid:A7iVbsyZFVVxan3ovskPiK-->src/pattern.ts · dsh-knowledge</td><td data-page-node-id="fcca6ZAYaiQpt8I1ezPXTx"><span data-page-node-id="bPoOLOo6YI96oSrU2IkfSA" class="tag t-new"><!--pnid:LJtgiMhY7uAsC96LbVk16g-->新增（可选）</span></td><td data-page-node-id="FoIwcFZtWbG9Jzq1a0K3Rl"><!--pnid:0AUmkmB2wbtbhO45zF7B8b-->P4</td></tr>
+  </table>
+  <div data-page-node-id="ueUN9hHPEyT5YaFiWDiBqN" class="note"><b data-page-node-id="9NJpPhLDEM586RR792sQlD"><!--pnid:2lvTlmlVdhV1mXCbOs6Z1Q-->与团队自有排期的关系：</b><!--pnid:oeivljmf0T4mcQ84D80iFQ-->P0 安全与账本 → 对应你们 P0「组织治理 / 合规审计」；P1 门禁与验收 → 对应 P1「Git/PR/CI」；P3 质量门 → 对应「当前下一刀 = CI/约定测试硬闸」；P4 平台化 → 对应 P2「知识库联写码」与 P4「规模运营」。<b data-page-node-id="J4zMZ8lj1NjcRN3Lys7xtr"><!--pnid:LjcXwY3GZySL2zK5kamTm5-->本图不另造优先级。</b></div>
+</section>
+
+<footer data-page-node-id="V4uAjUuefSHvU0sP8RQzJC"><!--pnid:4xAv0wHpFVWsFYHxf9YxWr-->架构图 v1.0 · 2026-12-01 · 依据两仓源码与团队自有评审文档编制 · 配套文件：enterprise-ai-dev-implementation-plan.html</footer>
+</div>
+</body>
+</html>

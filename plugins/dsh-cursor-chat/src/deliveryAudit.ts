@@ -16,7 +16,7 @@ import { verifyAddMenuOnTarget } from './menuVerify.js'
 import { finishAudit, requirementEvidenceChecks } from './completionAudit.js'
 import { verifyPageSizeContractOnTarget } from './paramContractVerify.js'
 import { verifySchemaDriftOnTarget } from './schemaDriftVerify.js'
-import { verifySyncedFingerprints } from './sandbox.js'
+import { isSameWorkspaceRoot, verifySyncedFingerprints } from './sandbox.js'
 
 export type DeliveryAuditCheck = {
   name: string
@@ -176,7 +176,13 @@ export function runDeliveryAudit(input: DeliveryAuditInput): DeliveryAuditResult
       requirement,
       String(input.assistant_text || ''),
       deleted,
-      { target_root: input.workspace },
+      {
+        target_root: input.workspace,
+        synced_files: synced,
+        direct_disk: Boolean(
+          input.sandbox && isSameWorkspaceRoot(input.sandbox, input.workspace),
+        ),
+      },
     )
     if (claimErr) {
       checks.push({ name: 'delete_claim', ok: false, detail: claimErr })

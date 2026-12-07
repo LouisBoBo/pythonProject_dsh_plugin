@@ -94,6 +94,8 @@ export interface DeskDeployable {
 export interface DeskOptions extends PortraitOptions {
   sessionId?: string
   changedFiles?: string[]
+  /** 自检可注入；缺省读本机对话写码 jobs 目录 */
+  jobsDir?: string
 }
 
 export interface DeskPortraitDoc {
@@ -233,7 +235,8 @@ function readReleases(dataRoot: string, projectId: string): DeskRelease[] {
   } catch {
     return []
   }
-  const out: DeskRelease[] = []
+  const out: Array<DeskRelease & { sortMs: number; sortSeq: number }> = []
+  let seq = 0
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed) continue
@@ -248,12 +251,26 @@ function readReleases(dataRoot: string, projectId: string): DeskRelease[] {
         plugin: releasePlugin(row),
         can_open: row.result === '已打包' && releaseId !== '',
         release_id: releaseId,
+        sortMs: releaseSortMs(row),
+        sortSeq: seq++,
       })
     } catch {
       /* 坏行跳过，不把原文带回页面 */
     }
   }
-  return out
+  // 最新在上；同秒按写入顺序倒序（后写的更靠前）
+  out.sort((a, b) => (b.sortMs - a.sortMs) || (b.sortSeq - a.sortSeq))
+  return out.map(({ sortMs: _ms, sortSeq: _seq, ...row }) => row)
+}
+
+function releaseSortMs(row: Record<string, unknown>): number {
+  for (const key of ['at', 'created_at', 'time']) {
+    const value = row[key]
+    if (typeof value !== 'string' || !value.trim()) continue
+    const ms = new Date(value.trim()).getTime()
+    if (!Number.isNaN(ms)) return ms
+  }
+  return 0
 }
 
 function releaseTime(row: Record<string, unknown>): string {
@@ -312,7 +329,7 @@ function releaseResult(row: Record<string, unknown>): string {
   return '已记录'
 }
 
-const DEPLOY_REASON = '执行端还不能按三端发布这一版'
+const DEPLOY_REASON = '本轮有改动，可交给对话写码打包'
 
 function basicsOf(name: string, rows: DeskPortraitRow[]): DeskFact[] {
   return [
@@ -369,14 +386,15 @@ function pluginForFile(
 
 function changedFiles(workspace: string, options: DeskOptions): string[] {
   if (options.changedFiles) return options.changedFiles
-  return filesFromLatestJob(workspace, options.sessionId || '')
+  return filesFromLatestJob(workspace, options.sessionId || '', options.jobsDir)
 }
 
-function filesFromLatestJob(workspace: string, sessionId: string): string[] {
-  const dir = join(homedir(), '.zhongruan', 'cursor-chat', 'jobs')
+function filesFromLatestJob(workspace: string, sessionId: string, jobsDir?: string): string[] {
+  const dir = String(jobsDir || '').trim() || join(homedir(), '.zhongruan', 'cursor-chat', 'jobs')
   if (!existsSync(dir)) return []
   const want = workspaceKey(workspace)
-  const hits: Array<{ at: string; session: string; files: string[] }> = []
+  const session = String(sessionId || '').trim()
+  const hits: Array<{ at: string; files: string[] }> = []
   let names: string[] = []
   try {
     names = readdirSync(dir)
@@ -394,18 +412,17 @@ function filesFromLatestJob(workspace: string, sessionId: string): string[] {
     if (row.status !== 'succeeded') continue
     const jobWorkspace = workspaceKey(String(row.workspace || ''))
     if (!jobWorkspace || jobWorkspace !== want) continue
+    // 有 session_id 时只认本会话；禁止回退到同工程其它会话的最新成功任务
+    if (session && String(row.dsh_session_id || '') !== session) continue
     const files = fileList(row.synced_files).concat(fileList(row.last_synced_files))
     if (!files.length) continue
     hits.push({
       at: String(row.updated_at || row.created_at || ''),
-      session: String(row.dsh_session_id || ''),
       files,
     })
   }
-  const inSession = sessionId ? hits.filter((hit) => hit.session === sessionId) : []
-  const pool = inSession.length ? inSession : hits
-  pool.sort((a, b) => (a.at < b.at ? 1 : -1))
-  return pool[0] ? [...new Set(pool[0].files)] : []
+  hits.sort((a, b) => (a.at < b.at ? 1 : -1))
+  return hits[0] ? [...new Set(hits[0].files)] : []
 }
 
 function workspaceKey(value: string): string {
@@ -548,17 +565,23 @@ export async function submitProjectDeploy(workspace: string, options: DeployOpti
   if (!ensured.matched || !ensured.portrait) {
     return { ok: false, result: '这个项目还不能部署', reason: '这个项目还不能部署' }
   }
-  const files = filesForPlugin(ensured.portrait, changedFiles(workspace, options), options.end || '', options.name || '')
+  const wantEnd = String(options.end || '').trim()
+  const wantName = String(options.name || '').trim()
+  if (!wantEnd || !wantName) {
+    return { ok: false, result: '这次还没有改到可部署的插件', reason: '这次还没有改到可部署的插件' }
+  }
+  const files = filesForPlugin(ensured.portrait, changedFiles(workspace, options), wantEnd, wantName)
   if (!files.length) {
     return { ok: false, result: '这次还没有改到可部署的插件', reason: '这次还没有改到可部署的插件' }
   }
   const hit = pluginForFile(ensured.portrait, files[0] || '')
-  if (!hit) {
+  if (!hit || hit.end !== wantEnd || hit.name !== wantName) {
     return { ok: false, result: '这次还没有改到可部署的插件', reason: '这次还没有改到可部署的插件' }
   }
   const target = chosenTarget(workspace, options.target)
   if (!target.ok) return { ok: false, result: target.reason, reason: target.reason }
   const projectId = ensured.project_id
+  // 按「项目+端+插件」隔离；不同端可并行，同一行不可重入
   const busyKey = `${projectId}:${hit.end}:${hit.name}`
   if (DEPLOY_BUSY.has(busyKey)) return { ok: false, result: '正在部署', reason: '正在部署' }
   DEPLOY_BUSY.add(busyKey)

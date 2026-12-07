@@ -6,7 +6,7 @@ import { buildLiveEditSnippet, shouldAttachEditSnippet } from '../editSnippet.js
 import { nudgeAfterSync } from '../viteNudge.js'
 import { readBackendPortFromViteProxy, settleBackendRestartAfterSync } from '../backendRestart.js'
 import { portOpen, readFrontendDevPort, runServiceCheck, type ServiceCheck } from '../serviceEnsure.js'
-import { planProjectServices, startRequestedServices } from '../opsRestart.js'
+import { launchNeedsSdkRepair, planProjectServices, startRequestedServices } from '../opsRestart.js'
 import {
   buildOpsPrompt,
   classifyOpsTerminal,
@@ -74,6 +74,7 @@ import { verifySchemaDriftOnTarget } from '../schemaDriftVerify.js'
 import { verifyApiMountedOnTarget } from '../apiVerify.js'
 import {
   applyDeletesToTarget,
+  deliveredDeleteRels,
   diffSnapshots,
   filterMeaningfulRels,
   inferSparseBeforeAfter,
@@ -1186,6 +1187,27 @@ async function probeDevPorts(
  * 不改代码的开发需求：不拷沙箱，Cursor 按 IDE 的方式在真实项目终端里做。
  * 无文件 diff 是正常结果，禁止再走写码空跑拦截。
  */
+function jobOpsTerminal(job: { ops_terminal?: string | null; requirement: string }) {
+  const saved = job.ops_terminal
+  if (
+    saved === 'restart' ||
+    saved === 'test' ||
+    saved === 'install' ||
+    saved === 'logs' ||
+    saved === 'env' ||
+    saved === 'troubleshoot' ||
+    saved === 'generic'
+  ) {
+    return saved
+  }
+  return classifyOpsTerminal(job.requirement)
+}
+
+function jobWantsRunningService(job: { ops_terminal?: string | null; requirement: string }): boolean {
+  if (job.ops_terminal) return job.ops_terminal === 'restart'
+  return opsWantsRunningService(job.requirement)
+}
+
 async function executeOpsJob(jobId: string): Promise<void> {
   const cfg = loadConfig()
   const emit = bindEmit(jobId)
@@ -1198,7 +1220,7 @@ async function executeOpsJob(jobId: string): Promise<void> {
     }
     let restartFallback = false
     let restartAttemptDetail = ''
-    if (opsWantsRunningService(job.requirement)) {
+    if (jobWantsRunningService(job)) {
       setStatus(job, 'running', '正在按项目命令重启，不改代码…')
       emit({ type: 'status', message: '本轮是开发操作，不准备写码沙箱' })
       const expectPorts = opsPortExpectation(job.requirement)
@@ -1255,7 +1277,18 @@ async function executeOpsJob(jobId: string): Promise<void> {
         const problem = probe.missing.length
           ? `验收未过：${probe.missing.join('、')}没有在听。${probe.line} ${started.detail}`.replace(/\s+/g, ' ').trim()
           : (started.detail || '验收未过：按项目命令拉起后端口仍未响应').replace(/\s+/g, ' ').trim()
-        if (round >= maxAuditRounds) {
+        if (round >= maxAuditRounds || launchNeedsSdkRepair(started.detail)) {
+          if (launchNeedsSdkRepair(started.detail)) {
+            // 缺的是运行模块，同一条命令再拉仍会失败。交给 Cursor 修环境，结束后仍由插件稳拉。
+            restartFallback = true
+            restartAttemptDetail = problem
+            setStatus(loadJob(jobId)!, 'running', '解释器缺模块，改由 Cursor 处理环境…')
+            emit({
+              type: 'status',
+              message: '启动命令已认出，但解释器缺少模块。改由 Cursor 建环境并安装缺的包，随后再由插件稳拉…',
+            })
+            break
+          }
           setStatus(loadJob(jobId)!, 'failed', problem)
           appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: problem })
           return
@@ -1273,7 +1306,7 @@ async function executeOpsJob(jobId: string): Promise<void> {
           reportLaunch,
         )
       }
-      if (started.no_commands) {
+      if (!restartFallback && started.no_commands) {
         // 一张启动命令都没有：才降级 Cursor。已认出命令的失败在上面收口。
         restartFallback = true
         restartAttemptDetail = started.detail
@@ -1282,23 +1315,21 @@ async function executeOpsJob(jobId: string): Promise<void> {
           type: 'status',
           message: '未认出项目启动命令，改由 Cursor 按 IDE 方式在项目终端继续处理…',
         })
-      } else if (started.start_failed || !started.no_commands) {
-        // 命令已认出但没拉起来：不得交给 Cursor
+      } else if (!restartFallback && (started.start_failed || !started.no_commands)) {
+        // 命令已认出但没拉起来，且日志不是缺模块：不得交给 Cursor
         setStatus(loadJob(jobId)!, 'failed', started.detail)
         appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: started.detail })
         return
       }
     } else {
-      const terminalKind = classifyOpsTerminal(job.requirement)
+      const terminalKind = jobOpsTerminal(job)
       setStatus(job, 'running', opsRunningStatus(terminalKind))
       emit({ type: 'status', message: '本轮是开发操作，不准备写码沙箱' })
     }
     job = loadJob(jobId)
     if (!job) return
-    const terminalKind = restartFallback
-      ? ('restart' as const)
-      : classifyOpsTerminal(job.requirement)
-    const restartWanted = opsWantsRunningService(job.requirement)
+    const terminalKind = restartFallback ? ('restart' as const) : jobOpsTerminal(job)
+    const restartWanted = jobWantsRunningService(job)
     const opsWorkspace = job.workspace
     const opsRequirement = job.requirement
     const opsImages = job.images
@@ -2166,7 +2197,9 @@ export function applyJobReview(opts: {
     if (toSync.length) {
       synced = syncChangedToTarget(job.sandbox_path, job.workspace, toSync)
     }
-    const deleted = toDelete.length ? applyDeletesToTarget(job.workspace, toDelete) : []
+    const unlinked = toDelete.length ? applyDeletesToTarget(job.workspace, toDelete) : []
+    // 直改场景文件往往已不在盘上，unlink 返回空；仍按「目标已不存在」认删除
+    const deleted = deliveredDeleteRels(job.workspace, toDelete, unlinked)
     const deferredLeft = (job.changed_files || []).filter(
       (p) => !synced.includes(normalizeRel(p)) && !toDelete.includes(normalizeRel(p)),
     )

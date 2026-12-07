@@ -323,7 +323,7 @@ async function testDeployHandoff(): Promise<void> {
     assert(down.result === '执行端没有响应', 'offline execution is a failure')
     const after = projectDeskView(root, { dataRoot, changedFiles })
     assert(after.releases.length === 2, 'offline attempt is recorded')
-    assert(after.releases[1]!.result === '打包失败：对话写码未响应', 'offline reason is fixed')
+    assert(after.releases[0]!.result === '打包失败：对话写码未响应', 'offline reason is fixed (newest first)')
     assert(!JSON.stringify(after).includes('offline'), 'execution error text stays out')
     let releaseGate: (value: { ok: boolean; status: string; result: string }) => void = () => {}
     const waiting = submitProjectDeploy(root, {
@@ -333,7 +333,7 @@ async function testDeployHandoff(): Promise<void> {
       name: 'UDTEST',
       handoff: () => new Promise((resolve) => { releaseGate = resolve }),
     })
-    const busy = await submitProjectDeploy(root, {
+    const busySame = await submitProjectDeploy(root, {
       dataRoot,
       changedFiles,
       end: 'App',
@@ -342,12 +342,24 @@ async function testDeployHandoff(): Promise<void> {
         throw new Error('second')
       },
     })
-    assert(busy.result === '正在部署', 'one deploy at a time')
+    assert(busySame.result === '正在部署', 'same plugin cannot double-pack')
+    // 不同端应互不挡：Server 忙碌键与 App 隔离
+    let releaseServer: (value: { ok: boolean; status: string; result: string }) => void = () => {}
+    const serverPack = submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles: ['06.CoreServer/Plugins/CI.Server.Plugins.UD.JYDZ/Controllers/X.cs'],
+      end: 'Server',
+      name: 'CI.Server.Plugins.UD.JYDZ',
+      handoff: () => new Promise((resolve) => { releaseServer = resolve }),
+    })
+    releaseServer({ ok: true, status: 'packaged', result: '已打包' })
+    const serverDone = await serverPack
+    assert(serverDone.ok === true && serverDone.result === '已打包', 'other end can pack in parallel')
     releaseGate({ ok: true, status: 'packaged', result: '已打包' })
     const finished = await waiting
     assert(finished.ok === true && finished.result === '已打包' && finished.reason === '已打包，尚未上传', 'package is not an upload')
     const packedView = projectDeskView(root, { dataRoot, changedFiles })
-    assert(packedView.releases[packedView.releases.length - 1]!.result === '已打包，尚未上传', 'package is recorded')
+    assert(packedView.releases[0]!.result === '已打包，尚未上传', 'package is recorded (newest first)')
     assert(!packedView.releases.some((item) => item.result === '已部署'), 'nothing is marked deployed')
     const poisoned = await submitProjectDeploy(root, {
       dataRoot,
@@ -359,8 +371,8 @@ async function testDeployHandoff(): Promise<void> {
     assert(poisoned.result !== '已部署' && poisoned.reason !== '已部署', 'unknown success is not a deploy')
     const finalView = projectDeskView(root, { dataRoot, changedFiles })
     assert(!JSON.stringify(finalView).includes('secret-host'), 'execution text stays out of the page')
-    assert(finalView.releases.length === 4, 'busy click writes nothing')
-    assert(finalView.releases[finalView.releases.length - 2]!.target === '开发', 'omitted choice stays on development')
+    assert(finalView.releases.length === 5, 'busy click writes nothing; parallel other-end adds one')
+    assert(finalView.releases[1]!.target === '开发', 'omitted choice stays on development (2nd newest)')
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(dataRoot, { recursive: true, force: true })
@@ -489,6 +501,54 @@ function testPortraitDoc(): void {
   }
 }
 
+function testSessionBoundFiles(): void {
+  const root = mkdtempSync(join(tmpdir(), 'desk-session-ws-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-session-data-'))
+  const jobsDir = mkdtempSync(join(tmpdir(), 'desk-session-jobs-'))
+  try {
+    junya(root)
+    const otherFiles = ['06.CoreServer/Plugins/CI.Server.Plugins.UD.JYDZ/Controllers/Other.cs']
+    const mineFiles = ['40.APP/Plugins/UDTEST/src/pages/index.js']
+    writeFileSync(
+      join(jobsDir, 'job-other.json'),
+      JSON.stringify({
+        status: 'succeeded',
+        workspace: root,
+        dsh_session_id: 'sess-other',
+        updated_at: '2026-12-07T10:00:00.000Z',
+        synced_files: otherFiles,
+      }),
+    )
+    writeFileSync(
+      join(jobsDir, 'job-mine.json'),
+      JSON.stringify({
+        status: 'succeeded',
+        workspace: root,
+        dsh_session_id: 'sess-mine',
+        updated_at: '2026-12-07T09:00:00.000Z',
+        synced_files: mineFiles,
+      }),
+    )
+    const mine = projectDeskView(root, { dataRoot, sessionId: 'sess-mine', jobsDir })
+    assert(
+      mine.deployable.length === 1 && mine.deployable[0]!.name === 'UDTEST',
+      'session keeps its own files even when another session is newer',
+    )
+    assert(mine.deployable[0]!.reason.includes('可交给对话写码打包'), 'deployable reason matches pack capability')
+    const missed = projectDeskView(root, { dataRoot, sessionId: 'sess-missing', jobsDir })
+    assert(missed.deployable.length === 0, 'unknown session does not fall back to other sessions')
+    const any = projectDeskView(root, { dataRoot, jobsDir })
+    assert(
+      any.deployable.length === 1 && any.deployable[0]!.name === 'CI.Server.Plugins.UD.JYDZ',
+      'no session_id still uses latest succeeded job',
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+    rmSync(jobsDir, { recursive: true, force: true })
+  }
+}
+
 async function main(): Promise<void> {
   testJunyaPortrait()
   testPartialAndNone()
@@ -496,6 +556,7 @@ async function main(): Promise<void> {
   testIsolation()
   testRejectsAndSkipsLinks()
   testDeskView()
+  testSessionBoundFiles()
   await testDeployHandoff()
   await testDeployTarget()
   testPortraitDoc()

@@ -2,7 +2,7 @@
  * DSH 客户端面：设置页「Cursor 对话写码」+ zr_cchat_begin / continue / wait 交互卡。
  * 挂官方插槽 settings.section / tool.call.toolview；不自造壳。
  * 立刻开工 → SSE 进度卡（无确认卡）；过程区不限高随聊天上滚。
- * BUILD_MARK: cc-0.3.42-turn-tail-conclusion
+ * BUILD_MARK: cc-0.3.45-scroll-restore
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-cursor-chat',
@@ -617,7 +617,14 @@ window.__ModuleLoader__.load({
     function ensureCss() {
       if (typeof document === 'undefined') return
       applyGitAccentVars(null)
+      var CC_CSS_VER = '1.3.38-scroll-restore'
       var style = document.getElementById('cc-set-css')
+      if (style && style.getAttribute('data-cc-css') !== CC_CSS_VER) {
+        try {
+          style.remove()
+        } catch (eRmCss) {}
+        style = null
+      }
       var css =
         '.cc-set{max-width:720px;padding:4px 2px 24px;font-size:13px;line-height:1.5;color:var(--color-text,inherit)}' +
         '.cc-set-lead{margin:0 0 12px;opacity:.85}' +
@@ -834,14 +841,14 @@ window.__ModuleLoader__.load({
         /* 挂在结论正文旁：进度卡折叠后仍可见，避免「一闪被结论盖住」 */
         '.cc-conclusion-hoist .cc-be-restart{margin:12px 0 0;box-shadow:0 0 0 1px rgba(180,83,9,.12)}' +
         '.cc-conclusion-hoist .cc-be-restart.cc-be-hoist{position:relative;z-index:2}' +
-        '.cc-conclusion{margin:4px 0 0;padding:0;border:none;border-radius:0;line-height:1.6;background:transparent;max-height:none;overflow:visible;white-space:normal;font-size:14px;color:inherit}' +
+        '.cc-conclusion{margin:4px 0 0;padding:0;border:none;border-radius:0;line-height:1.6;background:transparent;max-height:none;overflow:visible;white-space:normal;font-size:14px;color:inherit;min-width:0;max-width:100%}' +
         '.cc-conclusion h2{margin:0 0 10px;font-size:15px;font-weight:600;line-height:1.35}' +
         '.cc-conclusion .cc-sec-title{margin:10px 0 4px;font-size:14px;font-weight:600;line-height:1.35}' +
         '.cc-conclusion .cc-label{margin:0 0 2px;line-height:1.6;word-break:break-word}' +
         '.cc-conclusion .cc-label strong{font-weight:600}' +
         '.cc-conclusion .cc-p{margin:0 0 4px;line-height:1.6;word-break:break-word}' +
         '.cc-conclusion .cc-gap{height:10px}' +
-        '.cc-conclusion .cc-li{position:relative;margin:3px 0;padding:0 0 0 1.05em;line-height:1.55;word-break:break-word}' +
+        '.cc-conclusion .cc-li{position:relative;margin:3px 0;padding:0 0 0 1.05em;line-height:1.55;word-break:break-word;min-width:0;max-width:100%;overflow-wrap:anywhere}' +
         '.cc-conclusion .cc-li::before{content:"•";position:absolute;left:0;opacity:.65}' +
         '.cc-conclusion .cc-ol{margin:3px 0;padding:0;line-height:1.55;word-break:break-word}' +
         '.cc-conclusion .cc-md-link{color:#38bdf8!important;text-decoration:underline!important;word-break:break-all;cursor:pointer!important;background:transparent!important;border:none!important;padding:0!important;margin:0;font:inherit;display:inline;vertical-align:baseline;box-shadow:none!important}' +
@@ -854,9 +861,14 @@ window.__ModuleLoader__.load({
         '.cc-conclusion .cc-md-table th,.cc-conclusion .cc-md-table td{border:1px solid rgba(127,127,127,.28);padding:6px 10px;text-align:left;vertical-align:top;word-break:break-word}' +
         '.cc-conclusion .cc-md-table th{font-weight:600;background:rgba(127,127,127,.1)}' +
         '.cc-conclusion .cc-md-table td code{white-space:pre-wrap}' +
-        '.cc-conclusion code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;padding:1px 6px;border-radius:5px;background:rgba(127,127,127,.18)}' +
+        '.cc-conclusion code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;padding:1px 6px;border-radius:5px;background:rgba(127,127,127,.18);display:inline!important;white-space:pre-wrap!important;word-break:break-all!important;overflow-wrap:anywhere!important;max-width:100%}' +
         /* 挂到过程组外：宿主折叠「已调用工具」后用户仍能看见三段式结论 */
-        '.cc-conclusion-hoist{display:block;margin:8px 0 12px;padding:0;color:inherit;font-size:14px;line-height:1.6}' +
+        '.cc-conclusion-hoist{display:block;margin:8px 0 12px;padding:0 0 8px;color:inherit;font-size:14px;line-height:1.6;min-width:0;max-width:100%;overflow:visible}' +
+        /*
+         * 滚动垫：只留很小间隙。禁止再垫 composer 全高，也禁止改宿主 viewArea/flex/过程组
+         * （改 viewArea flex 或强藏 process-hidden 会导致会话/工作区滚不动）。
+         */
+        '.cc-scroll-spacer{height:12px;flex:none;pointer-events:none}' +
         '.cc-conclusion-hoist .cc-conclusion{margin:0}' +
         /* 对齐底座 deliverables「已编辑 N 个文件」；仅当本轮未见底座卡时兜底 */
         '.cc-changes-card{margin:10px 0 12px;border:1px solid var(--color-border,rgba(127,127,127,.28));border-radius:12px;background:var(--color-bg-elevated,var(--color-bg,#fff));overflow:hidden;font-size:13px;color:inherit}' +
@@ -889,7 +901,7 @@ window.__ModuleLoader__.load({
         style.id = 'cc-set-css'
         document.head.appendChild(style)
       }
-      style.setAttribute('data-cc-css', '1.3.32-backend-restart')
+      style.setAttribute('data-cc-css', CC_CSS_VER)
       style.textContent = css
     }
 
@@ -6064,6 +6076,15 @@ window.__ModuleLoader__.load({
       return nodes
     }
 
+    function lightMdTableVNode(rows, key) {
+      // 用 HTML 画表：部分宿主会丢掉 createElement('table')，管道原文就会漏成普通段落
+      return h('div', {
+        key: key,
+        className: 'cc-md-table-host',
+        dangerouslySetInnerHTML: { __html: renderLightMdTable(rows) },
+      })
+    }
+
     function lightMdNodes(text) {
       var lines = String(text || '')
         .replace(/\r\n/g, '\n')
@@ -6075,6 +6096,20 @@ window.__ModuleLoader__.load({
         if (!t) {
           out.push(h('div', { className: 'cc-gap', key: key }))
           continue
+        }
+        if (isLightMdTableRow(t)) {
+          var tableRows = [t]
+          var tj = i + 1
+          while (tj < lines.length && isLightMdTableRow(String(lines[tj] || '').trim())) {
+            tableRows.push(String(lines[tj] || '').trim())
+            tj += 1
+            if (tableRows.length >= 40) break
+          }
+          if (tableRows.length >= 2) {
+            out.push(lightMdTableVNode(tableRows, key))
+            i = tj - 1
+            continue
+          }
         }
         if (/^##\s+/.test(t)) {
           out.push(h('h2', { key: key }, inlineVNodes(t.replace(/^##\s+/, ''))))
@@ -7592,6 +7627,7 @@ window.__ModuleLoader__.load({
               sessionId: sessionId,
             })
           : null,
+        h('div', { className: 'cc-scroll-spacer', 'aria-hidden': 'true' }),
       )
     }
 
@@ -8032,6 +8068,9 @@ window.__ModuleLoader__.load({
         return
       }
       hostCtxRef.ctx = ctx
+      try {
+        ensureCss()
+      } catch (eCss) {}
       // 可选：预热 remote / sidebar（缺失时不阻断插件加载）
       try {
         if (typeof ctx.inject === 'function') {
