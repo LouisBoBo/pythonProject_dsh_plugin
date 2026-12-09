@@ -58,3 +58,19 @@ Agent **不得**擅自把仓库改动覆盖进本机 Profile，也不得擅自�
 
 - 安装版客户端（唯一验收目标）：`%LOCALAPPDATA%\ZR_DSH\dsh-home\profiles\desktop\node_modules\@zhongruan\dsh-<name>\`
 - 浏览器壳：`~/.dsh/profiles/web/node_modules\@zhongruan\dsh-<name>\`
+
+## 含 `client.js` 的插件：必须刷 desktop-shell（硬规则）
+
+安装版界面**不直接读** Profile 里的 `lib/client.js`，而读  
+`%LOCALAPPDATA%\ZR_DSH\dsh-home\desktop-shell\` 下的哈希打包文件。  
+客户端启动后会**异步**重刷该缓存；若只盖 `node_modules` 就让用户重启，首屏常仍是旧 UI（分页、列顺序、项目端口等都「改了看不到」），浪费往返。
+
+```text
+❌ 只 robocopy / 覆盖 …/node_modules/@zhongruan/dsh-*/lib 然后说「重启即可」
+❌ 同步后不检查 desktop-shell 里是否已是新 BUILD_MARK
+✅ 覆盖 Profile 后，立刻把新 client.js 打进 desktop-shell 里所有含该插件 id 的 js（含合并包）
+✅ dsh-agent-context：node plugins/dsh-agent-context/scripts/sync-desktop.mjs
+✅ 再请用户完全退出安装版客户端后重开
+```
+
+其它带 `window.__ModuleLoader__` 的 `@zhongruan/dsh-*` 同步本机时，同等处理（按插件 id 替换 shell 内对应块），禁止再只盖 node_modules。
