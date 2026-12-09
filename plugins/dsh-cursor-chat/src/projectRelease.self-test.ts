@@ -1,7 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openProjectRelease, packageProjectRelease, spawnSpec, type PackRun } from './projectRelease.js'
+import {
+  deployProjectRelease,
+  openProjectRelease,
+  packageProjectRelease,
+  rollbackProjectRelease,
+  spawnSpec,
+  type PackRun,
+} from './projectRelease.js'
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) throw new Error(msg)
@@ -65,6 +72,26 @@ async function main(): Promise<void> {
     }, { dataRoot, run: webRun })
     assert(web.result === '已打包', 'web package is local')
     assert(readFileSync(join(dataRoot, 'project-releases', idWeb, 'dist', 'index.html'), 'utf8') === 'page', 'dist is copied out')
+
+    const jydzDir = join(workspace, '30.Web', 'Plugins', 'CI.Web.Plugins.UD.JYDZ')
+    mkdirSync(jydzDir, { recursive: true })
+    const idJydz = 'rel_' + '66'.repeat(8)
+    const jydz = await packageProjectRelease({
+      release_id: idJydz,
+      workspace,
+      end: 'Web',
+      name: 'JYDZ',
+      files: ['30.Web/Plugins/CI.Web.Plugins.UD.JYDZ/src/views/a.vue'],
+    }, {
+      dataRoot,
+      run: async (_command, _args, cwd) => {
+        mkdirSync(join(cwd, 'dist'), { recursive: true })
+        writeFileSync(join(cwd, 'dist', 'index.html'), 'jydz')
+        return 0
+      },
+    })
+    assert(jydz.result === '已打包', 'web subapp name may differ from folder name')
+    assert(readFileSync(join(dataRoot, 'project-releases', idJydz, 'dist', 'index.html'), 'utf8') === 'jydz', 'jydz dist kept')
 
     const appDir = join(workspace, '40.APP', 'Plugins', 'UDTEST')
     mkdirSync(appDir, { recursive: true })
@@ -136,6 +163,143 @@ async function main(): Promise<void> {
       assert(spec.args[3] === 'npm run build', 'build command stays fixed')
       assert(!spec.args.join(' ').includes('UDTEST'), 'command does not take the plugin name')
     }
+
+    const notUp = await deployProjectRelease(
+      { release_id: idServer, end: 'Server', name: 'Demo', target: '开发' },
+      { dataRoot },
+    )
+    assert(notUp.result === '已打包' && notUp.can_rollback === false, 'default deploy stays packaged')
+    assert(notUp.result !== '已部署', 'unconfigured upload never claims deployed')
+
+    const live = join(dataRoot, 'project-releases', idServer, 'snapshot')
+    mkdirSync(live, { recursive: true })
+    writeFileSync(join(live, 'Demo.dll'), 'old-dll')
+    const up = await deployProjectRelease(
+      { release_id: idServer, end: 'Server', name: 'Demo', target: '开发' },
+      {
+        dataRoot,
+        upload: async ({ snapshotDir }) => {
+          mkdirSync(join(snapshotDir, 'nested'), { recursive: true })
+          writeFileSync(join(snapshotDir, 'Demo.dll'), 'old-dll')
+          writeFileSync(join(snapshotDir, 'nested', 'a.txt'), 'nested')
+          return { configured: true, ok: true }
+        },
+      },
+    )
+    assert(up.result === '已部署' && up.can_rollback === true && /^snap_[a-f0-9]{16}$/.test(String(up.snapshot_id || '')), 'configured deploy needs snapshot')
+    const refusedRb = await rollbackProjectRelease(
+      {
+        release_id: idServer,
+        snapshot_id: up.snapshot_id,
+        end: 'Server',
+        name: 'Demo',
+        target: '开发',
+      },
+      { dataRoot },
+    )
+    assert(refusedRb.result === '不能回退', 'no restore adapter cannot rollback')
+    let mismatchedRestoreCalls = 0
+    const rb = await rollbackProjectRelease(
+      {
+        release_id: idServer,
+        snapshot_id: up.snapshot_id,
+        end: 'Web',
+        name: 'Demo',
+        target: '开发',
+      },
+      {
+        dataRoot,
+        restore: async () => {
+          mismatchedRestoreCalls += 1
+          return { ok: true }
+        },
+      },
+    )
+    assert(rb.result === '不能回退' && mismatchedRestoreCalls === 0, 'end mismatch cannot restore')
+    let restoreCalls = 0
+    const okRb = await rollbackProjectRelease(
+      {
+        release_id: idServer,
+        snapshot_id: up.snapshot_id,
+        end: 'Server',
+        name: 'Demo',
+        target: '开发',
+      },
+      {
+        dataRoot,
+        restore: async () => {
+          restoreCalls += 1
+          return { ok: true }
+        },
+      },
+    )
+    assert(okRb.result === '已撤回' && restoreCalls === 1, 'matching snapshot can restore')
+    const again = await rollbackProjectRelease(
+      {
+        release_id: idServer,
+        snapshot_id: up.snapshot_id,
+        end: 'Server',
+        name: 'Demo',
+        target: '开发',
+      },
+      {
+        dataRoot,
+        restore: async () => ({ ok: true }),
+      },
+    )
+    assert(again.result === '不能回退', 'snapshot becomes non-restorable after success')
+
+    const keepSnap = async ({ snapshotDir }: { snapshotDir: string }) => {
+      mkdirSync(join(snapshotDir, 'nested'), { recursive: true })
+      writeFileSync(join(snapshotDir, 'Demo.dll'), 'v')
+      writeFileSync(join(snapshotDir, 'nested', 'a.txt'), 'n')
+      return { configured: true as const, ok: true }
+    }
+    const idOld = 'rel_' + '11'.repeat(8)
+    const idNew = 'rel_' + '22'.repeat(8)
+    const idOther = 'rel_' + '33'.repeat(8)
+    for (const id of [idOld, idNew, idOther]) {
+      mkdirSync(join(dataRoot, 'project-releases', id), { recursive: true })
+      writeFileSync(join(dataRoot, 'project-releases', id, 'keep.dll'), 'pkg')
+    }
+    const oldDeploy = await deployProjectRelease(
+      { release_id: idOld, end: 'Server', name: 'Demo', target: '开发' },
+      { dataRoot, upload: keepSnap },
+    )
+    assert(oldDeploy.can_rollback === true, 'first snapshot restorable')
+    const other = await deployProjectRelease(
+      { release_id: idOther, end: 'Web', name: 'Other', target: '开发' },
+      { dataRoot, upload: keepSnap },
+    )
+    assert(other.can_rollback === true, 'other plugin snapshot restorable')
+    const newer = await deployProjectRelease(
+      { release_id: idNew, end: 'Server', name: 'Demo', target: '开发' },
+      { dataRoot, upload: keepSnap },
+    )
+    assert(newer.result === '已部署' && newer.can_rollback === true, 'second deploy keeps its snapshot')
+    assert(!existsSync(join(dataRoot, 'project-releases', idOld, 'snapshot')), 'old snapshot dir removed after newer backup')
+    assert(existsSync(join(dataRoot, 'project-releases', idOld, 'keep.dll')), 'old package is kept')
+    const oldMeta = JSON.parse(readFileSync(join(dataRoot, 'project-releases', idOld, 'snapshot.json'), 'utf8')) as { restorable?: boolean }
+    assert(oldMeta.restorable === false, 'old snapshot marked not restorable')
+    assert(existsSync(join(dataRoot, 'project-releases', idOther, 'snapshot')), 'other key snapshot stays')
+    const newMeta = JSON.parse(readFileSync(join(dataRoot, 'project-releases', idNew, 'snapshot.json'), 'utf8')) as {
+      depth?: string
+      entries?: Array<{ path: string }>
+    }
+    assert(newMeta.depth === 'tree', 'new snapshot records the whole tree')
+    assert(newMeta.entries?.some((row) => row.path === 'nested/a.txt'), 'nested file is in the manifest')
+    writeFileSync(join(dataRoot, 'project-releases', idNew, 'snapshot', 'nested', 'a.txt'), 'tampered')
+    const tampered = await rollbackProjectRelease(
+      {
+        release_id: idNew,
+        snapshot_id: newer.snapshot_id,
+        end: 'Server',
+        name: 'Demo',
+        target: '开发',
+      },
+      { dataRoot, restore: async () => ({ ok: true }) },
+    )
+    assert(tampered.result === '不能回退' && tampered.reason === '备份校验失败', 'tree mismatch blocks rollback')
   } finally {
     rmSync(workspace, { recursive: true, force: true })
     rmSync(dataRoot, { recursive: true, force: true })

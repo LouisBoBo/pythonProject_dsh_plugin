@@ -42,9 +42,11 @@ import {
   findPendingForCard,
 } from './pendingConfirm.js'
 import {
+  apiPathsFromText,
   dropStaleFrontendDownNote,
   finishAudit,
   liveAuditScope,
+  looksLikeEmptyDataComplaint,
   pathsForThisRound,
   probeLiveAudit,
   shouldCheckLiveOpenApi,
@@ -57,6 +59,12 @@ import {
   fixableAuditFailures,
   runDeliveryAudit,
 } from './deliveryAudit.js'
+import {
+  buildEmptyRunRepairPrompt,
+  buildNoWriteForcePrompt,
+  diagnoseEmptyCodeRun,
+  formatEmptyRunDetail,
+} from './emptyRun.js'
 import {
   collectBackendPageSizeCaps,
   collectFrontendPageSizeHits,
@@ -110,6 +118,7 @@ import {
   toolTodoSnippetFromArgs,
   snippetFromTextDiff,
   normalizeStatusDisplay,
+  transcriptDeployedRuntimePlugins,
   transcriptMutatedProject,
 } from './transcript.js'
 import {
@@ -1300,6 +1309,26 @@ async function main() {
       transcriptMutatedProject([{ kind: 'tool', name: 'shell', command: 'Set-Content -Path a.txt -Value x' }]) === true,
       'Set-Content 必须算改了真实项目',
     )
+    assert(
+      transcriptMutatedProject([
+        {
+          kind: 'tool',
+          name: 'shell',
+          command: 'Copy-Item .\\out\\A.dll C:\\srv\\Plugins\\A.dll -Force',
+        },
+      ]) === true,
+      'Copy-Item 部署算改盘',
+    )
+    assert(
+      transcriptDeployedRuntimePlugins([
+        {
+          kind: 'tool',
+          name: 'shell',
+          command: 'Copy-Item .\\CI.Server.Plugins.X.dll D:\\home\\Plugins\\ -Force',
+        },
+      ]) === true,
+      'Plugins 部署须被认成运行态交付',
+    )
     const runJobSrc = readFileSync(
       fileURLToPath(new URL('../src/orchestrator/runJob.ts', import.meta.url)),
       'utf8',
@@ -1319,6 +1348,12 @@ async function main() {
     assert(classifyWork('跑一下测试') === 'ops', '跑测试按 Cursor 在真实项目执行')
     assert(classifyWork('看一下后端日志') === 'ops', '看日志按 Cursor 在真实项目执行')
     assert(classifyWork('排障登录失败') === 'ops', '不改代码的排障按 Cursor 在真实项目执行')
+    assert(
+      classifyWork('设备维修报表数据为空 检查原因') === 'ops',
+      '空数据查原因走排障，避免空改进程',
+    )
+    assert(classifyWork('为什么报表没数据') === 'ops', '为什么没数据走排障')
+    assert(classifyWork('修复报表数据为空') === 'code', '明确修复仍走写码')
     assert(classifyWork('安装依赖') === 'ops', '装依赖按 Cursor 在真实项目执行')
     assert(classifyWork('把前端依赖装上') === 'ops', '依赖装上是装依赖')
     assert(classifyWork('排查启动失败') === 'ops', '启动失败诊断是排障')
@@ -2877,7 +2912,7 @@ async function main() {
       assert(body.indexOf('已改菜单') >= 0, '须带上说明方案要点')
     }
     {
-      // 空跑：0 同步 + 仅有 db 噪音 → failed + 不得复读 Cursor「已改路由」长文当交付
+      // 空跑：0 同步 + 仅有 db 噪音 → failed + 本轮原因/建议 + 不得复读 Cursor「已改路由」长文当交付
       const empty = createJob({ workspace, requirement: '空跑结论' })
       patchJob(empty.id, {
         assistant_text:
@@ -2893,6 +2928,27 @@ async function main() {
       assert(emptyBody.indexOf('同步文件数：0') >= 0, '空跑须写明 0 同步')
       assert(emptyBody.indexOf('已补路由与菜单') < 0, '空跑不得把 Cursor 改动话术当已落盘')
       assert(emptyBody.indexOf('硬配置拦截') < 0, '普通空跑不得套硬配置话术')
+      assert(emptyBody.indexOf('原因：') >= 0, '空跑须写本轮原因')
+      assert(emptyBody.indexOf('建议：') >= 0, '空跑须写可执行建议')
+      assert(emptyBody.indexOf('常见原因') < 0, '空跑不得只堆常见原因清单')
+      assert(emptyBody.indexOf('本地库') >= 0 || emptyBody.indexOf('*.db') >= 0, '噪音空跑须点明本地库')
+      assert(emptyBody.indexOf('续改') >= 0, '空跑建议须引导续改')
+    }
+    {
+      // 空跑：文案声称改文件但无落盘 → 归因 claimed_no_disk，给出对策
+      const claimed = createJob({ workspace, requirement: '补菜单入口' })
+      patchJob(claimed.id, {
+        assistant_text:
+          '## 说明方案\n**结论**\n已补路由与菜单\n\n**改动文件**\n- frontend/src/router/index.js\n',
+        changed_files: [],
+        synced_files: [],
+        last_synced_files: [],
+      })
+      setStatus(loadJob(claimed.id)!, 'failed', '写码空跑已拦截')
+      const claimedBody = formatChatConclusion(loadJob(claimed.id)!)
+      assert(claimedBody.indexOf('文案') >= 0 || claimedBody.indexOf('落盘') >= 0, '声称改文件空跑须点明文案≠落盘')
+      assert(claimedBody.indexOf('建议：') >= 0, '声称改文件空跑须有建议')
+      assert(claimedBody.indexOf('必须改') >= 0 || claimedBody.indexOf('磁盘') >= 0, '建议须要求真改磁盘')
     }
     {
       // 直改已改源码，但超限 dll 把认账打成 failed、synced 仍为空：不得写成空跑 / 同步 0
@@ -3684,6 +3740,108 @@ async function main() {
       rmSync(root, { recursive: true, force: true })
     }
     console.log('ok: sandbox oversize skips itself')
+  }
+
+  // 空跑归因：须给出本轮原因与可执行对策；续修提示须强制落盘；主 prompt 须防空跑
+  {
+    const noise = diagnoseEmptyCodeRun({
+      changed_files: ['backend/erp.db'],
+      assistant_text: '已检查',
+    })
+    assert(noise.kind === 'noise_only', '仅 db 须判 noise_only')
+    assert(noise.advice.length >= 1, '噪音空跑须有建议')
+    const claimed = diagnoseEmptyCodeRun({
+      changed_files: [],
+      assistant_text: '**改动文件**\n- frontend/src/a.vue\n',
+    })
+    assert(claimed.kind === 'claimed_no_disk', '声称改文件无落盘须判 claimed_no_disk')
+    const satisfied = diagnoseEmptyCodeRun({
+      changed_files: [],
+      assistant_text: '工程中已有完整实现，无需再改。',
+    })
+    assert(satisfied.kind === 'already_satisfied', '已有实现话术须判 already_satisfied')
+    const repaired = diagnoseEmptyCodeRun({
+      detail: '空跑续修后仍无有效源码变更',
+      changed_files: [],
+      assistant_text: '',
+    })
+    assert(repaired.kind === 'repair_failed', '续修后仍空须判 repair_failed')
+    const detail = formatEmptyRunDetail(noise)
+    assert(detail.indexOf('写码空跑已拦截') >= 0, 'detail 须含拦截标记')
+    assert(detail.indexOf('建议：') >= 0, 'detail 须带一条建议')
+    const prompt = buildEmptyRunRepairPrompt('补菜单', claimed)
+    assert(prompt.indexOf('硬性要求') >= 0, '续修提示须含硬性要求')
+    assert(prompt.indexOf('禁止只核对') >= 0 || prompt.indexOf('禁止只写说明') >= 0, '续修提示须禁止空核对')
+    assert(prompt.indexOf('原始诉求') >= 0, '续修提示须带回原始诉求')
+    const force = buildNoWriteForcePrompt('补菜单')
+    assert(force.indexOf('防空跑') >= 0, '无写盘强制提示须标注防空跑')
+    assert(force.indexOf('立刻改磁盘') >= 0 || force.indexOf('Write') >= 0, '无写盘强制提示须要求写盘')
+    const mainPrompt = buildPrompt({
+      requirement: '新增库存页面',
+      workspaceHint: 'D:/proj',
+      parentSummary: '上次已改 router',
+    })
+    assert(mainPrompt.indexOf('防空跑') >= 0, '主 prompt 须含防空跑约束')
+    assert(mainPrompt.indexOf('勿重做已完成部分') < 0, '续改不得鼓励空跑收工')
+    assert(mainPrompt.indexOf('禁止只核对后空跑') >= 0, '续改摘要须禁止空跑收工')
+    assert(mainPrompt.indexOf('空数据') >= 0 || mainPrompt.indexOf('暂无数据') >= 0, '主 prompt 须含空数据排障')
+    assert(mainPrompt.indexOf('404') >= 0, '主 prompt 须点明本机接口 404 要更新运行目录')
+    assert(mainPrompt.indexOf('本机联调') >= 0 || mainPrompt.indexOf('非上线') >= 0, '须区分本机联调与上线')
+    console.log('ok: empty-run diagnosis + repair prompt + anti-empty prompt')
+  }
+
+  // .NET 插件：Controllers 算后端运行时；Route 可抽出；404 不得当无数据
+  {
+    const { isBackendRuntimeRel, pathLooksDotnetPluginRuntime } = await import('./projectLayout.js')
+    const { extractAspNetRoutePaths } = await import('./serviceEnsure.js')
+    const { probeLiveApiStatuses } = await import('./completionAudit.js')
+    assert(
+      pathLooksDotnetPluginRuntime('06.CoreServer/Plugins/CI.Server.Plugins.UD.JYDZ/Controllers/EquipmentRepairReportController.cs'),
+      '.cs Controller 须认作插件运行时',
+    )
+    assert(
+      isBackendRuntimeRel(
+        '06.CoreServer/Plugins/CI.Server.Plugins.UD.JYDZ/Controllers/EquipmentRepairReportController.cs',
+      ),
+      'isBackendRuntimeRel 须含 .cs Controller',
+    )
+    assert(!isBackendRuntimeRel('frontend/src/a.vue'), 'vue 不得当后端运行时')
+    const sample = `
+[Route("api/UD/MO/[controller]/[action]")]
+public class EquipmentRepairReportController : BaseRepository<TBL_EAM_REPAIR>
+{
+  [HttpGet]
+  public async Task<FunctionResult> GetRepairReportDetail(string condition) { }
+  [HttpGet]
+  public async Task<FunctionResult> GetRepairReportSummaryByEquipment() { }
+}
+`
+    const routes = extractAspNetRoutePaths(sample)
+    assert(
+      routes.includes('/api/UD/MO/EquipmentRepairReport/GetRepairReportDetail'),
+      '须展开 [controller]/[action]',
+    )
+    assert(
+      routes.includes('/api/UD/MO/EquipmentRepairReport/GetRepairReportSummaryByEquipment'),
+      '须抽出汇总接口',
+    )
+    const hits = await probeLiveApiStatuses(9, ['/api/x'], async () => ({ status: 404 } as Response))
+    assert(hits[0]?.status === 404, 'probe 须回传 404')
+    const repair404 = buildAuditRepairPrompt('报表空', [
+      { name: 'requirement_api', detail: '本轮接口返回 404：/api/UD/MO/X' },
+    ])
+    assert(repair404.indexOf('Plugins') >= 0, '404 续修须提示更新本机 Plugins')
+    assert(looksLikeEmptyDataComplaint('设备维修报表数据为空'), '空数据诉求须识别')
+    assert(apiPathsFromText('查 /api/UD/MO/X/GetA').includes('/api/UD/MO/X/GetA'), '诉求里的 api 须抽出')
+    assert(
+      shouldCheckLiveOpenApi({ backend: false }, ['/api/x'], { forceEmptyDataProbe: true }) === true,
+      '空数据排障即使未改后端也要探针口',
+    )
+    assert(
+      shouldCheckLiveOpenApi({ backend: false }, ['/api/x']) === false,
+      '普通前端轮次不得因 /api 字面量卡后端',
+    )
+    console.log('ok: dotnet plugin runtime + aspnet routes + 404 deploy hint')
   }
 
   // 空跑拦截：相对开工快照无 diff 时，沙箱↔目标漂移须可检出并补同步；纯噪音不得当 meaningful

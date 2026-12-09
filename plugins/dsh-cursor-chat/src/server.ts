@@ -49,7 +49,17 @@ import {
   requestOrigin,
 } from './localAccess.js'
 import { filterStoredImageRefs, type ChatImageRef } from './images.js'
-import { openProjectRelease, packageProjectRelease } from './projectRelease.js'
+import {
+  deployProjectRelease,
+  openProjectRelease,
+  packageProjectRelease,
+  rollbackProjectRelease,
+} from './projectRelease.js'
+import {
+  createRoutedRestoreAdapter,
+  createRoutedUploadAdapter,
+  schemaRunsWithFileDeploy,
+} from './projectReleaseAdapters.js'
 import {
   bindPendingJob,
   cancelPendingConfirm,
@@ -270,6 +280,67 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       send(res, 200, await packageProjectRelease(body, { dataRoot: cfg.dataRoot || defaultDataRoot() }), req)
     } catch {
       if (!res.headersSent) send(res, 200, { ok: false, status: 'failed', result: '打包失败' }, req)
+    }
+    return
+  }
+
+  if (method === 'POST' && path === '/api/cursor-chat/project-release/deploy') {
+    if (rejectBadOrigin(req, res)) return
+    let body: unknown = null
+    try {
+      body = parseJson(await readBody(req))
+    } catch {
+      send(res, 200, { ok: false, status: 'failed', result: '不能部署' }, req)
+      return
+    }
+    try {
+      const dataRoot = cfg.dataRoot || defaultDataRoot()
+      // 开发/正式一律 Sys.Deploy（未配对应 base_url=未接通）
+      const upload = createRoutedUploadAdapter({ dataRoot })
+      send(
+        res,
+        200,
+        await deployProjectRelease(body, {
+          dataRoot,
+          upload,
+          runSchema: (target) => schemaRunsWithFileDeploy(target),
+        }),
+        req,
+      )
+    } catch {
+      if (!res.headersSent) {
+        send(res, 200, { ok: false, status: 'failed', result: '部署失败', reason: '部署失败' }, req)
+      }
+    }
+    return
+  }
+
+  if (method === 'POST' && path === '/api/cursor-chat/project-release/rollback') {
+    if (rejectBadOrigin(req, res)) return
+    let body: unknown = null
+    try {
+      body = parseJson(await readBody(req))
+    } catch {
+      send(res, 200, { ok: false, status: 'failed', result: '不能回退' }, req)
+      return
+    }
+    try {
+      const dataRoot = cfg.dataRoot || defaultDataRoot()
+      const restore = createRoutedRestoreAdapter({ dataRoot })
+      send(
+        res,
+        200,
+        await rollbackProjectRelease(body, {
+          dataRoot,
+          restore,
+          runSchema: (target) => schemaRunsWithFileDeploy(target),
+        }),
+        req,
+      )
+    } catch {
+      if (!res.headersSent) {
+        send(res, 200, { ok: false, status: 'failed', result: '回退失败', reason: '回退失败' }, req)
+      }
     }
     return
   }
