@@ -12,14 +12,20 @@ import {
   classifyOpsTerminal,
   classifyWork,
   codingParentLink,
+  isEmptyDataDiagnosisRequirement,
   isInventoryOnlyRequirement,
   opsPortExpectation,
   opsRunningStatus,
   opsWantsRunningService,
 } from '../workKind.js'
+import { looksLikeEmptyDataComplaint } from '../completionAudit.js'
 import { appendEvent, forceCancelJob, listJobs, loadJob, patchJob, setStatus } from '../jobs.js'
 import { compactParentHandoff } from '../sessionMemory.js'
-import { opsEvidenceProblem, transcriptMutatedProject } from '../transcript.js'
+import {
+  opsEvidenceProblem,
+  transcriptDeployedRuntimePlugins,
+  transcriptMutatedProject,
+} from '../transcript.js'
 import {
   isLocalDbRel,
   isSensitiveRel,
@@ -69,6 +75,12 @@ import {
   runDeliveryAudit,
   type DeliveryAuditResult,
 } from '../deliveryAudit.js'
+import {
+  buildEmptyRunRepairPrompt,
+  diagnoseEmptyCodeRun,
+  formatEmptyRunDetail,
+  type EmptyRunDiagnosis,
+} from '../emptyRun.js'
 import { verifyPageSizeContractOnTarget } from '../paramContractVerify.js'
 import { verifySchemaDriftOnTarget } from '../schemaDriftVerify.js'
 import { verifyApiMountedOnTarget } from '../apiVerify.js'
@@ -580,6 +592,8 @@ async function enterReviewFromDiff(
     mocked?: boolean
     error?: string
     idle_timed_out?: boolean
+    explore_no_write?: boolean
+    disk_write_forced?: boolean
     agent_id?: string
     run_id?: string
   },
@@ -697,20 +711,11 @@ async function enterReviewFromDiff(
       appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
       return
     }
-    // 空闲超时打断且无 diff：不得标「已完成」+ 过程短句当结论（用户看到 0 文件却验收清单）
-    if (cre.idle_timed_out) {
-      const detail =
-        '写码未完成：等待超时且无文件变更（常见于探索阶段工具长时间无回传）。请直接续改重试，勿当已交付。' +
-        (cre.mocked ? '（Mock）' : '')
-      setStatus(loadJob(jobId)!, 'failed', detail)
-      patchJob(jobId, { last_synced_files: [] })
-      appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
-      return
-    }
-
+    // 空闲超时 / 只读探索打断且无 diff：不得直接甩失败（会跳过空跑续修，白跑几分钟后毫无补救）。
+    // 与空跑同一条路：漂移补同步 → 强制落盘续修 → 归因失败。
     // —— 空跑拦截 ——
     // 1) 相对开工快照无有效 diff 时，再比对沙箱↔目标漂移并强制补同步（防父沙箱/拷贝残留「看着已修好」）
-    // 2) 仍无落盘 → failed（禁止 succeeded + 假改动结论）
+    // 2) 仍无落盘 → 自动续修一轮；仍空 → failed（禁止 succeeded + 假改动结论）
     const drift = filterMeaningfulRels(
       listSandboxTargetDrift(meta.sandbox, job.workspace, part.scopeOut),
     )
@@ -802,9 +807,70 @@ async function enterReviewFromDiff(
       return
     }
 
-    const noiseOnly =
-      filterMeaningfulRels([...diff.changed, ...diff.deleted]).length === 0 &&
-      (diff.changed.length > 0 || diff.deleted.length > 0)
+    // 本机运行目录 Plugins 已更新（.ci-server-home）算有效交付：空数据/本机 404 根因常在此，禁止再逼空改进程源码
+    {
+      const liveJob = loadJob(jobId)!
+      if (
+        transcriptDeployedRuntimePlugins(liveJob.transcript || []) &&
+        (looksLikeEmptyDataComplaint(job.requirement) ||
+          isEmptyDataDiagnosisRequirement(job.requirement) ||
+          /404|Plugins|加载|运行目录/.test(String(job.requirement || '')))
+      ) {
+        const detail =
+          '本轮已更新本机运行目录 Plugins 中的插件（无业务源码 diff）。请刷新页面或复验本机接口；若仍异常继续说明现象。' +
+          (cre.mocked ? '（Mock）' : '')
+        setStatus(liveJob, 'succeeded', detail)
+        patchJob(jobId, { last_synced_files: [], synced_files: [] })
+        appendEvent(loadJob(jobId)!, { type: 'done', status: 'succeeded', message: detail })
+        return
+      }
+    }
+
+    // 空跑不得直接甩给用户：先归因，再自动续修一轮（与审计续修同级）
+    const emptySnap = loadJob(jobId)!
+    const emptyCfg = loadConfig()
+    const emptyEmit = bindEmit(jobId)
+    let diagnosis = diagnoseEmptyCodeRun({
+      requirement: emptySnap.requirement,
+      detail: cre.disk_write_forced
+        ? '空跑续修后仍无有效源码变更'
+        : cre.explore_no_write
+          ? '只读探索过久已打断并转入强制落盘'
+          : emptySnap.detail,
+      changed_files: emptySnap.changed_files,
+      deleted_files: emptySnap.deleted_files,
+      assistant_text: emptySnap.assistant_text || cre.text,
+      status: emptySnap.status,
+    })
+    // runner 里已强制落盘过一轮仍空 → 不再叠第二轮空跑续修（避免再浪费数分钟）
+    const canRepairEmpty =
+      process.env.CURSOR_CHAT_MOCK !== '1' &&
+      !cre.mocked &&
+      !cre.disk_write_forced &&
+      Boolean(cre.agent_id || emptyCfg.cursorApiKey)
+    if (canRepairEmpty) {
+      const repaired = await repairEmptyRunAndSync({
+        jobId,
+        meta,
+        before,
+        beforeSensitive,
+        cre,
+        emit: emptyEmit,
+        scopeSource,
+        diagnosis,
+      })
+      if (repaired === 'synced' || repaired === 'cancelled' || repaired === 'failed') return
+      // still_empty：用续修后的账本再归因一次
+      const afterRepair = loadJob(jobId)!
+      diagnosis = diagnoseEmptyCodeRun({
+        requirement: afterRepair.requirement,
+        detail: '空跑续修后仍无有效源码变更',
+        changed_files: afterRepair.changed_files,
+        deleted_files: afterRepair.deleted_files,
+        assistant_text: afterRepair.assistant_text,
+        status: afterRepair.status,
+      })
+    }
     const sensitiveNote =
       heldSensitive.length > 0
         ? inplaceRoot
@@ -812,11 +878,7 @@ async function enterReviewFromDiff(
           : `；另有敏感文件仅在沙箱：${heldSensitive.slice(0, 3).join(', ')}`
         : ''
     const detail =
-      (noiseOnly
-        ? '写码空跑已拦截：仅有本地库等噪音、无有效源码落盘。禁止当已交付；请续改并附仍复现的 URL/截图。'
-        : '写码空跑已拦截：相对开工快照无有效代码变更，且无可补同步的落盘漂移（常见于本机已有未提交同款代码、Cursor 只核对）。禁止当已交付；若仍异常请续改说明现象。') +
-      sensitiveNote +
-      (cre.mocked ? '（Mock）' : '')
+      formatEmptyRunDetail(diagnosis) + sensitiveNote + (cre.mocked ? '（Mock）' : '')
     setStatus(loadJob(jobId)!, 'failed', detail)
     patchJob(jobId, { last_synced_files: [], synced_files: [] })
     appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
@@ -987,6 +1049,171 @@ async function enterReviewFromDiff(
     applied.deleted_files || [],
     detail,
   )
+}
+
+/**
+ * 空跑 → Cursor 强制再改一轮 → 有 diff 则走同步/审计；仍无 diff 则交调用方标 failed。
+ * 禁止把「未交付」直接甩给用户而不先自动续修。
+ */
+async function repairEmptyRunAndSync(opts: {
+  jobId: string
+  meta: PrepareResult
+  before: ReturnType<typeof snapshotSandbox>
+  beforeSensitive?: ReturnType<typeof snapshotSensitiveFiles>
+  cre: {
+    ok: boolean
+    text: string
+    thinking: string
+    agent_id?: string
+    run_id?: string
+    error?: string
+    mocked?: boolean
+  }
+  emit: (ev: CursorRunEvent) => void
+  scopeSource: WriteScopeSource
+  diagnosis: EmptyRunDiagnosis
+}): Promise<'synced' | 'still_empty' | 'cancelled' | 'failed'> {
+  const { jobId, meta, before, beforeSensitive, cre, emit, scopeSource, diagnosis } = opts
+  const cfg = loadConfig()
+  const job = loadJob(jobId)
+  if (!job?.sandbox_path) return 'still_empty'
+  if (!cre.agent_id && !cfg.cursorApiKey) return 'still_empty'
+
+  emit({ type: 'status', message: '写码空跑，自动续修一轮…' })
+  setStatus(loadJob(jobId)!, 'running', '空跑续修中…')
+  const repairCre = await runCursorLocal({
+    sandbox: meta.sandbox,
+    apiKey: cfg.cursorApiKey,
+    prompt: buildEmptyRunRepairPrompt(job.requirement, diagnosis),
+    resumeAgentId: cre.agent_id,
+    model: cfg.model,
+    userPreface: job.requirement,
+    ledgerJobId: `${jobId}-empty-repair`,
+    onEvent: emit,
+    isCancel: () => Boolean(loadJob(jobId)?.cancelled),
+  })
+  if (loadJob(jobId)?.cancelled || repairCre.error === '已取消') {
+    forceCancelJob(jobId)
+    return 'cancelled'
+  }
+  if (repairCre.text) {
+    patchJob(jobId, {
+      assistant_text: clampAssistantText(repairCre.text),
+      agent_id: repairCre.agent_id || cre.agent_id || null,
+    })
+  }
+
+  const after = snapshotSandbox(meta.sandbox)
+  const diff = diffSnapshots(before, after)
+  const jobAfter = loadJob(jobId)!
+  const repairPart = partitionWithPromotions(
+    diff.changed,
+    jobAfter.write_scope || [],
+    scopeSource,
+  )
+  const repairDeleted0 = partitionChangedPaths(diff.deleted, repairPart.scopeOut)
+  const repairDeleted =
+    scopeSource === 'auto'
+      ? (() => {
+          const softDel = selectAutoScopePromotions(repairDeleted0.deferred)
+          const softSet = new Set(softDel.map(normalizeRel))
+          return {
+            inScope: [
+              ...repairDeleted0.inScope,
+              ...softDel.filter((p) => !repairDeleted0.inScope.includes(p)),
+            ],
+            deferred: repairDeleted0.deferred.filter((p) => !softSet.has(normalizeRel(p))),
+          }
+        })()
+      : repairDeleted0
+
+  patchJob(jobId, {
+    changed_files: diff.changed,
+    deleted_files: diff.deleted,
+    deferred_files: repairPart.deferred,
+    review_in_scope: repairPart.inScope,
+    review_deleted: repairDeleted.inScope,
+    review_deferred: [...repairPart.deferred, ...repairDeleted.deferred],
+    write_scope: repairPart.scopeOut,
+    held_sensitive_files: listHeldSensitiveRels(
+      meta.sandbox,
+      jobAfter.workspace,
+      20,
+      beforeSensitive,
+    ),
+  })
+
+  const accept = [...new Set([...repairPart.inScope, ...repairDeleted.inScope])]
+  if (!accept.length) {
+    patchJob(jobId, {
+      detail: '空跑续修后仍无有效源码变更',
+      last_synced_files: [],
+      synced_files: [],
+    })
+    return 'still_empty'
+  }
+
+  setStatus(loadJob(jobId)!, 'pending_review', '空跑续修后自动同步…')
+  patchJob(jobId, { review_gate: 'auto_applying' })
+  let applied = applyJobReview({
+    job_id: jobId,
+    accept,
+    expand_scope: repairPart.promoted,
+    seal: false,
+  })
+  if (!applied.ok) {
+    if (applied.code === 'delivery_audit') {
+      await foldLiveAudit(jobId)
+      return 'failed'
+    }
+    if (applied.code === 'audit_repair') {
+      const again = await repairAuditAndReapply({
+        jobId,
+        meta,
+        before,
+        beforeSensitive,
+        cre: {
+          ...cre,
+          text: repairCre.text || cre.text,
+          agent_id: repairCre.agent_id || cre.agent_id,
+        },
+        emit,
+        firstAccept: accept,
+        promoted: repairPart.promoted,
+        audit: applied.audit,
+      })
+      if (!again.ok) {
+        await foldLiveAudit(jobId)
+        return 'failed'
+      }
+      applied = again.applied
+    } else {
+      const detail = applied.detail || '空跑续修后同步失败'
+      setStatus(loadJob(jobId)!, 'failed', detail)
+      patchJob(jobId, { review_gate: 'auto_failed', last_synced_files: [], synced_files: [] })
+      appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
+      return 'failed'
+    }
+  }
+
+  let compileNote = ''
+  try {
+    compileNote = await nudgeAfterSync({
+      workspace: loadJob(jobId)!.workspace,
+      syncedFiles: applied.synced_files || [],
+      deletedFiles: applied.deleted_files || [],
+    })
+  } catch (e) {
+    compileNote = `编译刷新跳过：${String(e).slice(0, 120)}`
+  }
+  patchJob(jobId, { review_gate: null, backend_restart: null, backend_restart_hint: null })
+  await sealWithServices(
+    jobId,
+    applied.synced_files || [],
+    applied.deleted_files || [],
+    `空跑续修后已同步 ${applied.synced_files?.length || 0} 个文件；${compileNote}`,
+  )
+  return 'synced'
 }
 
 /**
@@ -1705,6 +1932,8 @@ async function executeJob(jobId: string): Promise<void> {
       ledgerJobId: jobId,
       onEvent: emit,
       isCancel: () => Boolean(loadJob(jobId)?.cancelled),
+      // 清单-only 允许 0 diff；普通写码禁止只读空跑
+      forceDiskWrites: !isInventoryOnlyRequirement(job.requirement),
     })
 
     patchJob(jobId, {

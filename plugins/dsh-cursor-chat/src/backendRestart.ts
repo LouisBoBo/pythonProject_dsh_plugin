@@ -14,6 +14,7 @@ import {
   isBackendRuntimeRel,
   type ProjectLayout,
 } from './projectLayout.js'
+import { resolveServerHost } from './projectReleaseHostResolve.js'
 
 export type BackendRestartOffer = {
   offered: true
@@ -104,6 +105,22 @@ function readText(path: string, limit = 120_000): string {
  */
 export function readBackendPortFromViteProxy(workspace: string, hintRels: string[] = []): number | null {
   return detectProjectLayout(workspace, hintRels).backendProxyPort
+}
+
+/**
+ * 本机后端端口：优先 Vite 代理；没有代理时读工作区 `.ci-server-home` → service.info.json（.NET 等）。
+ * 写码验收/空数据排障必须能打到真实运行端口，不能只认 Vite。
+ */
+export function readBackendPort(workspace: string, hintRels: string[] = []): number | null {
+  const fromVite = readBackendPortFromViteProxy(workspace, hintRels)
+  if (fromVite) return fromVite
+  try {
+    const port = Number(resolveServerHost(workspace).port)
+    if (Number.isInteger(port) && port > 0 && port <= 65535) return port
+  } catch {
+    /* 未配置 .ci-server-home 时保持 null */
+  }
+  return null
 }
 
 export function resolveUvicornStartCommand(

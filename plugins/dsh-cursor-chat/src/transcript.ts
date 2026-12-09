@@ -444,8 +444,29 @@ export function shellCommandMutatesFiles(command?: string): boolean {
   while ((match = redirects.exec(c))) {
     if (redirectTargetIsFile(match[1])) return true
   }
-  return /\b(set-content|out-file|add-content|new-item|remove-item|clear-content|git\s+commit|git\s+push|git\s+reset|git\s+checkout)\b/i.test(c)
-    || /\b(rm|del|erase|unlink|rmdir)\b/i.test(c)
+  return /\b(set-content|out-file|add-content|new-item|remove-item|clear-content|copy-item|move-item|robocopy|xcopy|git\s+commit|git\s+push|git\s+reset|git\s+checkout)\b/i.test(
+    c,
+  )
+    || /\b(rm|del|erase|unlink|rmdir|copy|cp|mv|move)\b/i.test(c)
+}
+
+/**
+ * 本轮是否把编译产物拷入了本机运行目录 Plugins（.ci-server-home）。
+ * 这是本机联调加载，不等于改业务源码，也不是上线发布；空跑拦截不得把它当「零交付」。
+ */
+export function transcriptDeployedRuntimePlugins(
+  items: { kind?: string; name?: string; command?: string }[],
+): boolean {
+  return (items || []).some((it) => {
+    if (!it || it.kind !== 'tool') return false
+    const cmd = String(it.command || '')
+    if (!cmd.trim()) return false
+    if (!/Plugins/i.test(cmd)) return false
+    return (
+      /\b(copy-item|move-item|robocopy|xcopy|copy|cp|mv|move)\b/i.test(cmd) ||
+      /ci-server-home/i.test(cmd)
+    )
+  })
 }
 
 /**

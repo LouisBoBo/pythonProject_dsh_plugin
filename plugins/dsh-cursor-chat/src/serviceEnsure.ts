@@ -111,7 +111,71 @@ export function collectRoutePaths(workspace: string, files: string[]): string[] 
       if (!paths.includes(p)) paths.push(p)
     }
   }
+  for (const p of collectAspNetRoutePaths(workspace, files)) {
+    if (!paths.includes(p)) paths.push(p)
+  }
   return paths
+}
+
+/**
+ * 从本轮 .cs Controller 抽出可探测的 HTTP 路径。
+ * 认 [Route("api/.../[controller]/[action]")] + public 方法名。
+ */
+export function collectAspNetRoutePaths(workspace: string, files: string[]): string[] {
+  const paths: string[] = []
+  for (const raw of files) {
+    const rel = normalizeRel(raw)
+    if (!rel || !/\.cs$/i.test(rel)) continue
+    const full = join(workspace, rel)
+    if (!existsSync(full)) continue
+    let text = ''
+    try {
+      text = readFileSync(full, 'utf8').slice(0, 120_000)
+    } catch {
+      continue
+    }
+    for (const p of extractAspNetRoutePaths(text)) {
+      if (!paths.includes(p)) paths.push(p)
+    }
+  }
+  return paths
+}
+
+/** 纯函数：便于单测，不读盘。 */
+export function extractAspNetRoutePaths(fileText: string): string[] {
+  const text = String(fileText || '')
+  const classMatch = text.match(
+    /\[Route\s*\(\s*"([^"]+)"\s*\)\][\s\S]{0,400}?class\s+(\w+Controller)\b/,
+  )
+  if (!classMatch) return []
+  const template = String(classMatch[1] || '').trim()
+  const className = String(classMatch[2] || '')
+  if (!template || !className) return []
+  const controller = className.replace(/Controller$/i, '')
+  const base = template
+    .replace(/\[controller\]/gi, controller)
+    .replace(/\/+$/, '')
+  const found: string[] = []
+  const methodRe =
+    /(?:\[Http(Get|Post|Put|Delete|Patch)[^\]]*\]\s*)*(?:public\s+(?:async\s+)?(?:Task(?:<[^>]+>)?|IActionResult|ActionResult(?:<[^>]+>)?|FunctionResult)\s+)(\w+)\s*\(/g
+  let m: RegExpExecArray | null
+  while ((m = methodRe.exec(text))) {
+    const name = String(m[2] || '')
+    if (!name || /^(get_|set_)/i.test(name)) continue
+    if (
+      !/^(Get|Post|Put|Delete|Patch|Export|Save|Query|List|Load|Find|Search|Create|Update|Remove|Download)/i.test(
+        name,
+      )
+    ) {
+      continue
+    }
+    let path = base.includes('[action]')
+      ? base.replace(/\[action\]/gi, name)
+      : `${base}/${name}`
+    if (!path.startsWith('/')) path = `/${path}`
+    if (!found.includes(path)) found.push(path)
+  }
+  return found
 }
 
 /** 热重载完成前，正在跑的文档仍是旧进程。等到本轮路径出现，或超过这段时间仍没有。 */

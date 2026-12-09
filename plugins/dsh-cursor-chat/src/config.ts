@@ -21,6 +21,8 @@ function emptyConfig(): CursorCodingConfig {
     writeScope: [],
     model: 'composer-2.5',
     gitDeliverReviewBackend: 'embedded',
+    mockProjectRelease: false,
+    mockProjectReleaseHost: '6684',
   }
 }
 
@@ -65,7 +67,9 @@ export function loadConfig(): CursorCodingConfig {
   let disk: Record<string, unknown> = {}
   if (existsSync(file)) {
     try {
-      disk = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+      // PowerShell 等工具常写出 UTF-8 BOM，裸 parse 会失败并静默丢掉 mock 等开关
+      const text = readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
+      disk = JSON.parse(text) as Record<string, unknown>
     } catch {
       disk = {}
     }
@@ -91,6 +95,18 @@ export function loadConfig(): CursorCodingConfig {
     gitDeliverReviewBackend: asReviewBackend(
       env.CURSOR_CHAT_GIT_REVIEW_BACKEND || disk.gitDeliverReviewBackend || base.gitDeliverReviewBackend,
     ),
+    mockProjectRelease: (() => {
+      const raw = String(env.CURSOR_CHAT_MOCK_PROJECT_RELEASE || '').trim().toLowerCase()
+      if (raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on') return true
+      if (raw === '0' || raw === 'false' || raw === 'no' || raw === 'off') return false
+      return disk.mockProjectRelease === true
+    })(),
+    mockProjectReleaseHost: (() => {
+      const raw = String(env.CURSOR_CHAT_MOCK_PROJECT_RELEASE_HOST || disk.mockProjectReleaseHost || '6684')
+        .trim()
+        .toLowerCase()
+      return raw === 'local' ? 'local' : '6684'
+    })(),
   }
   ensureDataDirs(cfg)
   return cfg
@@ -107,6 +123,8 @@ export type ConfigPatch = Partial<
     | 'writeScope'
     | 'model'
     | 'gitDeliverReviewBackend'
+    | 'mockProjectRelease'
+    | 'mockProjectReleaseHost'
   >
 >
 
@@ -127,6 +145,8 @@ export function saveConfig(partial: ConfigPatch): CursorCodingConfig {
     writeScope: next.writeScope,
     model: next.model,
     gitDeliverReviewBackend: next.gitDeliverReviewBackend,
+    mockProjectRelease: next.mockProjectRelease === true,
+    mockProjectReleaseHost: next.mockProjectReleaseHost === 'local' ? 'local' : '6684',
   }
   const path = configPath(next.dataRoot)
   writeFileSync(path, JSON.stringify(toDisk, null, 2) + '\n', {

@@ -24,6 +24,15 @@ export type CursorCodingConfig = {
    * 也可用环境变量 CURSOR_CHAT_GIT_REVIEW_BACKEND。
    */
   gitDeliverReviewBackend: 'off' | 'workbuddy' | 'embedded'
+  /**
+   * 仅联调：启用测试部署/回退适配器。
+   * 正式上传/回退 API 到位后必须关掉，改接真适配器。
+   */
+  mockProjectRelease: boolean
+  /**
+   * local = 本机假目录；6684 = 真实测试栈 Desktop\6684 + nginx 子应用（仅开发环境）。
+   */
+  mockProjectReleaseHost: 'local' | '6684'
 }
 
 export type JobStatus =

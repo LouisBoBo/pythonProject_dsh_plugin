@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { readBackendPortFromViteProxy, resolveBackendRoot } from './backendRestart.js'
+import { readBackendPort, resolveBackendRoot } from './backendRestart.js'
 import {
   assessBackend,
   collectRoutePaths,
@@ -177,7 +177,7 @@ function quotedApiPaths(workspace: string, rels: string[]): string[] {
   const re = /['"`](\/api\/[A-Za-z0-9_\-./{}]+)['"`]/g
   for (const raw of rels) {
     const rel = normalizeRel(raw)
-    if (!rel || !/\.(vue|js|ts|jsx|tsx|py)$/.test(rel)) continue
+    if (!rel || !/\.(vue|js|ts|jsx|tsx|py|cs)$/.test(rel)) continue
     const full = join(workspace, rel)
     if (!existsSync(full)) continue
     let text = ''
@@ -203,6 +203,35 @@ async function fetchStatus(url: string): Promise<number> {
   } catch {
     return 0
   }
+}
+
+/** 对本机运行中后端直接打本轮接口；404 通常是本机 Plugins 未加载含该接口的 DLL，不是「业务无数据」。 */
+export async function probeLiveApiStatuses(
+  port: number,
+  routePaths: string[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ path: string; status: number }[]> {
+  const out: { path: string; status: number }[] = []
+  for (const raw of (routePaths || []).slice(0, 6)) {
+    const path = String(raw || '').trim()
+    if (!path.startsWith('/')) continue
+    // 带 {id} 的模板跳过，避免误打
+    if (/[{}]/.test(path)) continue
+    const url = `http://127.0.0.1:${port}${path}`
+    let status = 0
+    try {
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(4000),
+      })
+      status = res.status
+    } catch {
+      status = 0
+    }
+    out.push({ path, status })
+  }
+  return out
 }
 
 function venvPython(backendRoot: string | null): string {
@@ -262,12 +291,36 @@ export function liveAuditScope(
  * 是否要用运行中 OpenAPI 核对「本轮接口」。
  * 只认权威范围：本轮同步了后端运行时文件。
  * 纯前端/演示数据轮次常在 mock 或 TODO 注释里写 `/api/...` 字面量，不得据此要求后端已挂载。
+ * 空数据排障轮次（forceEmptyDataProbe）即使未改后端也要探针口，避免把 404 当成无业务数据。
  */
 export function shouldCheckLiveOpenApi(
   scope: { backend: boolean },
   routePaths: string[] | null | undefined,
+  opts?: { forceEmptyDataProbe?: boolean },
 ): boolean {
-  return Boolean(scope?.backend && Array.isArray(routePaths) && routePaths.length > 0)
+  if (!Array.isArray(routePaths) || routePaths.length === 0) return false
+  if (opts?.forceEmptyDataProbe) return true
+  return Boolean(scope?.backend)
+}
+
+/** 用户在抱怨页面/报表空数据（写码与审计共用）。 */
+export function looksLikeEmptyDataComplaint(message: string): boolean {
+  const t = String(message || '').replace(/\s+/g, '')
+  return /(数据为空|没数据|暂无数据|无数据|报表空|界面空|页面空|列表空|表格空)/.test(t)
+}
+
+/** 从诉求正文抽出可探测的 /api 路径。 */
+export function apiPathsFromText(text: string): string[] {
+  const found: string[] = []
+  const re = /\/api\/[A-Za-z0-9_\-./{}]+/g
+  const raw = String(text || '')
+  let m: RegExpExecArray | null
+  while ((m = re.exec(raw))) {
+    let path = m[0] || ''
+    path = path.replace(/[)，,.;。]+$/g, '')
+    if (path && !found.includes(path)) found.push(path)
+  }
+  return found
 }
 
 /**
@@ -286,6 +339,7 @@ export async function probeLiveAudit(opts: {
   const checks: AuditCheck[] = []
 
   const scope = liveAuditScope(rels, workspace)
+  const emptyDataProbe = looksLikeEmptyDataComplaint(opts.requirement)
   const frontPort = scope.frontend ? readFrontendDevPort(workspace, rels) : null
   if (scope.frontend) {
     if (!frontPort) {
@@ -305,19 +359,27 @@ export async function probeLiveAudit(opts: {
     }
   }
 
-  const routePaths = pathsForThisRound(rels, [
+  const collected = [
     ...collectRoutePaths(workspace, rels),
     ...quotedApiPaths(workspace, rels),
-  ].filter((p, i, arr) => arr.indexOf(p) === i))
-  // 后端服务探测只跟「本轮是否改了后端」挂钩；不得因前端 mock 字面量去探/卡后端
-  const backPort = scope.backend ? readBackendPortFromViteProxy(workspace, rels) : null
+    ...apiPathsFromText(opts.requirement),
+  ].filter((p, i, arr) => arr.indexOf(p) === i)
+  // 空数据排障：诉求/文件里出现的 /api 都要能探，不能被「文件名对不上」滤掉
+  const routePaths = emptyDataProbe
+    ? collected
+    : pathsForThisRound(rels, collected)
+  // 后端服务探测：改了后端，或空数据排障需要打真实端口
+  const needBackendPort = scope.backend || (emptyDataProbe && routePaths.length > 0)
+  const backPort = needBackendPort ? readBackendPort(workspace, rels) : null
   let backendUp = false
-  if (scope.backend) {
+  if (scope.backend || (emptyDataProbe && routePaths.length > 0)) {
     if (!backPort) {
       checks.push({
         name: 'backend_service',
         ok: false,
-        detail: '本轮改了后端，但 Vite 代理里没有本机后台端口，不能确认后端服务',
+        detail: scope.backend
+          ? '本轮改了后端，但未能从 Vite 代理或 .ci-server-home/service.info.json 识别本机后台端口，不能确认后端服务'
+          : '空数据排障需要打接口，但未能从 Vite 代理或 .ci-server-home/service.info.json 识别本机后台端口',
       })
     } else {
       const assessed = await assessBackend(backPort, [])
@@ -330,33 +392,64 @@ export async function probeLiveAudit(opts: {
     }
   }
 
-  if (shouldCheckLiveOpenApi(scope, routePaths)) {
+  if (shouldCheckLiveOpenApi(scope, routePaths, { forceEmptyDataProbe: emptyDataProbe })) {
     if (!backPort) {
       // 认不到端口时不得谎称「文档没打开」；落盘/挂载另有磁盘审计，此处跳过运行中核对
       checks.push({
         name: 'requirement_api',
-        ok: true,
-        detail: '本轮改了后端且含接口路径，但未能从 Vite 代理识别后端端口，已跳过运行中接口文档核对',
+        ok: emptyDataProbe ? false : true,
+        detail: emptyDataProbe
+          ? '空数据排障未能识别后端端口，无法确认接口是 404 还是业务无数据'
+          : '本轮改了后端且含接口路径，但未能识别后端端口，已跳过运行中接口核对',
       })
     } else if (!backendUp) {
       checks.push({
         name: 'requirement_api',
         ok: false,
-        detail: `本轮改了后端且含接口路径，但后端 :${backPort} 文档没打开，不能确认接口已加载`,
+        detail: `本轮需核对接口，但后端 :${backPort} 未在听，不能确认接口已加载`,
       })
     } else {
       const settled = await openApiBodyWithRoutes(backPort, routePaths)
       const body = settled.body
       const missing = settled.missing
-      checks.push({
-        name: 'requirement_api',
-        ok: Boolean(body) && missing.length === 0,
-        detail: !body
-          ? '后端文档开了，但没有拿到 openapi，不能确认接口已加载'
-          : missing.length
+      // .NET 等常无 openapi：再直接打本轮路径；404 = 本机运行目录未加载新 DLL，禁止当成「无业务数据」
+      const httpHits = await probeLiveApiStatuses(backPort, routePaths)
+      const notFound = httpHits.filter((h) => h.status === 404)
+      if (notFound.length) {
+        checks.push({
+          name: 'requirement_api',
+          ok: false,
+          detail:
+            `本轮接口在本机后端返回 404：${notFound
+              .slice(0, 3)
+              .map((h) => h.path)
+              .join('、')}。常见原因是本机运行目录 Plugins 的 DLL 过旧或后端未重启加载；禁止当成业务无数据（本机联调，非上线发布）`,
+        })
+      } else if (body) {
+        checks.push({
+          name: 'requirement_api',
+          ok: missing.length === 0,
+          detail: missing.length
             ? `正在跑的文档里还没有本轮接口：${missing.slice(0, 4).join('、')}`
             : `运行中的接口文档含本轮接口 ${routePaths.slice(0, 4).join('、')}`,
-      })
+        })
+      } else if (httpHits.some((h) => h.status >= 200 && h.status < 500 && h.status !== 404)) {
+        checks.push({
+          name: 'requirement_api',
+          ok: true,
+          detail: `后端无 openapi，但本轮接口已有非 404 响应（如 ${httpHits
+            .filter((h) => h.status > 0)
+            .slice(0, 2)
+            .map((h) => `${h.path}→${h.status}`)
+            .join('、')}）`,
+        })
+      } else {
+        checks.push({
+          name: 'requirement_api',
+          ok: false,
+          detail: '后端在听，但未拿到 openapi，且本轮接口无可用响应，不能确认已加载',
+        })
+      }
     }
   } else if (routePaths.length && !scope.backend) {
     checks.push({

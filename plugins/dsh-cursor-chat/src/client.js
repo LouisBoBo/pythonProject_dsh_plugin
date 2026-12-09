@@ -2,7 +2,7 @@
  * DSH 客户端面：设置页「Cursor 对话写码」+ zr_cchat_begin / continue / wait 交互卡。
  * 挂官方插槽 settings.section / tool.call.toolview；不自造壳。
  * 立刻开工 → SSE 进度卡（无确认卡）；过程区不限高随聊天上滚。
- * BUILD_MARK: cc-0.3.45-scroll-restore
+ * BUILD_MARK: cc-0.3.115-deploy-agent-online
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-cursor-chat',

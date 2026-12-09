@@ -83,6 +83,24 @@ function opsLooksLikeTroubleshoot(t: string): boolean {
   if (/(服务|页面|网站|前端|后端|localhost|127\.0\.0\.1).{0,16}打不开/.test(t)) return true
   if (/打不开.{0,12}(服务|页面|网站|前端|后端)/.test(t)) return true
   if (/(自行|自己)验证/.test(t) && /(服务|页面|打不开|localhost|127\.0\.0\.1|https?:)/i.test(t)) return true
+  // 「查原因 / 为什么空」：先定位接口与运行包，不改业务源码（要修仍由 looksLikeCodeChange 拦）
+  if (isEmptyDataDiagnosisRequirement(t, { alreadyCompact: true })) return true
+  return false
+}
+
+/**
+ * 空数据/报表空的「查原因」口令（已可传 compact 串）。
+ * 裸「数据为空请修复」仍走写码；带检查/原因/为什么则走运维排障。
+ */
+export function isEmptyDataDiagnosisRequirement(
+  message: string,
+  opts?: { alreadyCompact?: boolean },
+): boolean {
+  const t = opts?.alreadyCompact ? String(message || '') : compact(message)
+  if (!t) return false
+  if (!/(数据为空|没数据|暂无数据|无数据|报表空|界面空|页面空|列表空|表格空)/.test(t)) return false
+  if (/(检查|查看|查一下|排查|定位|诊断|原因|怎么回事|为何|为什么)/.test(t)) return true
+  if (/为什么.{0,16}(空|没数据|无数据|为空)/.test(t)) return true
   return false
 }
 
@@ -391,9 +409,11 @@ function opsKindInstructions(
   }
   if (kind === 'troubleshoot') {
     return (
-      `本轮只排障定位，不修代码。按现象→证据→根因→下一步建议来写结论；证据优先来自项目日志、现有终端输出、配置与端口现状。\n` +
-      `若根因是依赖缺失，只说明该装什么，不要本轮擅自安装（除非用户本句明确要求安装）。若必须改代码才能修好，只写建议改什么，本轮不要改文件。\n` +
-      `不要为了验证去改端口、清日志、另起第二套服务，也不要在未确认前强行重启。\n`
+      `本轮以排障定位为主，按现象→证据→根因→处理/下一步来写结论；证据优先来自接口 HTTP 状态、项目日志、终端输出、配置与端口现状。\n` +
+      `【空数据/报表空】禁止直接当成业务库无数据：先 curl/Invoke-WebRequest 打页面依赖的 /api…，看是 404、500 还是 200+空数组。\n` +
+      `【本机接口 404】根因常是本机后端加载的插件 DLL 过旧：读工作区 \`.ci-server-home\` → 其下 Plugins；允许本机编译并把 DLL 拷入该目录，再重启本机后端复验（本机联调加载，不是上线发布，也不是改业务源码）。\n` +
+      `若根因是依赖缺失，只说明该装什么，不要本轮擅自安装（除非用户本句明确要求安装）。若必须改业务源码才能修好，只写建议改什么，本轮不要改业务源码。\n` +
+      `不要为了验证去改端口、清日志、另起第二套无关服务。\n`
     )
   }
   return (

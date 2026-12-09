@@ -5,6 +5,7 @@
 import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { clampAssistantText, mergeAssistantDelta } from '../assistantText.js'
+import { buildNoWriteForcePrompt } from '../emptyRun.js'
 import {
   clampText,
   inferShellToolOutcome,
@@ -18,12 +19,16 @@ import {
   toolResultPreview,
   toolSnippetFromArgs,
   toolTodoSnippetFromArgs,
+  transcriptMutatedProject,
   type TranscriptItem,
 } from '../transcript.js'
 import { appendSdkUsage, pickSdkUsage, sanitizeLedgerKey, type SdkTokenUsage } from '../usageLedger.js'
 import { cancelUserChoice, getPendingUserChoice, waitForUserChoice } from '../userChoice.js'
 import { patchJob } from '../jobs.js'
 import { terminalProblemHandlingInstructions } from '../workKind.js'
+
+/** 写码阶段：持续只读探索超过该时长仍无写盘 → 打断，避免空跑拖到数分钟 */
+export const CODE_EXPLORE_NO_WRITE_MS = 180_000
 
 export type CursorRunEvent = {
   type: 'assistant' | 'thinking' | 'tool_event' | 'status' | 'error' | 'user'
@@ -52,6 +57,10 @@ export type CursorRunResult = {
   mocked?: boolean
   /** 因长时间无 SSE 进展而主动收口（工具仍可能在跑） */
   idle_timed_out?: boolean
+  /** 写码阶段因「只读无写盘」已在同 Agent 内强制续跑过一轮 */
+  disk_write_forced?: boolean
+  /** 因只读探索过久被提前打断（将走空跑强制落盘） */
+  explore_no_write?: boolean
   /** SDK 本轮 token；没有就不写用量账 */
   usage?: SdkTokenUsage
 }
@@ -106,7 +115,8 @@ export function buildPrompt(opts: {
 }): string {
   const req = String(opts.requirement || '').trim()
   const parent = opts.parentSummary
-    ? `\n【上一轮摘要】\n${opts.parentSummary}\n请在现有改动上增量继续，勿重做已完成部分。\n`
+    ? `\n【上一轮摘要】\n${opts.parentSummary}\n` +
+      `上一轮已改文件可复用，但本轮诉求若仍有缺口必须继续改磁盘；禁止只核对后空跑收工。\n`
     : ''
   const imgHint =
     opts.imageSandboxRels && opts.imageSandboxRels.length
@@ -128,10 +138,17 @@ export function buildPrompt(opts: {
     imgHint +
     '【执行约束】\n' +
     `- cwd = 工作区根目录（真工程直改，对齐 Cursor IDE）：${opts.workspaceHint}\n` +
-    '- 只改此工作区内文件；不要写到工作区外。\n' +
-    '- 本轮是写码：像 Cursor IDE 一样先摸清再改，沿用仓库现有模式，最小必要改动。\n' +
-    '- 禁止启动/重启前后端、npm run dev/build、npx vite 或再起长驻进程，改完即收工。服务由落盘后的确认阶段处理。\n' +
-    '- 单纯的启动/重启前后端、跑测试、安装依赖、看日志、查环境、排障不走本写码轮，它们在真实项目终端里按 Cursor IDE 的方式执行。\n' +
+    '- 只改此工作区内业务文件；不要写到工作区外（唯一例外：本机后端/前端运行目录，见下条）。\n' +
+    '- 本轮是写码：像 Cursor IDE 一样先摸清再改，沿用仓库现有模式，最小必要改动；遇到问题要定位根因并推进到可验收，禁止只报现象。\n' +
+    '- 【防空跑】若根因是业务源码缺口：必须用 Write/StrReplace 等改出有效源码（vue/js/ts/py/cs 等）；禁止只读探索后写「已存在/无需修改」就收工。\n' +
+    '- 【防空跑】若工程里已有主体实现：打开路由/菜单/API 挂载/参数契约，把缺口补上；不要空跑结束。\n' +
+    '- 【防空跑】不要改 *.db 等本地库来凑变更；改动文件清单必须对应真实落盘路径。\n' +
+    '- 【空数据/页面异常】用户说「没数据/暂无数据/报表空」时：必须先查本机接口 HTTP 状态（Network 或 curl），禁止直接当成业务库无数据。\n' +
+    '- 【空数据/页面异常】若本机接口 404：常见是本机后端进程加载的插件 DLL 过旧/未含该 Controller；在本机编译后，把 DLL 拷到工作区 `.ci-server-home` 指向的本机运行目录 `Plugins\\`，重启本机后端再复验。这是本机联调加载，不是上线发布。\n' +
+    '- 【本机运行目录例外】允许把本工作区编译出的插件 DLL/前端产物拷到 `.ci-server-home` / `.ci-web-home` 指向的本机运行目录，供本机进程加载；禁止改除此之外的任意盘符路径。\n' +
+    '- 【交付】本轮若改了后端/插件且验收依赖新接口，或排障发现本机运行包未加载：允许本机编译、拷入运行目录、重启本机后端；禁止无目标地再起第二套同名服务或乱改端口。\n' +
+    '- 纯前端改动且不依赖新后端接口时：禁止顺手重启前后端或 npm run build；服务由落盘后的确认阶段处理。\n' +
+    '- 单纯的启动/重启前后端、跑测试、安装依赖、看日志、查环境（用户未要求改代码）不走本写码轮，它们在真实项目终端里按 Cursor IDE 的方式执行。\n' +
     '- 不要改 .env / 密钥 / 证书等敏感文件；不要删用户未明确要求删除的文件。\n' +
     terminalProblemHandlingInstructions() +
     '- 终稿第一行恰好是：## 说明方案\n' +
@@ -625,6 +642,11 @@ export async function runCursorLocal(opts: {
   phase?: 'code' | 'service' | 'ops'
   idleMs?: number
   absoluteMaxMs?: number
+  /**
+   * 写码阶段：若整轮没有任何写盘工具，同 Agent 再强制续跑一轮（默认 true）。
+   * 清单-only 等允许 0 diff 的轮次传 false。
+   */
+  forceDiskWrites?: boolean
 }): Promise<CursorRunResult> {
   const phase: 'code' | 'service' | 'ops' =
     opts.phase === 'service' || opts.phase === 'ops' ? opts.phase : 'code'
@@ -1060,10 +1082,13 @@ export async function runCursorLocal(opts: {
 
     // 无 SSE 进展才收口；工具仍 running 时延期，避免探索阶段误杀。
     // 绝对上限防永久挂死（宿主「深度搜索中」）。
+    // 写码另加：只读探索过久仍无写盘 → 提前打断，避免空跑拖到数分钟。
     const idleMs = opts.idleMs ?? 90_000
     const absoluteMaxMs = opts.absoluteMaxMs ?? 8 * 60_000
+    const allowForceDisk = phase === 'code' && opts.forceDiskWrites !== false
     const runStartedAt = Date.now()
     let idleTimedOut = false
+    let exploreNoWriteAbort = false
     let streamAborted = false
     let idleTimer: ReturnType<typeof setTimeout> | undefined
     // 同一次安装命令若超过该时长仍未结束：视为下载挂死，中断后由上层再试（不误伤写码 phase）
@@ -1088,6 +1113,26 @@ export async function runCursorLocal(opts: {
           const tip =
             `依赖安装已超过 ${Math.round(installStallMaxMs / 60000)} 分钟仍未结束，判定可能网络挂死，已中断当前安装。` +
             `原因：长时间无完成的 pip/npm 安装。下一步：只装启动所缺的最小包、换源，或 ask_user_choice 让用户选 venv / --user / 自行安装；不要空等或重复整包盲装。`
+          opts.onEvent({ type: 'status', message: tip })
+          bus.addStatus(tip)
+          void Promise.resolve()
+            .then(async () => {
+              if (run.supports('cancel')) await run.cancel()
+            })
+            .catch(() => {
+              /* ignore */
+            })
+          return
+        }
+        // 写码：工具一直在跑但始终不写盘 → 到点打断，交给空跑强制落盘续修
+        if (
+          allowForceDisk &&
+          !transcriptMutatedProject(bus.transcript) &&
+          elapsed >= CODE_EXPLORE_NO_WRITE_MS
+        ) {
+          idleTimedOut = true
+          exploreNoWriteAbort = true
+          const tip = `只读探索已超过 ${Math.round(CODE_EXPLORE_NO_WRITE_MS / 60000)} 分钟仍未改文件，已打断空跑并将强制落盘…`
           opts.onEvent({ type: 'status', message: tip })
           bus.addStatus(tip)
           void Promise.resolve()
@@ -1342,6 +1387,161 @@ export async function runCursorLocal(opts: {
       if (d) opts.onEvent({ type: 'assistant', message: d })
       bus.sealAssistant()
     }
+    // 写码防空跑：正常收口但全程无写盘工具 → 同 Agent 立刻强制落盘一轮（避免再空跑数分钟）
+    let diskWriteForced = false
+    if (
+      allowForceDisk &&
+      !opts.isCancel() &&
+      !exploreNoWriteAbort &&
+      !transcriptMutatedProject(bus.transcript)
+    ) {
+      diskWriteForced = true
+      const reqForForce = opts.prompt.includes('【用户诉求】')
+        ? opts.prompt
+            .split('【用户诉求】')
+            .pop()!
+            .replace(/<\/?USER_REQUEST>/g, '')
+            .trim()
+            .slice(0, 800)
+        : opts.prompt.slice(0, 800)
+      const forcePrompt = buildNoWriteForcePrompt(reqForForce)
+      const tip = '只读探索未改文件，强制落盘续跑…'
+      opts.onEvent({ type: 'status', message: tip })
+      bus.addStatus(tip)
+      try {
+        const forceRun = await agent.send(forcePrompt)
+        runId = String(forceRun.id || runId)
+        // 复用同一套空闲/流消费：重置计时后读完强制轮
+        idleTimedOut = false
+        streamAborted = false
+        const forceStartedAt = Date.now()
+        const forceBump = () => {
+          if (idleTimer) clearTimeout(idleTimer)
+          idleTimer = setTimeout(() => {
+            if (awaitingUserChoice) {
+              forceBump()
+              return
+            }
+            if (
+              transcriptHasRunningTools(bus.transcript) &&
+              Date.now() - forceStartedAt < absoluteMaxMs
+            ) {
+              forceBump()
+              return
+            }
+            idleTimedOut = true
+            void Promise.resolve()
+              .then(async () => {
+                if (forceRun.supports('cancel')) await forceRun.cancel()
+              })
+              .catch(() => {})
+          }, idleMs)
+        }
+        forceBump()
+        const forceCancelPoll = setInterval(() => {
+          if (opts.isCancel() || idleTimedOut) {
+            void Promise.resolve()
+              .then(async () => {
+                if (forceRun.supports('cancel')) await forceRun.cancel()
+              })
+              .catch(() => {})
+          }
+        }, 800)
+        try {
+          for await (const message of forceRun.stream()) {
+            forceBump()
+            if (opts.isCancel() || idleTimedOut) {
+              if (forceRun.supports('cancel')) await forceRun.cancel()
+              break
+            }
+            const { mtype, payload } = unwrapSdkMessage(message)
+            if (mtype === 'thinking') {
+              const th = extractThinking(payload)
+              if (th.text) emitFromBusThinking(bus.mergeThinking(th.text, th.duration))
+              continue
+            }
+            if (mtype === 'assistant' || mtype === 'message' || mtype === 'assistant_message') {
+              bus.sealThinking()
+              const chunk = extractAssistantText(payload)
+              if (chunk) {
+                const d = bus.mergeAssistant(chunk)
+                if (d) opts.onEvent({ type: 'assistant', message: d })
+              }
+              continue
+            }
+            if (mtype === 'tool_call' || mtype === 'toolCall' || mtype.includes('tool')) {
+              const meta = extractToolMeta(payload)
+              bus.upsertTool({
+                name: meta.name || mtype,
+                path: meta.path,
+                pattern: meta.pattern,
+                command: meta.command,
+                status: meta.status || 'running',
+                call_id: meta.call_id,
+                snippet: meta.snippet,
+              })
+              opts.onEvent({
+                type: 'tool_event',
+                name: meta.name || mtype,
+                path: meta.path,
+                pattern: meta.pattern,
+                command: meta.command,
+                tool_status: meta.status || 'running',
+                call_id: meta.call_id,
+                snippet: meta.snippet,
+                message: shortTool(meta.name || mtype),
+              })
+              continue
+            }
+            if (mtype === 'status') {
+              const st = String(payload.status || '')
+              const msg = String(payload.message || st || '')
+              if (sdkStreamAborted(st, msg)) streamAborted = true
+              if (msg) {
+                bus.addStatus(msg)
+                opts.onEvent({ type: 'status', message: msg })
+              }
+            }
+          }
+        } finally {
+          clearInterval(forceCancelPoll)
+          if (idleTimer) clearTimeout(idleTimer)
+        }
+        bus.sealThinking()
+        bus.sealAssistant()
+        try {
+          const forceWait = await forceRun.wait()
+          const u2 = recordUsage(forceWait)
+          if (u2) {
+            /* usage already appended */
+          }
+        } catch {
+          /* ignore */
+        }
+      } catch (forceErr) {
+        opts.onEvent({
+          type: 'error',
+          message: `强制落盘续跑失败：${String(forceErr).slice(0, 180)}`,
+        })
+      }
+    }
+
+    if (opts.isCancel() || (streamAborted && !idleTimedOut && !diskWriteForced)) {
+      await disposeAgent(agent)
+      return {
+        ok: false,
+        text: bus.assistant,
+        thinking: bus.thinking,
+        transcript: bus.transcript,
+        agent_id: agentId,
+        run_id: runId,
+        error: '已取消',
+        ...(exploreNoWriteAbort ? { explore_no_write: true } : {}),
+        ...(diskWriteForced ? { disk_write_forced: true } : {}),
+        ...(usage ? { usage } : {}),
+      }
+    }
+
     await disposeAgent(agent)
     return {
       ok: true,
@@ -1351,6 +1551,8 @@ export async function runCursorLocal(opts: {
       agent_id: agentId,
       run_id: runId,
       ...(idleTimedOut ? { idle_timed_out: true } : {}),
+      ...(exploreNoWriteAbort ? { explore_no_write: true } : {}),
+      ...(diskWriteForced ? { disk_write_forced: true } : {}),
       ...(usage ? { usage } : {}),
     }
   } catch (err) {

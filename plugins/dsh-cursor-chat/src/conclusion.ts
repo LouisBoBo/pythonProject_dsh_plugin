@@ -15,6 +15,7 @@ import {
   opsVerifyDefaults,
   parseOpsListenPorts,
 } from './workKind.js'
+import { diagnoseEmptyCodeRun } from './emptyRun.js'
 import type { CursorCodingJob } from './types.js'
 import { redactText } from './redact.js'
 import { buildVisitTableLines } from './visitTable.js'
@@ -198,7 +199,14 @@ function incompleteGuide(input: {
     advice.push('在本对话补充要改的页面/接口或附图，继续说具体现象即可续改')
   }
   if (names.has('requirement_api') || names.has('api_mount') || names.has('requirement_page')) {
-    advice.push('说明期望的页面路径或接口路径后继续；写码会按评估项再验一遍')
+    const apiDetail = input.hardFails.find((f) => f.name === 'requirement_api')?.detail || ''
+    if (/404/.test(apiDetail)) {
+      advice.push(
+        '本机接口 404：请本机编译后端插件，把 DLL 拷到 `.ci-server-home` 对应本机运行目录的 Plugins，重启本机后端后再查页面（联调加载，非上线）',
+      )
+    } else {
+      advice.push('说明期望的页面路径或接口路径后继续；写码会按评估项再验一遍')
+    }
   }
   if (input.serviceMiss || names.has('frontend_service') || names.has('backend_service')) {
     advice.push('确认本机前后端已启动，或在结论旁按提示重启后端后再验收')
@@ -919,40 +927,34 @@ export function formatChatConclusion(job: CursorCodingJob): string {
     return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
   }
 
-  // 空跑：无同步/无删除，且没有有效源码改动，却常有 Cursor 长文「改动/验收」——禁止当成已交付
+  // 空跑：无同步/无删除，且没有有效源码改动——必须写本轮原因 + 可执行对策，禁止只报「未交付」
   if (!delivered && (job.status === 'succeeded' || job.status === 'failed')) {
-    const onlyNoise =
-      (job.changed_files || []).length > 0 &&
-      (job.changed_files || []).every((p) => isLocalDbRel(p) || !String(p || '').trim())
+    const diagnosis = diagnoseEmptyCodeRun(job)
     const lines: string[] = []
     lines.push(`## 本轮结论`)
     lines.push(``)
     const mark = job.status === 'failed' ? '❌' : '⚠'
     lines.push(
-      `结果：${mark} 未向目标工程交付新代码` +
+      `结果：${mark} 未完成` +
         (job.status === 'failed' ? `（写码空跑已拦截）。` : `。`) +
-        (onlyNoise
-          ? `沙箱相对开工快照无有效源码 diff（仅有本地库等噪音）。`
-          : `沙箱相对开工快照无可同步变更，且无沙箱↔目标漂移可补。`),
+        `未向目标工程交付新代码。`,
     )
     lines.push(``)
+    lines.push(`原因：`)
+    lines.push(`• ${diagnosis.reason}`)
+    lines.push(``)
+    lines.push(`建议：`)
+    for (const a of diagnosis.advice) lines.push(`• ${a}`)
+    lines.push(``)
     lines.push(`改动：`)
-    lines.push(`• 本轮同步文件数：0（请勿把下方 Cursor 排查文案当成已落盘改动）`)
+    lines.push(`• 本轮同步文件数：0（请勿把过程文案当成已落盘改动）`)
     if (deferred.length) {
       lines.push(`• 另有范围外未处理 ${deferred.length} 个`)
     }
     lines.push(``)
-    lines.push(`说明：`)
-    lines.push(
-      `• 常见原因：目标工程里相关修复已存在（含未提交改动），拷进沙箱后 Cursor 只做了核对、没有再改文件。`,
-    )
-    lines.push(`• 也可能是只改了被跳过的本地库（如 \`*.db\`），平台故意不同步。`)
-    lines.push(`• Cursor 可能仍输出了「改动/验收」长文——那只是沙箱内核对说明，不是本轮落盘清单。`)
-    lines.push(``)
     lines.push(`请你验收：`)
-    lines.push(`1. 不要按「已改路由/菜单」去验本轮交付——本轮没有同步。`)
-    lines.push(`2. 若页面仍异常：直接续改，说明仍看到的 URL/截图；需要改后端时写明接口路径。`)
-    lines.push(`3. 若本机工作区其实已有未提交修复：先确认 Vite/后端是否加载的是当前工作区，再验。`)
+    lines.push(`1. 本轮没有同步，不要按过程里的「已改路由/菜单」去验交付。`)
+    lines.push(`2. 按上方「建议」续改或核对运行环境；把任务做完为止，不要停在空跑结论上。`)
     lines.push(``)
     lines.push(`如需微调或修 bug，直接说具体问题即可（小改续改，大改会先澄清）。`)
     return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'

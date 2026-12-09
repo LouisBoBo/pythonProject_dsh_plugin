@@ -379,10 +379,25 @@ export function pathLooksBackendRuntime(rel: string): boolean {
   return false
 }
 
-/** 相对路径落在画像后端根，或路径段兜底 */
+/** ASP.NET / CoreServer 插件源码：改 Controllers 等会影响运行中的插件进程。 */
+export function pathLooksDotnetPluginRuntime(rel: string): boolean {
+  const r = normRel(rel)
+  if (!r || !/\.cs$/i.test(r)) return false
+  if (/(^|\/)(obj|bin)(\/|$)/i.test(r)) return false
+  if (/(^|\/)(Tests?|UnitTests?|Spec)(\/|$)/i.test(r)) return false
+  if (/Controller\.cs$/i.test(r)) return true
+  if (/(^|\/)Controllers\//i.test(r)) return true
+  if (/(^|\/)06\.CoreServer\//i.test(r)) return true
+  if (/(^|\/)Plugins\/CI\.Server\.Plugins\./i.test(r)) return true
+  return false
+}
+
+/** 相对路径落在画像后端根，或路径段兜底（含 .NET 插件 Controllers）。 */
 export function isBackendRuntimeRel(rel: string, layout?: ProjectLayout | null): boolean {
   const r = normRel(rel)
-  if (!r || !/\.py$/i.test(r)) return false
+  if (!r) return false
+  if (pathLooksDotnetPluginRuntime(r)) return true
+  if (!/\.py$/i.test(r)) return false
   if (/(^|\/)tests?\//i.test(r)) return false
   if (/(^|\/)test_[^/]+\.py$/i.test(r)) return false
   if (/_test\.py$/i.test(r)) return false

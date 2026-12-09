@@ -82,6 +82,7 @@ export function buildAuditRepairPrompt(
   const lines = failures
     .map((f) => `- [${f.name}] ${String(f.detail || '').trim()}`)
     .filter((l) => l.length > 4)
+  const has404 = failures.some((f) => /404/.test(String(f.detail || '')))
   return (
     `交付审计未通过，请在沙箱内直接修好下列问题后收工（不要只改说明文案）。\n\n` +
     `【审计失败项】\n${lines.join('\n') || '-（无明细）'}\n\n` +
@@ -89,6 +90,9 @@ export function buildAuditRepairPrompt(
     `- 按失败项最小必要改动；分页超限就把 page_size 调到 ≤ 后端 le。\n` +
     `- 未挂载就把 router include 进挂载文件；缺页面就补 views 与路由/菜单接线。\n` +
     `- 库缺 ORM 列：在项目既有 db_migrate / 启动迁移里补 ALTER（或空表重建），禁止只改模型不改库。\n` +
+    (has404
+      ? `- 本机接口 404：禁止当成业务无数据；本机编译后端插件，将 DLL 拷到 \`.ci-server-home\` 指向的本机运行目录 Plugins，重启本机后端后再验（联调加载，非上线发布）。\n`
+      : '') +
     `- 终稿仍须含「## 说明方案」。\n\n` +
     `【原始诉求】\n${String(requirement || '').trim()}\n`
   )
