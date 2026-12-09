@@ -1,6 +1,6 @@
 /**
  * 任务上下文右侧栏：只读聚合写码 Job / Git 摘要 / ESC 状态；提交走 begin-ui → 对话确认卡。
- * BUILD_MARK: acontext-0.1.77-releases-newest
+ * BUILD_MARK: acontext-0.1.105-review-harden
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-agent-context',
@@ -2795,13 +2795,16 @@ window.__ModuleLoader__.load({
 
     function ensureDeskCss() {
       if (typeof document === 'undefined') return
-      ;['acx-desk-css', 'acx-desk-css-v2', 'acx-desk-css-v3', 'acx-desk-css-v4', 'acx-desk-css-v5', 'acx-desk-css-v6', 'acx-desk-css-v7', 'acx-desk-css-v8'].forEach(function (id) {
+      ;['acx-desk-css', 'acx-desk-css-v2', 'acx-desk-css-v3', 'acx-desk-css-v4', 'acx-desk-css-v5', 'acx-desk-css-v6', 'acx-desk-css-v7', 'acx-desk-css-v8', 'acx-desk-css-v9', 'acx-desk-css-v10', 'acx-desk-css-v11', 'acx-desk-css-v12', 'acx-desk-css-v13'].forEach(function (id) {
         var prev = document.getElementById(id)
         if (prev) prev.remove()
       })
-      if (document.getElementById('acx-desk-css-v9')) return
-      var style = document.createElement('style')
-      style.id = 'acx-desk-css-v9'
+      var style = document.getElementById('acx-desk-css-v14')
+      if (!style) {
+        style = document.createElement('style')
+        style.id = 'acx-desk-css-v14'
+        document.head.appendChild(style)
+      }
       style.textContent = [
         '.acx-desk{box-sizing:border-box;height:100%;overflow:auto;padding:0 28px 48px;color:#1f2328;font:inherit;background:#f6f7f9}',
         'body[data-ds-dark-theme] .acx-desk{color:#e8e8e8;background:#1a1a1a}',
@@ -2831,10 +2834,15 @@ window.__ModuleLoader__.load({
         '.acx-desk-cols .acx-c1{width:16%}',
         '.acx-desk-cols .acx-c2{width:16%}',
         '.acx-desk-cols .acx-c3{width:22%}',
-        '.acx-desk-cols .acx-c5{width:88px}',
+        '.acx-desk-cols .acx-c-op{width:72px}',
+        /* 操作列须容下「部署中/确认部署」+ 转圈；过窄会被卡片 overflow 裁切 */
+        '.acx-desk-cols .acx-c5{width:112px}',
         '.acx-desk-cols th:last-child,.acx-desk-cols td:last-child{text-align:right}',
         '.acx-desk-cols td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-        '.acx-desk-cols td:last-child{overflow:visible}',
+        /* 操作列禁止裁切按钮；右侧略收 padding 给按钮留宽 */
+        '.acx-desk-cols td.acx-desk-actions,.acx-desk-cols td:last-child{overflow:visible;text-overflow:clip;padding-left:8px;padding-right:12px}',
+        /* 结果列允许换行全文，其它列保持与可部署列表相同的固定对齐 */
+        '.acx-desk-cols td.acx-desk-result{overflow:visible;text-overflow:clip;white-space:normal;word-break:break-word;padding-left:16px;padding-right:16px}',
         '.acx-desk-table th{text-align:left;font-weight:500;color:#6e7781;background:#f6f8fa;padding:8px 16px;border-bottom:1px solid rgba(31,35,40,.06)}',
         'body[data-ds-dark-theme] .acx-desk-table th{background:#2c2c2e;color:#a1a1aa;border-bottom-color:rgba(255,255,255,.08)}',
         '.acx-desk-table td{padding:9px 16px;border-bottom:1px solid rgba(31,35,40,.05);vertical-align:middle}',
@@ -2843,16 +2851,72 @@ window.__ModuleLoader__.load({
         '.acx-desk-table tbody tr:hover td{background:rgba(24,95,165,.04)}',
         'body[data-ds-dark-theme] .acx-desk-table tbody tr:hover td{background:rgba(255,255,255,.04)}',
         '.acx-desk-empty{padding:14px 16px;color:#6e7781;font-size:13px}',
+        '.acx-desk-target-box{padding:14px 16px 12px;border-bottom:1px solid rgba(31,35,40,.06);background:linear-gradient(180deg,rgba(24,95,165,.04),transparent 72%)}',
+        'body[data-ds-dark-theme] .acx-desk-target-box{border-bottom-color:rgba(255,255,255,.08);background:linear-gradient(180deg,rgba(121,184,255,.06),transparent 72%)}',
+        '.acx-desk-target-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}',
+        '.acx-desk-target-title{font-size:13px;font-weight:600;color:#1f2328;letter-spacing:.01em}',
+        'body[data-ds-dark-theme] .acx-desk-target-title{color:#e4e4e7}',
+        '.acx-desk-target-agent{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#6e7781}',
+        '.acx-desk-target-agent::before{content:"";width:7px;height:7px;border-radius:50%;background:#d0d7de;flex:0 0 auto}',
+        '.acx-desk-target-agent.is-on{color:#1a7f37}',
+        '.acx-desk-target-agent.is-on::before{background:#1a7f37;box-shadow:0 0 0 3px rgba(26,127,55,.16)}',
+        '.acx-desk-target-agent.is-off{color:#cf222e}',
+        '.acx-desk-target-agent.is-off::before{background:#cf222e;box-shadow:0 0 0 3px rgba(207,34,46,.14)}',
+        '.acx-desk-cond-list{display:flex;flex-direction:column;gap:4px;margin:0 0 10px;padding:8px 10px;border:1px solid rgba(31,35,40,.08);border-radius:10px;background:rgba(255,255,255,.72)}',
+        'body[data-ds-dark-theme] .acx-desk-cond-list{background:rgba(28,28,30,.7);border-color:rgba(255,255,255,.1)}',
+        '.acx-desk-cond-row{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.4}',
+        '.acx-desk-cond-mark{flex:0 0 auto;min-width:16px;font-weight:700}',
+        '.acx-desk-cond-mark.is-ok{color:#1a7f37}',
+        '.acx-desk-cond-mark.is-no{color:#9a6700}',
+        '.acx-desk-cond-title{font-weight:600;color:#1f2328}',
+        'body[data-ds-dark-theme] .acx-desk-cond-title{color:#f4f4f5}',
+        '.acx-desk-cond-detail{color:#6e7781;margin-left:4px}',
+        'body[data-ds-dark-theme] .acx-desk-cond-detail{color:#a1a1aa}',
+        '.acx-desk-target-note{margin:0 0 8px;color:#6e7781;font-size:12px;line-height:1.4}',
+        'body[data-ds-dark-theme] .acx-desk-target-note{color:#a1a1aa}',
+        '.acx-desk-target-cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 6px}',
+        '@media (max-width:720px){.acx-desk-target-cards{grid-template-columns:1fr}}',
+        '.acx-desk-target-card{display:flex;flex-direction:column;gap:6px;padding:8px 12px;border:1px solid rgba(31,35,40,.1);border-radius:10px;background:#fff;box-shadow:0 1px 0 rgba(31,35,40,.04)}',
+        'body[data-ds-dark-theme] .acx-desk-target-card{background:#2c2c2e;border-color:rgba(255,255,255,.1);box-shadow:none}',
+        '.acx-desk-target-card.is-ready{border-color:rgba(26,127,55,.28);background:linear-gradient(180deg,rgba(26,127,55,.05),#fff 70%)}',
+        'body[data-ds-dark-theme] .acx-desk-target-card.is-ready{background:linear-gradient(180deg,rgba(26,127,55,.12),#2c2c2e 70%);border-color:rgba(63,185,80,.35)}',
+        '.acx-desk-target-card.is-miss{border-color:rgba(154,103,0,.28);background:linear-gradient(180deg,rgba(154,103,0,.05),#fff 70%)}',
+        'body[data-ds-dark-theme] .acx-desk-target-card.is-miss{background:linear-gradient(180deg,rgba(210,153,34,.1),#2c2c2e 70%);border-color:rgba(210,153,34,.35)}',
+        '.acx-desk-target-card-top{display:flex;align-items:center;gap:6px;min-height:22px}',
+        '.acx-desk-target-pill{flex:0 0 auto;min-width:36px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid transparent;line-height:1.4}',
+        '.acx-desk-target-pill.is-ready{color:#1a7f37;background:rgba(26,127,55,.1);border-color:rgba(26,127,55,.22)}',
+        '.acx-desk-target-pill.is-miss{color:#9a6700;background:rgba(154,103,0,.1);border-color:rgba(154,103,0,.22)}',
+        '.acx-desk-target-card-title{font-size:12px;font-weight:600;color:#1f2328}',
+        'body[data-ds-dark-theme] .acx-desk-target-card-title{color:#f4f4f5}',
+        '.acx-desk-target-card-status{margin-left:auto;font-size:12px;font-weight:600}',
+        '.acx-desk-target-card-status.is-ready{color:#1a7f37}',
+        '.acx-desk-target-card-status.is-miss{color:#9a6700}',
+        '.acx-desk-target-detail{color:#6e7781;font-size:12px;line-height:1.35}',
+        'body[data-ds-dark-theme] .acx-desk-target-detail{color:#a1a1aa}',
+        '.acx-desk-target-actions{display:flex;align-items:center;gap:6px}',
+        '.acx-desk-target-input{box-sizing:border-box;flex:1;min-width:0;height:26px;padding:0 8px;border:1px solid #d0d7de;border-radius:7px;background:#fff;color:#1f2328;font:inherit;font-size:12px}',
+        '.acx-desk-target-input:focus{outline:none;border-color:#185fa5;box-shadow:0 0 0 3px rgba(24,95,165,.15)}',
+        'body[data-ds-dark-theme] .acx-desk-target-input{background:#1c1c1e;border-color:rgba(255,255,255,.14);color:#f4f4f5}',
+        '.acx-desk-target-hint{margin:0;color:#6e7781;font-size:12px;line-height:1.4}',
+        'body[data-ds-dark-theme] .acx-desk-target-hint{color:#a1a1aa}',
         '.acx-desk-loading{margin:0 0 12px;color:#6e7781;font-size:13px}',
         '.acx-desk-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}',
         '@media (max-width:860px){.acx-desk-grid{grid-template-columns:1fr}}',
-        '.acx-desk-row-btn{box-sizing:border-box;min-width:52px;height:28px;padding:0 10px;border:1px solid #185fa5;border-radius:8px;background:#185fa5;color:#fff;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}',
+        '.acx-desk-row-btn{box-sizing:border-box;min-width:52px;max-width:100%;height:28px;padding:0 8px;border:1px solid #185fa5;border-radius:8px;background:#185fa5;color:#fff;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px;vertical-align:middle}',
         '.acx-desk-row-btn:hover{background:#134e86}',
-        '.acx-desk-row-btn:disabled,.acx-desk-row-btn.is-busy{opacity:.72;cursor:default}',
-        '.acx-desk-row-btn:disabled:hover,.acx-desk-row-btn.is-busy:hover{background:#185fa5}',
+        '.acx-desk-row-btn:disabled{opacity:.72;cursor:default}',
+        '.acx-desk-row-btn:disabled:hover{background:#185fa5}',
+        /* 部署中：禁止加宽 min-width（旧版 86px 会顶破操作列） */
+        '.acx-desk-row-btn.is-busy{min-width:0;width:auto;max-width:100%;padding:0 6px;gap:3px;cursor:wait;opacity:1}',
+        '.acx-desk-row-btn.is-busy:hover{background:#185fa5}',
+        /* 转圈用 ::before，不依赖 React 子节点，避免数组 children 不渲染 */
+        '.acx-desk-row-btn.is-busy::before{content:"";box-sizing:border-box;width:10px;height:10px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;flex:0 0 auto;animation:acx-desk-spin .65s linear infinite}',
         '.acx-desk-row-btn.is-confirm{background:#9a6700;border-color:#9a6700}',
         '.acx-desk-row-btn.is-quiet{background:#fff;color:#185fa5}',
         'body[data-ds-dark-theme] .acx-desk-row-btn.is-quiet{background:#2c2c2e;color:#79b8ff}',
+        '.acx-desk-row-btn.is-quiet.is-busy::before{border-color:rgba(24,95,165,.28);border-top-color:#185fa5}',
+        'body[data-ds-dark-theme] .acx-desk-row-btn.is-quiet.is-busy::before{border-color:rgba(121,184,255,.28);border-top-color:#79b8ff}',
+        '@keyframes acx-desk-spin{to{transform:rotate(360deg)}}',
         '.acx-desk-reason{display:block;margin-top:4px;color:#9a6700;font-size:12px}',
         '.acx-desk-env-switch{margin-left:auto;display:inline-flex;align-items:center;gap:8px;color:#6e7781;font-size:12px}',
         '.acx-desk-env-switch .is-current{color:#1f2328;font-weight:600}',
@@ -2864,8 +2928,15 @@ window.__ModuleLoader__.load({
         '.acx-desk-switch.is-on .acx-desk-switch-knob{left:20px}',
         '.acx-desk-picked td{background:rgba(24,95,165,.08)}',
         'body[data-ds-dark-theme] .acx-desk-picked td{background:rgba(88,166,255,.14)}',
+        '.acx-desk-pager{display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:10px 16px;border-top:1px solid rgba(31,35,40,.06);color:#6e7781;font-size:12px}',
+        'body[data-ds-dark-theme] .acx-desk-pager{border-top-color:rgba(255,255,255,.08);color:#a1a1aa}',
+        '.acx-desk-pager-btn{min-width:52px;height:26px;padding:0 10px;border:1px solid #d0d7de;border-radius:8px;background:#fff;color:#185fa5;font:inherit;font-size:12px;cursor:pointer}',
+        '.acx-desk-pager-btn:hover{background:#f6f8fa}',
+        '.acx-desk-pager-btn:disabled{opacity:.45;cursor:default;color:#6e7781}',
+        'body[data-ds-dark-theme] .acx-desk-pager-btn{background:#2c2c2e;border-color:rgba(255,255,255,.12);color:#79b8ff}',
+        'body[data-ds-dark-theme] .acx-desk-pager-btn:hover{background:#3a3a3c}',
+        'body[data-ds-dark-theme] .acx-desk-pager-btn:disabled{color:#a1a1aa}',
       ].join('')
-      document.head.appendChild(style)
     }
 
     function closeProjectDesk() {
@@ -2875,14 +2946,29 @@ window.__ModuleLoader__.load({
     }
 
     function deskTable(headers, rows, paired) {
-      return h('table', { className: paired ? 'acx-desk-table acx-desk-cols' : 'acx-desk-table' },
-        paired ? h('colgroup', null,
-          h('col', { className: 'acx-c1' }),
-          h('col', { className: 'acx-c2' }),
-          h('col', { className: 'acx-c3' }),
-          h('col', { className: 'acx-c4' }),
-          h('col', { className: 'acx-c5' }),
-        ) : null,
+      var tableClass = paired ? 'acx-desk-table acx-desk-cols' : 'acx-desk-table'
+      var colgroup = null
+      if (paired) {
+        // 与可部署列表共用 c1–c3 / c5；发布记录多一列操作者时插在结果后、操作前
+        colgroup = headers.length >= 6
+          ? h('colgroup', null,
+              h('col', { className: 'acx-c1' }),
+              h('col', { className: 'acx-c2' }),
+              h('col', { className: 'acx-c3' }),
+              h('col', { className: 'acx-c4' }),
+              h('col', { className: 'acx-c-op' }),
+              h('col', { className: 'acx-c5' }),
+            )
+          : h('colgroup', null,
+              h('col', { className: 'acx-c1' }),
+              h('col', { className: 'acx-c2' }),
+              h('col', { className: 'acx-c3' }),
+              h('col', { className: 'acx-c4' }),
+              h('col', { className: 'acx-c5' }),
+            )
+      }
+      return h('table', { className: tableClass },
+        colgroup,
         h('thead', null, h('tr', null, headers.map(function (header) { return h('th', { key: header }, header) }))),
         h('tbody', null, rows),
       )
@@ -2899,6 +2985,7 @@ window.__ModuleLoader__.load({
     }
 
     function ProjectDeskPanel() {
+      ensureDeskCss()
       var workspace = useDeskWorkspace()
       var state = useState({ loading: false, view: null, error: '' })
       var viewState = state[0]
@@ -2909,16 +2996,41 @@ window.__ModuleLoader__.load({
       var busyState = useState({})
       var deployingMap = busyState[0]
       var setDeployingMap = busyState[1]
+      var rollbackBusyState = useState({})
+      var rollingBackMap = rollbackBusyState[0]
+      var setRollingBackMap = rollbackBusyState[1]
+      var rollbackConfirmState = useState('')
+      var rollbackConfirmId = rollbackConfirmState[0]
+      var setRollbackConfirmId = rollbackConfirmState[1]
       var envPick = useState(false)
       var production = envPick[0]
       var setProduction = envPick[1]
       var confirmState = useState('')
       var confirmKey = confirmState[0]
       var setConfirmKey = confirmState[1]
+      var releasePageState = useState(0)
+      var releasePage = releasePageState[0]
+      var setReleasePage = releasePageState[1]
+      var targetsState = useState({ loading: false, probe: null })
+      var targetsView = targetsState[0]
+      var setTargetsView = targetsState[1]
+      var ensureBusyState = useState('')
+      var ensureBusyEnd = ensureBusyState[0]
+      var setEnsureBusyEnd = ensureBusyState[1]
+      var pathDraftState = useState({})
+      var pathDraft = pathDraftState[0]
+      var setPathDraft = pathDraftState[1]
+      var serverOkState = useState(false)
+      var serverDeployedOk = serverOkState[0]
+      var setServerDeployedOk = serverOkState[1]
       useEffect(function () { setProduction(false) }, [workspace])
+      useEffect(function () { setReleasePage(0) }, [workspace])
+      useEffect(function () { setServerDeployedOk(false) }, [workspace])
+      // 注意：不得用历史「已部署」Server 记录解锁 Web；只认本页本次成功的 Server 部署。
       useEffect(function () {
         if (!workspace) {
           setViewState({ loading: false, view: null, error: '' })
+          setTargetsView({ loading: false, probe: null })
           return undefined
         }
         var cancelled = false
@@ -2931,18 +3043,132 @@ window.__ModuleLoader__.load({
           .catch(function () {
             if (!cancelled) setViewState({ loading: false, view: null, error: '项目管理页面暂时打不开' })
           })
+        setTargetsView(function (cur) {
+          return { loading: true, probe: cur && cur.probe ? cur.probe : null }
+        })
+        function applyTargetsProbe(body) {
+          if (cancelled) return
+          setTargetsView({ loading: false, probe: body })
+          var nextDraft = {}
+          var rows = body && Array.isArray(body.rows) ? body.rows : []
+          for (var i = 0; i < rows.length; i++) {
+            var row = rows[i]
+            if (!row || !row.end) continue
+            nextDraft[row.end] = String(row.suggested_path || '')
+          }
+          setPathDraft(nextDraft)
+        }
+        function loadTargetsProbe(attempt) {
+          fetch(DESK_API + '/deploy-targets?workspace=' + encodeURIComponent(workspace))
+            .then(function (res) { return res.json() })
+            .then(function (body) {
+              if (cancelled) return
+              // 仅对「读失败 / 代理离线 / 暂时读不到」重试；真实「待添加」不重试，避免空转
+              var flaky =
+                !body ||
+                body.ok === false ||
+                body.agent_online !== true ||
+                (Array.isArray(body.rows) &&
+                  body.rows.length > 0 &&
+                  body.rows.every(function (r) { return r && r.label === '暂时读不到' }))
+              if (flaky && attempt < 4) {
+                setTimeout(function () {
+                  if (!cancelled) loadTargetsProbe(attempt + 1)
+                }, 2000)
+                return
+              }
+              applyTargetsProbe(body)
+            })
+            .catch(function () {
+              if (cancelled) return
+              if (attempt < 4) {
+                setTimeout(function () {
+                  if (!cancelled) loadTargetsProbe(attempt + 1)
+                }, 2000)
+                return
+              }
+              setTargetsView(function (cur) {
+                if (cur && cur.probe && cur.probe.ok === true) {
+                  return {
+                    loading: false,
+                    probe: Object.assign({}, cur.probe, {
+                      hint: (cur.probe.hint ? cur.probe.hint + '；' : '') + '刚才刷新失败，仍显示上一份条件（可再点部署或稍候重开本页）',
+                    }),
+                  }
+                }
+                return {
+                  loading: false,
+                  probe: {
+                    ok: false,
+                    agent_online: false,
+                    rows: [],
+                    conditions: [],
+                    ready_for: { Server: false, Web: false },
+                    standard_note: '本机只订一套后端落点、一套前端落点。项目放在何处都行，都按这套标准部署。',
+                    can_ensure_web: false,
+                    can_ensure_server: false,
+                    hint: '部署目标暂时读不到（后端刚部署时服务常短重启，请稍候再试）',
+                  },
+                }
+              })
+            })
+        }
+        loadTargetsProbe(0)
         return function () { cancelled = true }
       }, [workspace, reload])
       var view = viewState.view
       var notice = useState('')
       var deployNotice = notice[0]
       var setDeployNotice = notice[1]
+      var targetsProbe = targetsView.probe
+      var targetRows = targetsProbe && Array.isArray(targetsProbe.rows) ? targetsProbe.rows : []
+      function addDeployTarget(end) {
+        if (!workspace || ensureBusyEnd) return
+        var row = null
+        for (var i = 0; i < targetRows.length; i++) {
+          if (targetRows[i] && targetRows[i].end === end) {
+            row = targetRows[i]
+            break
+          }
+        }
+        var pathValue = String((pathDraft && pathDraft[end]) || (row && row.suggested_path) || '').trim()
+        if (!pathValue) {
+          setDeployNotice(end === 'Server' ? '请先填写本机服务所在文件夹' : '请先填写本机网页目录')
+          return
+        }
+        setEnsureBusyEnd(end)
+        fetch(DESK_API + '/ensure-deploy-target', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workspace: workspace,
+            end: end,
+            path: pathValue,
+          }),
+        })
+          .then(function (res) { return res.json() })
+          .then(function (body) {
+            setDeployNotice((body && (body.reason || body.result)) || '操作结果未知')
+            setReload(function (n) { return n + 1 })
+          })
+          .catch(function () {
+            setDeployNotice('操作失败：连不上项目管理页')
+          })
+          .then(function () { setEnsureBusyEnd('') })
+      }
       var basics = view && Array.isArray(view.basics) ? view.basics : []
       var portraitRows = view && Array.isArray(view.portrait_rows) ? view.portrait_rows : []
       var environments = view && Array.isArray(view.environments) ? view.environments : []
       var databases = view && Array.isArray(view.databases) ? view.databases : []
       var deployable = view && Array.isArray(view.deployable) ? view.deployable : []
       var releases = view && Array.isArray(view.releases) ? view.releases : []
+      var RELEASE_PAGE_SIZE = 10
+      var releasePageCount = Math.max(1, Math.ceil((releases.length || 0) / RELEASE_PAGE_SIZE))
+      var releasePageSafe = Math.min(Math.max(0, releasePage), releasePageCount - 1)
+      var releasePageRows = releases.slice(
+        releasePageSafe * RELEASE_PAGE_SIZE,
+        releasePageSafe * RELEASE_PAGE_SIZE + RELEASE_PAGE_SIZE,
+      )
       var formal = production && environments.some(function (item) { return item.name === '正式' })
       return h('div', { className: 'acx-desk' },
         h('div', { className: 'acx-desk-bar' },
@@ -2989,11 +3215,12 @@ window.__ModuleLoader__.load({
         ) : null,
         view ? h('div', { className: 'acx-desk-grid' },
           deskCard('环境', environments.length
-            ? deskTable(['环境', '服务器'], environments.map(function (row) {
+            ? deskTable(['环境', '服务器', '项目端口'], environments.map(function (row) {
                 var picked = (production && environments.some(function (item) { return item.name === '正式' }) ? '正式' : '开发')
                 return h('tr', { key: row.name, className: row.name === picked ? 'acx-desk-picked' : '' },
                   h('td', null, row.name),
                   h('td', null, row.server),
+                  h('td', null, row.project_port || '未配置'),
                 )
               }))
             : h('div', { className: 'acx-desk-empty' }, '还没有登记环境'),
@@ -3019,39 +3246,161 @@ window.__ModuleLoader__.load({
             })(),
           ),
           deskCard('数据库', databases.length
-            ? deskTable(['名称', '类型', '库名'], databases.map(function (row) {
-                return h('tr', { key: row.name }, h('td', null, row.name), h('td', null, row.kind), h('td', null, row.database))
+            ? deskTable(['环境', '类型', '连接地址', '库名'], databases.map(function (row) {
+                return h('tr', { key: row.name },
+                  h('td', null, row.name),
+                  h('td', null, row.kind),
+                  h('td', null, row.host || '未标明地址'),
+                  h('td', null, row.database),
+                )
               }))
             : h('div', { className: 'acx-desk-empty' }, '还没有登记数据库')),
         ) : null,
-        view ? deskCard('本次可部署', deployable.length
-          ? h('div', null,
+        view ? deskCard('本次可部署', h('div', null,
+              h('div', { className: 'acx-desk-target-box' },
+                h('div', { className: 'acx-desk-target-head' },
+                  h('span', { className: 'acx-desk-target-title' }, '部署标准（本机一套）'),
+                  targetsView.loading
+                    ? h('span', { className: 'acx-desk-target-agent' }, '正在读取…')
+                    : h('span', {
+                        className: 'acx-desk-target-agent ' + (targetsProbe && targetsProbe.agent_online ? 'is-on' : 'is-off'),
+                      }, targetsProbe && targetsProbe.agent_online ? '本机部署服务在线' : '本机部署服务离线'),
+                ),
+                targetsProbe && targetsProbe.standard_note
+                  ? h('p', { className: 'acx-desk-target-note' }, targetsProbe.standard_note)
+                  : h('p', { className: 'acx-desk-target-note' }, '本机只订一套后端/前端落点。项目放哪都行，都按这套标准部署。'),
+                (function () {
+                  var conds = targetsProbe && Array.isArray(targetsProbe.conditions) ? targetsProbe.conditions : []
+                  if (!conds.length && targetsView.loading) return null
+                  if (!conds.length) return null
+                  return h('div', { className: 'acx-desk-cond-list' }, conds.map(function (c) {
+                    var ok = c && c.ok === true
+                    return h('div', { key: String(c.id || c.title || ''), className: 'acx-desk-cond-row' },
+                      h('span', { className: 'acx-desk-cond-mark ' + (ok ? 'is-ok' : 'is-no') }, ok ? '✓' : '○'),
+                      h('div', null,
+                        h('span', { className: 'acx-desk-cond-title' }, c.title || ''),
+                        c.detail ? h('span', { className: 'acx-desk-cond-detail' }, ' · ' + c.detail) : null,
+                      ),
+                    )
+                  }))
+                })(),
+                targetRows.length
+                  ? h('div', { className: 'acx-desk-target-cards' }, targetRows.map(function (row) {
+                      var endKey = String(row.end || '')
+                      var ready = row.ready === true
+                      var busy = ensureBusyEnd === endKey
+                      var canAct = row.can_edit === true || row.can_add === true
+                      var btnLabel = ready ? (busy ? '修改中' : '修改目标') : (busy ? '添加中' : '添加目标')
+                      return h('div', {
+                        key: endKey + ':' + String(row.target_name || row.label || ''),
+                        className: 'acx-desk-target-card ' + (ready ? 'is-ready' : 'is-miss'),
+                      },
+                        h('div', { className: 'acx-desk-target-card-top' },
+                          h('span', { className: 'acx-desk-target-pill ' + (ready ? 'is-ready' : 'is-miss') }, row.title || endKey),
+                          h('span', { className: 'acx-desk-target-card-title' }, endKey === 'Server' ? '后端程序' : '前端网页'),
+                          h('span', { className: 'acx-desk-target-card-status ' + (ready ? 'is-ready' : 'is-miss') }, row.label || (ready ? '已就绪' : '待添加')),
+                        ),
+                        h('div', { className: 'acx-desk-target-detail' }, row.detail || ''),
+                        canAct
+                          ? h('div', { className: 'acx-desk-target-actions' },
+                              h('input', {
+                                type: 'text',
+                                className: 'acx-desk-target-input',
+                                placeholder: endKey === 'Server' ? '本机服务文件夹，如桌面\\6684' : '本机网页目录，如 CIWeb\\subapp',
+                                value: String((pathDraft && pathDraft[endKey]) || ''),
+                                onChange: function (ev) {
+                                  var value = ev && ev.target ? String(ev.target.value || '') : ''
+                                  setPathDraft(function (cur) {
+                                    var next = {}
+                                    if (cur) {
+                                      for (var k in cur) {
+                                        if (Object.prototype.hasOwnProperty.call(cur, k)) next[k] = cur[k]
+                                      }
+                                    }
+                                    next[endKey] = value
+                                    return next
+                                  })
+                                },
+                              }),
+                              h('button', {
+                                type: 'button',
+                                className: 'acx-desk-row-btn' + (ready ? ' is-quiet' : '') + (busy ? ' is-busy' : ''),
+                                disabled: busy || !!ensureBusyEnd,
+                                onClick: function () { addDeployTarget(endKey) },
+                              }, btnLabel),
+                            )
+                          : null,
+                      )
+                    }))
+                  : (!targetsView.loading
+                    ? h('p', { className: 'acx-desk-target-hint' }, (targetsProbe && targetsProbe.hint) || '部署目标暂时读不到')
+                    : null),
+                targetsProbe && targetsProbe.hint
+                  ? h('p', { className: 'acx-desk-target-hint' }, targetsProbe.hint)
+                  : null,
+              ),
               deployNotice ? h('div', { className: 'acx-desk-empty' }, deployNotice) : null,
-              deskTable(['端', '插件', '产物', '改动', '操作'], deployable.map(function (row) {
+              (function () {
+                var hasServer = deployable.some(function (r) { return r && r.end === 'Server' })
+                var hasFront = deployable.some(function (r) { return r && (r.end === 'Web' || r.end === 'App') })
+                if (!hasServer || !hasFront) return null
+                return h('div', { className: 'acx-desk-empty' },
+                  '发版顺序：本次含后端时须先部署 Server 成功，再部署 Web（已拦截）。')
+              })(),
+              deployable.length
+                ? deskTable(['端', '改动', '产物', '插件', '操作'], deployable.map(function (row) {
                 var packKey = String(row.end || '') + ':' + String(row.name || '')
                 var rowBusy = deployingMap[packKey] === true
-                var btnLabel = rowBusy ? '打包中' : (formal && confirmKey === packKey ? '确认打包' : '打包')
+                var readyMap = targetsProbe && targetsProbe.ready_for ? targetsProbe.ready_for : null
+                var serverPending = deployable.some(function (r) { return r && r.end === 'Server' })
+                var needServerFirst = row.end === 'Web' && serverPending && !serverDeployedOk
+                var endReady = row.end === 'App'
+                  ? true
+                  : targetsView.loading
+                    ? false
+                    : row.end === 'Server'
+                      ? Boolean(readyMap && readyMap.Server === true)
+                      : row.end === 'Web'
+                        ? Boolean(readyMap && readyMap.Web === true) && !needServerFirst
+                        : true
+                var btnLabel = rowBusy
+                  ? '部署中'
+                  : needServerFirst
+                    ? '先部署后端'
+                    : !endReady
+                      ? '条件未齐'
+                      : (formal && confirmKey === packKey ? '确认部署' : '部署')
                 return h('tr', { key: packKey },
                   h('td', null, row.end),
-                  h('td', null, row.name),
-                  h('td', null, row.artifact),
                   h('td', null, String(row.file_count || 0) + ' 个文件'),
-                  h('td', null,
+                  h('td', null, row.artifact),
+                  h('td', null, row.name),
+                  h('td', { className: 'acx-desk-actions' },
                     h('button', {
                       // busy 变化时强制重挂，避免文案残留到其它行
-                      key: packKey + (rowBusy ? ':busy' : ':idle'),
+                      key: packKey + (rowBusy ? ':busy' : ':idle') + (endReady ? ':go' : ':block'),
                       type: 'button',
                       'data-pack-key': packKey,
                       'data-pack-busy': rowBusy ? '1' : '0',
                       className: 'acx-desk-row-btn'
                         + (rowBusy ? ' is-busy' : '')
-                        + (formal && confirmKey === packKey ? ' is-confirm' : ''),
-                      disabled: rowBusy,
+                        + (formal && confirmKey === packKey ? ' is-confirm' : '')
+                        + (!endReady && !rowBusy ? ' is-quiet' : ''),
+                      disabled: rowBusy || !endReady,
+                      'aria-busy': rowBusy ? 'true' : 'false',
                       onClick: function () {
                         if (deployingMap[packKey] === true) return
+                        if (needServerFirst) {
+                          setDeployNotice('本次含后端改动：请先部署 Server 并成功后，再部署 Web')
+                          return
+                        }
+                        if (!endReady) {
+                          setDeployNotice((targetsProbe && targetsProbe.hint) || '部署条件未齐，请先完成上方标准条件')
+                          return
+                        }
                         if (formal && confirmKey !== packKey) {
                           setConfirmKey(packKey)
-                          setDeployNotice('将为正式环境打包，不会上传到服务器。再点一次确认。')
+                          setDeployNotice('将为正式环境部署。上传未接通时仍只打包到本机，不会覆盖服务器。再点一次确认。')
                           return
                         }
                         setConfirmKey('')
@@ -3081,11 +3430,19 @@ window.__ModuleLoader__.load({
                         })
                           .then(function (res) { return res.json() })
                           .then(function (body) {
-                            setDeployNotice(
-                              (body && (body.reason || body.result)) ||
-                                '对话写码未响应：请确认已启用「对话写码」并完全退出客户端再开',
-                            )
-                            setReload(function (n) { return n + 1 })
+                            var resultText = (body && (body.reason || body.result)) ||
+                              '对话写码未响应：请确认已启用「对话写码」并完全退出客户端再开'
+                            setDeployNotice(resultText)
+                            if (row.end === 'Server' && body && body.result === '已部署') {
+                              setServerDeployedOk(true)
+                              // 后端部署常触发本机 Sys.Deploy 短重启；稍后再刷条件，避免立刻判离线/条件未齐
+                              setDeployNotice(resultText + '（正在等待本机部署服务恢复…）')
+                              setTimeout(function () {
+                                setReload(function (n) { return n + 1 })
+                              }, 4000)
+                            } else {
+                              setReload(function (n) { return n + 1 })
+                            }
                           })
                           .catch(function () {
                             setDeployNotice('对话写码未响应：请确认已启用「对话写码」并完全退出客户端再开')
@@ -3108,37 +3465,128 @@ window.__ModuleLoader__.load({
                   ),
                 )
               }), true)
-            )
-          : h('div', { className: 'acx-desk-empty' }, '这次还没有改到可部署的插件')) : null,
+                : h('div', { className: 'acx-desk-empty' }, '这次还没有改到可部署的插件'),
+            )) : null,
         view ? deskCard('发布记录', releases.length
-          ? deskTable(['时间', '环境', '插件', '结果', '操作'], releases.map(function (item, index) {
-              return h('tr', { key: item.release_id || String(index) },
-                h('td', null, item.at || '未记时间'),
-                h('td', null, item.target || '未记录'),
-                h('td', null, item.plugin || '未记录'),
-                h('td', null, item.result || '已记录'),
-                h('td', null, item.can_open ? h('button', {
-                  type: 'button',
-                  className: 'acx-desk-row-btn is-quiet',
-                  onClick: function () {
-                    fetch(DESK_API + '/open', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        workspace: workspace,
-                        release_id: item.release_id || '',
-                        cursor_chat_base: cursorBase(),
-                      }),
-                    })
-                      .then(function (res) { return res.json() })
-                      .then(function (body) {
-                        setDeployNotice(body && body.result === '已打开' ? '已打开' : '安装包暂时打不开')
+          ? h('div', null,
+              deskTable(['时间', '环境', '插件', '结果', '操作者', '操作'], releasePageRows.map(function (item, index) {
+                var rid = String(item.release_id || '')
+                var rowRolling = rid && rollingBackMap[rid] === true
+                var actions = []
+                if (item.can_open) {
+                  actions.push(h('button', {
+                    key: 'open',
+                    type: 'button',
+                    className: 'acx-desk-row-btn is-quiet',
+                    onClick: function () {
+                      fetch(DESK_API + '/open', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          workspace: workspace,
+                          release_id: rid,
+                          cursor_chat_base: cursorBase(),
+                        }),
                       })
-                      .catch(function () { setDeployNotice('安装包暂时打不开') })
-                  },
-                }, '打开') : null),
-              )
-            }), true)
+                        .then(function (res) { return res.json() })
+                        .then(function (body) {
+                          setDeployNotice(body && body.result === '已打开' ? '已打开' : '安装包暂时打不开')
+                        })
+                        .catch(function () { setDeployNotice('安装包暂时打不开') })
+                    },
+                  }, '打开'))
+                }
+                if (item.can_rollback && rid) {
+                  var rollbackArmed = rollbackConfirmId === rid
+                var rollbackLabel = rowRolling ? '回退中' : (rollbackArmed ? '确认回退' : '回退')
+                  actions.push(h('button', {
+                    key: 'rollback' + (rowRolling ? ':busy' : ':idle'),
+                    type: 'button',
+                    className: 'acx-desk-row-btn is-quiet'
+                      + (rowRolling ? ' is-busy' : '')
+                      + (rollbackArmed ? ' is-confirm' : ''),
+                    disabled: rowRolling,
+                    'aria-busy': rowRolling ? 'true' : 'false',
+                    onClick: function () {
+                      if (rollingBackMap[rid] === true) return
+                      var confirmSchema = item.target === '正式' || rollbackConfirmId === rid
+                      if (item.target === '正式' && rollbackConfirmId !== rid) {
+                        setRollbackConfirmId(rid)
+                        setDeployNotice('将把 ' + (item.plugin || '该插件') + ' 在正式环境恢复为上一版，当前线上版本会被替换。再点一次确认。')
+                        return
+                      }
+                      setRollbackConfirmId('')
+                      setRollingBackMap(function (cur) {
+                        var next = {}
+                        if (cur) {
+                          for (var k in cur) {
+                            if (Object.prototype.hasOwnProperty.call(cur, k) && cur[k] === true) next[k] = true
+                          }
+                        }
+                        next[rid] = true
+                        return next
+                      })
+                      setDeployNotice('')
+                      fetch(DESK_API + '/rollback', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          workspace: workspace,
+                          release_id: rid,
+                          cursor_chat_base: cursorBase(),
+                          schema_confirm: confirmSchema,
+                        }),
+                      })
+                        .then(function (res) { return res.json() })
+                        .then(function (body) {
+                          if (body && body.reason === '删除表或字段需要再次确认') setRollbackConfirmId(rid)
+                          setDeployNotice((body && (body.reason || body.result)) || '不能回退')
+                          setReload(function (n) { return n + 1 })
+                        })
+                        .catch(function () { setDeployNotice('回退失败') })
+                        .then(function () {
+                          setRollingBackMap(function (cur) {
+                            var next = {}
+                            if (cur) {
+                              for (var k in cur) {
+                                if (Object.prototype.hasOwnProperty.call(cur, k) && k !== rid && cur[k] === true) {
+                                  next[k] = true
+                                }
+                              }
+                            }
+                            return next
+                          })
+                        })
+                    },
+                  }, rollbackLabel))
+                }
+                return h('tr', { key: rid || String(releasePageSafe * RELEASE_PAGE_SIZE + index) },
+                  h('td', null, item.at || '未记时间'),
+                  h('td', null, item.target || '未记录'),
+                  h('td', null, item.plugin || '未记录'),
+                  h('td', { className: 'acx-desk-result' }, item.result || '已记录'),
+                  h('td', null, item.operator || '—'),
+                  h('td', { className: 'acx-desk-actions' }, actions.length ? actions : null),
+                )
+              }), true),
+              releases.length > RELEASE_PAGE_SIZE
+                ? h('div', { className: 'acx-desk-pager' },
+                    h('button', {
+                      type: 'button',
+                      className: 'acx-desk-pager-btn',
+                      disabled: releasePageSafe <= 0,
+                      onClick: function () { setReleasePage(Math.max(0, releasePageSafe - 1)) },
+                    }, '上一页'),
+                    h('span', null, '第 ' + (releasePageSafe + 1) + ' / ' + releasePageCount + ' 页'),
+                    h('button', {
+                      type: 'button',
+                      className: 'acx-desk-pager-btn',
+                      disabled: releasePageSafe >= releasePageCount - 1,
+                      onClick: function () { setReleasePage(Math.min(releasePageCount - 1, releasePageSafe + 1)) },
+                    }, '下一页'),
+                  )
+                : null,
+            )
           : h('div', { className: 'acx-desk-empty' }, '还没有发布记录')) : null,
       )
     }

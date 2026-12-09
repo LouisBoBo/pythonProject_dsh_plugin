@@ -98,9 +98,9 @@ function renderDoc(portrait: Portrait, facts: PortraitDocFacts): string {
   const webPlugins = portrait.web.plugins
   const appPlugins = portrait.app.plugins
   const envRows = facts.environments.map((row) => `
-      <tr><td>${esc(row.name)}</td><td>${esc(row.server)}</td></tr>`).join('')
+      <tr><td>${esc(row.name)}</td><td>${esc(row.server)}</td><td>${esc(row.project_port || '未配置')}</td></tr>`).join('')
   const dbRows = facts.databases.map((row) => `
-      <tr><td>${esc(row.name)}</td><td>${esc(row.kind)}</td><td>${esc(row.database)}</td></tr>`).join('')
+      <tr><td>${esc(row.name)}</td><td>${esc(row.kind)}</td><td>${esc(row.host || '未标明地址')}</td><td>${esc(row.database)}</td></tr>`).join('')
   const serverList = listOrNone(serverPlugins.map((p) => `${esc(p.assembly)}（产物 ${esc(p.artifact)}）`))
   const webList = listOrNone(webPlugins.map((p) => `${esc(p.subapp)}（页面目录，路径 ${esc(p.public_path || `/subapp/${p.subapp}/`)}）`))
   const appList = listOrNone(appPlugins.map((p) => `${esc(p.name)}（安装包 ${esc(p.zip)}，版本类型 ${esc(p.version_type)}）`))
@@ -295,14 +295,14 @@ footer{border-top:1px solid #e3e8ee;padding-top:16px;margin-top:40px;font-size:1
 
 <section id="s4">
   <h2><span class="num">环境</span>环境与数据库</h2>
-  <p class="desc">这里只展示名称和服务器地址，方便对照开发 / 正式。连接串、口令不会写进这份说明。</p>
+  <p class="desc">开发：服务器=本机 Web 入口。正式/测试：服务器=配置中心。项目端口一律为本机后端 Port（各环境相同）。连接串、口令不会写进这份说明。</p>
   <h3>环境</h3>
   ${envRows
-    ? `<table><thead><tr><th>环境</th><th>服务器</th></tr></thead><tbody>${envRows}</tbody></table>`
+    ? `<table><thead><tr><th>环境</th><th>服务器</th><th>项目端口</th></tr></thead><tbody>${envRows}</tbody></table>`
     : '<p class="desc">还没有从项目配置里读到环境。</p>'}
   <h3>数据库</h3>
   ${dbRows
-    ? `<table><thead><tr><th>名称</th><th>类型</th><th>库名</th></tr></thead><tbody>${dbRows}</tbody></table>`
+    ? `<table><thead><tr><th>环境</th><th>类型</th><th>连接地址</th><th>库名</th></tr></thead><tbody>${dbRows}</tbody></table>`
     : '<p class="desc">还没有从项目配置里读到数据库。</p>'}
 </section>
 

@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PortraitError } from './types.js'
 import { ensurePortrait, formatPortrait, onPortraitReady, readPortrait } from './portrait.js'
-import { openPackagedRelease, projectDeskView, submitProjectDeploy } from './deskView.js'
+import {
+  DEPLOY_PERMISSION_POLICY,
+  openPackagedRelease,
+  projectDeskView,
+  submitProjectDeploy,
+  submitProjectRollback,
+} from './deskView.js'
+import { resolveActiveOperator } from './operator.js'
 import {
   attachPortraitDocLifecycle,
   portraitDocHtml,
@@ -208,7 +215,11 @@ function testDeskView(): void {
     junya(root)
     write(
       join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.Development.json'),
-      '{ "AgileConfig": { "env": "DEV", "secret": "do-not-show", "nodes": "http://10.0.0.8:5001,http://user:pass@10.0.0.9:5001" } }',
+      '{ "AgileConfig": { "env": "DEV", "secret": "do-not-show", "nodes": "http://10.0.0.8:5001,http://user:pass@10.0.0.9:5001" }, "DBS": [{ "ConnId": "MainDB", "DBType": 1, "Enabled": true, "Connection": "Server=secret-host;Database=CIMOM_TEST;Password=secret-db" }] }',
+    )
+    write(
+      join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.Production.json'),
+      '{ "AgileConfig": { "nodes": "http://10.2.2.2:5001" }, "DBS": [{ "ConnId": "MainDB", "DBType": 1, "Enabled": true, "Connection": "Server=prod-host;Database=CIMOM;Password=secret-db" }] }',
     )
     write(
       join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.json'),
@@ -229,8 +240,24 @@ function testDeskView(): void {
     assert(view.portrait_rows.length === 3, 'portrait has three ends')
     assert(view.portrait_rows[0]!.plugins === '1 个插件', 'portrait counts plugins')
     assert(view.basics.some((row) => row.label === '架构' && row.value === '三端插件'), 'basic architecture')
-    assert(view.environments[0]!.name === '开发' && view.environments[0]!.server === '10.0.0.8:5001、10.0.0.9:5001', 'env server')
-    assert(view.databases[0]!.database === 'CIMOM' && view.databases[0]!.kind === 'SQL Server', 'database name')
+    assert(view.environments[0]!.name === '开发', 'dev env present')
+    assert(view.environments[0]!.project_port === '', 'no project port without .ci-server-home')
+    assert(view.environments[0]!.server === '未标明本机入口', 'dev uses local entry, not config center')
+    assert(view.databases[0]!.name === '开发' && view.databases[0]!.database === 'CIMOM_TEST', 'dev database')
+    assert(view.databases[0]!.host === 'secret-host', 'dev db host without secrets')
+    assert(view.databases.some((row) => row.name === '正式' && row.database === 'CIMOM' && row.host === 'prod-host'), 'prod database')
+    assert(view.databases.every((row) => row.kind === 'SQL Server'), 'db kinds')
+    assert(!JSON.stringify(view.databases).includes('secret-db'), 'db view hides password')
+    const hostDir = mkdtempSync(join(tmpdir(), 'desk-host-'))
+    mkdirSync(join(hostDir, 'Config'), { recursive: true })
+    writeFileSync(join(hostDir, 'Config', 'service.info.json'), '{ "Port": "6684" }\n', 'utf8')
+    writeFileSync(join(root, '30.Web', 'Plugins', 'CI.Web.Plugins.UD.JYDZ', '.ci-server-home'), `${hostDir}\n`, 'utf8')
+    const withPort = projectDeskView(root, { dataRoot })
+    assert(withPort.environments[0]!.project_port === '6684', 'dev project port from .ci-server-home')
+    const prod = withPort.environments.find((row) => row.name === '正式')
+    assert(prod && prod.project_port === '6684', 'prod shares the same project port')
+    assert(prod!.server === '10.2.2.2:5001', 'prod server from config')
+    rmSync(hostDir, { recursive: true, force: true })
     assert(view.deployable.length === 1 && view.deployable[0]!.name === 'CI.Server.Plugins.UD.JYDZ', 'only changed plugin')
     assert(view.lanes[0]!.plugins[0]!.name === 'CI.Server.Plugins.UD.JYDZ', 'server name')
     assert(view.lanes[1]!.plugins[0]!.name === 'JYDZ', 'web subapp')
@@ -239,7 +266,8 @@ function testDeskView(): void {
     const packed = JSON.stringify(view)
     assert(!packed.includes(root), 'desk hides workspace path')
     assert(!packed.includes('dotnet') && !packed.includes('npm'), 'desk hides commands')
-    assert(!packed.includes('secret-db') && !packed.includes('secret-host') && !packed.includes('do-not-show') && !packed.includes('user:pass'), 'desk hides secrets')
+    assert(!packed.includes('secret-db') && !packed.includes('do-not-show') && !packed.includes('user:pass'), 'desk hides credentials')
+    assert(packed.includes('secret-host') && packed.includes('prod-host'), 'desk shows db hosts')
     const id = view.project_id
     mkdirSync(join(projectDir, id), { recursive: true })
     writeFileSync(
@@ -251,6 +279,7 @@ function testDeskView(): void {
     assert(again.releases[0]!.result === '已部署', 'success label')
     assert(again.releases[0]!.at === '12月3日 10:00', 'release time is local')
     assert(!again.releases[0]!.at.includes('T') && !again.releases[0]!.can_open, 'old row is not a package to open')
+    assert(again.releases[0]!.can_rollback === false, 'ok:true without snapshot cannot rollback')
     assert(!JSON.stringify(again).includes('secret-log'), 'release log stays out')
     const plain = mkdtempSync(join(tmpdir(), 'desk-view-plain-'))
     try {
@@ -463,7 +492,11 @@ function testPortraitDoc(): void {
     junya(root)
     write(
       join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.Development.json'),
-      '{ "AgileConfig": { "nodes": "http://10.1.1.1:5001", "secret": "do-not-show" } }',
+      '{ "AgileConfig": { "nodes": "http://10.1.1.1:5001", "secret": "do-not-show" }, "DBS": [{ "ConnId": "MainDB", "DBType": 1, "Enabled": true, "Connection": "Server=secret-host;Database=CIMOM_TEST;Password=secret-db" }] }',
+    )
+    write(
+      join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.Production.json'),
+      '{ "AgileConfig": { "nodes": "http://10.1.1.1:5001", "secret": "do-not-show" }, "DBS": [{ "ConnId": "MainDB", "DBType": 1, "Enabled": true, "Connection": "Server=prod-host;Database=CIMOM;Password=secret-db" }] }',
     )
     write(
       join(root, '06.CoreServer', 'Release Assemblies', 'Config', 'appsettings.json'),
@@ -480,8 +513,9 @@ function testPortraitDoc(): void {
     assert(html!.includes('CI.Server.Plugins.UD.JYDZ') && html!.includes('UDTEST'), 'doc lists plugins')
     assert(html!.includes('先上 Server') || html!.includes('先 Server'), 'doc states order')
     assert(html!.includes('已打包，尚未上传'), 'doc explains local package')
-    assert(html!.includes('10.1.1.1:5001') && html!.includes('CIMOM'), 'doc shows safe env facts')
-    assert(!html!.includes('secret-db') && !html!.includes('secret-host') && !html!.includes('do-not-show'), 'doc hides secrets')
+    assert(html!.includes('10.1.1.1:5001') && html!.includes('CIMOM_TEST') && html!.includes('CIMOM'), 'doc shows safe env facts')
+    assert(html!.includes('secret-host') && html!.includes('prod-host'), 'doc shows db hosts')
+    assert(!html!.includes('secret-db') && !html!.includes('do-not-show'), 'doc hides secrets')
     assert(!html!.includes(root.replace(/\\/g, '/')) && !html!.includes('dotnet build'), 'doc hides path and build command')
     assert(readFileSync(file, 'utf8').includes('项目画像与打包部署说明'), 'ledger file matches the page')
     const view = projectDeskView(root, { dataRoot })
@@ -534,7 +568,7 @@ function testSessionBoundFiles(): void {
       mine.deployable.length === 1 && mine.deployable[0]!.name === 'UDTEST',
       'session keeps its own files even when another session is newer',
     )
-    assert(mine.deployable[0]!.reason.includes('可交给对话写码打包'), 'deployable reason matches pack capability')
+    assert(mine.deployable[0]!.reason.includes('可交给对话写码打包'), 'deployable reason still explains pack/deploy')
     const missed = projectDeskView(root, { dataRoot, sessionId: 'sess-missing', jobsDir })
     assert(missed.deployable.length === 0, 'unknown session does not fall back to other sessions')
     const any = projectDeskView(root, { dataRoot, jobsDir })
@@ -549,7 +583,207 @@ function testSessionBoundFiles(): void {
   }
 }
 
+async function testDeployPromoteAndRollback(): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), 'desk-rollback-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-rollback-data-'))
+  try {
+    junya(root)
+    const changedFiles = ['40.APP/Plugins/UDTEST/src/pages/index.js']
+    const snap = 'snap_' + 'aa'.repeat(8)
+    const deployed = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      now: new Date('2026-12-07T01:00:00.000Z'),
+      operator: '验收员A',
+      handoff: () => ({ ok: true, status: 'packaged', result: '已打包' }),
+      uploadDeploy: () => ({
+        ok: true,
+        status: 'succeeded',
+        result: '已部署',
+        snapshot_id: snap,
+        can_rollback: true,
+      }),
+    })
+    assert(deployed.ok === true && deployed.result === '已部署', 'upload with snapshot promotes to deployed')
+    const view = projectDeskView(root, { dataRoot, changedFiles })
+    assert(view.releases[0]!.result === '已部署' && view.releases[0]!.can_rollback === true, 'current deploy can rollback')
+    assert(view.releases[0]!.operator === '验收员A', 'deploy row keeps operator')
+    const olderSnap = 'snap_' + 'bb'.repeat(8)
+    writeFileSync(
+      join(dataRoot, 'projects', view.project_id, 'releases.jsonl'),
+      readFileSync(join(dataRoot, 'projects', view.project_id, 'releases.jsonl'), 'utf8') +
+        JSON.stringify({
+          release_id: 'rel_' + 'cc'.repeat(8),
+          at: '2026-12-06T01:00:00.000Z',
+          ok: true,
+          status: 'succeeded',
+          result: '已部署',
+          target: '开发',
+          end: 'App',
+          name: 'UDTEST',
+          snapshot_id: olderSnap,
+          can_rollback: true,
+        }) +
+        '\n',
+    )
+    const ranked = projectDeskView(root, { dataRoot, changedFiles })
+    const rollbackRows = ranked.releases.filter((row) => row.can_rollback)
+    assert(rollbackRows.length === 1, 'only one rollback button per plugin key')
+    assert(rollbackRows[0]!.release_id === view.releases[0]!.release_id, 'newest deploy keeps the button')
+    const fake = await submitProjectRollback(root, 'rel_' + 'cc'.repeat(8), { dataRoot })
+    assert(fake.result === '不能回退', 'older deploy row cannot rollback')
+    const rolled = await submitProjectRollback(root, view.releases[0]!.release_id, {
+      dataRoot,
+      now: new Date('2026-12-07T02:00:00.000Z'),
+      operator: '验收员B',
+      rollback: () => ({ ok: true, status: 'rolled_back', result: '已撤回' }),
+    })
+    assert(rolled.ok === true && rolled.reason === '已撤回至上一版', 'rollback appends success')
+    const after = projectDeskView(root, { dataRoot, changedFiles })
+    assert(after.releases[0]!.result === '已撤回至上一版', 'rollback row is newest')
+    assert(after.releases[0]!.operator === '验收员B', 'rollback row keeps operator')
+    const legacy = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      operator: '',
+      handoff: () => ({ ok: true, status: 'packaged', result: '已打包' }),
+    })
+    assert(legacy.result === '已打包', 'legacy row packaged')
+    const filled = projectDeskView(root, { dataRoot, changedFiles, operatorFill: '何波' })
+    const legacyRow = filled.releases.find((row) => row.result === '已打包，尚未上传' && row.operator === '何波')
+    assert(legacyRow, 'empty operator backfilled with display name')
+    assert(
+      filled.releases.some((row) => row.operator === '验收员A'),
+      'existing operator is not overwritten',
+    )
+    assert(
+      after.releases.some((row) => row.result === '已部署' && row.release_id === view.releases[0]!.release_id),
+      'original deploy row stays',
+    )
+    assert(!after.releases.some((row) => row.can_rollback), 'no rollback after withdraw')
+    const noSnap = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      handoff: () => ({ ok: true, status: 'packaged', result: '已打包' }),
+      uploadDeploy: () => ({ ok: true, status: 'succeeded', result: '已部署', can_rollback: true }),
+    })
+    assert(noSnap.result !== '已部署', 'deploy without snapshot_id is refused')
+    const soft = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      handoff: () => ({ ok: true, status: 'packaged', result: '已打包' }),
+      uploadDeploy: () => ({ ok: false, status: 'failed', result: '部署失败', reason: '上传接口未接通' }),
+    })
+    assert(soft.result === '已打包' && soft.reason === '已打包，尚未上传', 'unconfigured upload keeps packaged')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+  }
+}
+
+function testOperatorFromDesktopSession(): void {
+  const home = mkdtempSync(join(tmpdir(), 'desk-op-home-'))
+  try {
+    const loginDir = join(home, 'AppData', 'Roaming', '@deepseek-ai', 'dsh-desktop', 'local-login')
+    mkdirSync(loginDir, { recursive: true })
+    writeFileSync(
+      join(loginDir, 'session.json'),
+      JSON.stringify({
+        username: 'HB',
+        displayName: '何波',
+        expiresAt: Date.now() + 60_000,
+      }),
+      'utf8',
+    )
+    const name = resolveActiveOperator({ APPDATA: join(home, 'AppData', 'Roaming') } as NodeJS.ProcessEnv, home)
+    assert(name === '何波', `operator should be display name, got ${name}`)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+}
+
+async function testSchemaSentences(): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), 'desk-schema-'))
+  const dataRoot = mkdtempSync(join(tmpdir(), 'desk-schema-data-'))
+  try {
+    junya(root)
+    const changedFiles = ['40.APP/Plugins/UDTEST/src/pages/index.js']
+    const failed = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      operator: '验收员A',
+      handoff: () => ({ ok: true, status: 'packaged', result: '已打包' }),
+      uploadDeploy: () => ({
+        ok: false,
+        status: 'failed',
+        result: '部署失败',
+        reason: '数据库结构未完成',
+        schema_status: '结构失败',
+      }),
+    })
+    assert(failed.reason === '部署失败：数据库结构未完成', 'schema failure uses the fixed sentence')
+    const failedView = projectDeskView(root, { dataRoot, changedFiles })
+    assert(failedView.releases[0]!.result === '部署失败：数据库结构未完成', 'schema failure stays on the record')
+    const snap = 'snap_' + 'd1'.repeat(8)
+    const synced = await submitProjectDeploy(root, {
+      dataRoot,
+      changedFiles,
+      end: 'App',
+      name: 'UDTEST',
+      operator: '验收员A',
+      handoff: () => ({ ok: true, status: 'packaged', result: '已打包' }),
+      uploadDeploy: () => ({
+        ok: true,
+        status: 'succeeded',
+        result: '已部署',
+        snapshot_id: snap,
+        can_rollback: true,
+        schema_status: '已同步',
+        database: 'CIMOM_TEST',
+        schema_scripts: ['V20261207_1430__accept.sql'],
+        schema_can_rollback: true,
+      }),
+    })
+    assert(synced.reason === '已部署，数据库已同步', 'synced deploy sentence')
+    const view = projectDeskView(root, { dataRoot, changedFiles })
+    assert(view.releases[0]!.result === '已部署，数据库已同步', 'record shows schema synced')
+    const ledger = readFileSync(join(dataRoot, 'projects', view.project_id, 'releases.jsonl'), 'utf8')
+    assert(ledger.includes('CIMOM_TEST') && !ledger.includes('Password') && !ledger.includes('Server='), 'ledger keeps the database name only')
+    const confirm = await submitProjectRollback(root, view.releases[0]!.release_id, {
+      dataRoot,
+      operator: '验收员A',
+      rollback: () => ({ ok: false, status: 'failed', result: '不能回退', reason: '删除表或字段需要再次确认' }),
+    })
+    assert(confirm.reason === '删除表或字段需要再次确认', 'drop confirm is returned to the page')
+    const still = projectDeskView(root, { dataRoot, changedFiles })
+    assert(still.releases[0]!.result === '已部署，数据库已同步', 'confirm does not write a rollback row')
+    const rolled = await submitProjectRollback(root, view.releases[0]!.release_id, {
+      dataRoot,
+      operator: '验收员B',
+      rollback: () => ({ ok: true, status: 'rolled_back', result: '已撤回', schema_status: '结构已回退' }),
+    })
+    assert(rolled.reason === '已撤回，数据库已回退', 'schema rollback sentence')
+    const after = projectDeskView(root, { dataRoot, changedFiles })
+    assert(after.releases[0]!.result === '已撤回，数据库已回退', 'rollback record includes schema')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(dataRoot, { recursive: true, force: true })
+  }
+}
+
 async function main(): Promise<void> {
+  assert(DEPLOY_PERMISSION_POLICY === 'unrestricted', 'P1 keeps deploy/rollback unrestricted')
+  testOperatorFromDesktopSession()
   testJunyaPortrait()
   testPartialAndNone()
   testRefreshKeepsReleases()
@@ -559,6 +793,8 @@ async function main(): Promise<void> {
   testSessionBoundFiles()
   await testDeployHandoff()
   await testDeployTarget()
+  await testDeployPromoteAndRollback()
+  await testSchemaSentences()
   testPortraitDoc()
   console.log('[agent-context project desk] ok')
 }

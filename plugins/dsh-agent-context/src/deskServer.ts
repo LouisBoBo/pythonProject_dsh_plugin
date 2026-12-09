@@ -1,5 +1,11 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { openPackagedRelease, projectDeskView, submitProjectDeploy } from './threeEnd/deskView.js'
+import {
+  openPackagedRelease,
+  projectDeskView,
+  submitProjectDeploy,
+  submitProjectRollback,
+} from './threeEnd/deskView.js'
+import { ensureDeployTarget, probeDeployTargets } from './threeEnd/deployTargets.js'
 import { portraitDocHtml, portraitDocMeta } from './threeEnd/portraitDoc.js'
 
 /** 只服务项目管理页。不占用写码端口 18791，也不注册对话工具。 */
@@ -126,6 +132,28 @@ export function startProjectDeskServer(): void {
       send(res, 200, { ok: reply.ok, result: reply.result, reason: reply.reason }, req)
       return
     }
+    if (method === 'POST' && path === '/api/project-desk/rollback') {
+      let text = ''
+      try {
+        text = await readBody(req)
+      } catch {
+        if (!res.headersSent) send(res, 200, { ok: false, result: '不能回退', reason: '不能回退' }, req)
+        return
+      }
+      let parsed: Record<string, unknown> = {}
+      try {
+        parsed = (text ? JSON.parse(text) : {}) as Record<string, unknown>
+      } catch {
+        send(res, 200, { ok: false, result: '不能回退', reason: '不能回退' }, req)
+        return
+      }
+      const reply = await submitProjectRollback(String(parsed.workspace || ''), String(parsed.release_id || ''), {
+        cursorChatBase: String(parsed.cursor_chat_base || ''),
+        schemaConfirm: parsed.schema_confirm === true,
+      })
+      send(res, 200, { ok: reply.ok, result: reply.result, reason: reply.reason }, req)
+      return
+    }
     if (method === 'POST' && path === '/api/project-desk/open') {
       let text = ''
       try {
@@ -145,6 +173,61 @@ export function startProjectDeskServer(): void {
         cursorChatBase: String(parsed.cursor_chat_base || ''),
       })
       send(res, 200, { ok: opened.ok, result: opened.result }, req)
+      return
+    }
+    if (method === 'GET' && path === '/api/project-desk/deploy-targets') {
+      try {
+        const probe = await probeDeployTargets(workspace)
+        send(res, 200, probe, req)
+      } catch {
+        send(
+          res,
+          200,
+          {
+            ok: false,
+            base_url: '',
+            agent_online: false,
+            rows: [],
+            conditions: [],
+            ready_for: { Server: false, Web: false },
+            standard_note: '本机只订一套后端落点、一套前端落点。项目放在何处都行，都按这套标准部署。',
+            can_ensure_web: false,
+            can_ensure_server: false,
+            hint: '部署目标暂时读不到',
+          },
+          req,
+        )
+      }
+      return
+    }
+    if (
+      method === 'POST' &&
+      (path === '/api/project-desk/ensure-deploy-target' || path === '/api/project-desk/ensure-web-target')
+    ) {
+      let text = ''
+      try {
+        text = await readBody(req)
+      } catch {
+        if (!res.headersSent) {
+          send(res, 200, { ok: false, result: '不能添加', reason: '不能添加', created: false }, req)
+        }
+        return
+      }
+      let parsed: Record<string, unknown> = {}
+      try {
+        parsed = (text ? JSON.parse(text) : {}) as Record<string, unknown>
+      } catch {
+        send(res, 200, { ok: false, result: '不能添加', reason: '不能添加', created: false }, req)
+        return
+      }
+      const end =
+        path === '/api/project-desk/ensure-web-target'
+          ? 'Web'
+          : String(parsed.end || parsed.target_end || 'Web')
+      const ensured = await ensureDeployTarget(String(parsed.workspace || workspace || ''), end, {
+        path: String(parsed.path || ''),
+      })
+      send(res, 200, ensured, req)
       return
     }
     if (method === 'GET' && path === '/api/project-desk/portrait-meta') {
