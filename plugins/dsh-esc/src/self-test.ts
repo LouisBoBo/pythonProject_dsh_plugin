@@ -40,7 +40,7 @@ import {
 } from './user_assets.js'
 import { createSkillFromChat } from './skill_chat.js'
 import { EXPERT_BODY_FRAMEWORK, expertIdentityReady } from './expert_framework.js'
-import { readWorkbuddyLlm } from './workbuddy_mes.js'
+import { readWorkbuddyLlm, readWorkbuddyMes, workbuddyConfigCandidates } from './workbuddy_mes.js'
 import { recommendSkillsForExpert } from './expert_brief.js'
 import { clipData, filterItemsByDate, parseMesJson, queryMes } from './adapters/mes.js'
 import { searchDify } from './adapters/dify.js'
@@ -90,6 +90,10 @@ async function main() {
     assert(body === 'hello', 'body')
     const emptyList = parseFrontMatter('---\nid: a\nrequiredConnectorIds: []\n---\nx')
     assert(Array.isArray(emptyList.meta.requiredConnectorIds) && (emptyList.meta.requiredConnectorIds as unknown[]).length === 0, 'empty yaml list')
+    const crlf = parseFrontMatter('---\r\nid: pcb-data-analyst\r\ntags:\r\n  - PCB\r\n  - OEE\r\n---\r\nbody line\r\n')
+    assert(crlf.meta.id === 'pcb-data-analyst', 'CRLF front matter id')
+    assert(Array.isArray(crlf.meta.tags) && (crlf.meta.tags as string[]).includes('OEE'), 'CRLF list tags')
+    assert(crlf.body === 'body line', 'CRLF body')
   }
 
   {
@@ -807,8 +811,11 @@ async function main() {
     assert(uiBind.connectors['mcp-wecom']?.outboundArmed === true, 'ui apply other scene keeps panel wecom arm')
     const secretFile = join(dir, 'state.json')
     writeJsonAtomic(secretFile, loadState(dir))
-    const mode = statSync(secretFile).mode & 0o777
-    assert(mode === 0o600, `state.json mode ${mode.toString(8)}`)
+    // Windows 文件 ACL 不反映 POSIX mode，chmod(0o600) 后仍常读到 666。
+    if (process.platform !== 'win32') {
+      const mode = statSync(secretFile).mode & 0o777
+      assert(mode === 0o600, `state.json mode ${mode.toString(8)}`)
+    }
     const disk = JSON.parse(readFileSync(secretFile, 'utf8')) as {
       connectors: Record<string, { token?: string; password?: string; apiKey?: string }>
     }
@@ -841,6 +848,63 @@ async function main() {
     if (prevWb === undefined) delete process.env.WORKBUDDY_CONFIG_YAML
     else process.env.WORKBUDDY_CONFIG_YAML = prevWb
     rmSync(dir, { recursive: true, force: true })
+  }
+
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'esc-mes-yaml-'))
+    const prevWb = process.env.WORKBUDDY_CONFIG_YAML
+    const prevDsh = process.env.DSH_HOME
+    try {
+      const crlfMes = join(dir, 'mes-crlf.yaml')
+      writeFileSync(
+        crlfMes,
+        ['mes:', '  base_url: http://127.0.0.1:8009', '  username: admin', '  password: secret12', '  enterprise_code: 江西中软', '']
+          .join('\r\n'),
+        'utf8',
+      )
+      process.env.WORKBUDDY_CONFIG_YAML = crlfMes
+      process.env.DSH_HOME = join(dir, 'empty-dsh-home')
+      const mes = readWorkbuddyMes()
+      assert(mes.baseUrl === 'http://127.0.0.1:8009', 'CRLF mes base_url')
+      assert(mes.username === 'admin', 'CRLF mes username')
+      assert(mes.password === 'secret12', 'CRLF mes password')
+      const cands = workbuddyConfigCandidates()
+      assert(cands[0] === crlfMes, 'explicit yaml first')
+      assert(
+        cands.some((p) => p.replace(/\\/g, '/').endsWith('.dsh/workbuddy-mes.yaml')),
+        'always include user ~/.dsh/workbuddy-mes.yaml',
+      )
+
+      // 安全：先出现的只有 base_url 时，不得拼上后文件密码（否则会把密钥打到错误主机）
+      const onlyUrl = join(dir, 'only-url.yaml')
+      const fullLater = join(dir, 'full-later.yaml')
+      writeFileSync(onlyUrl, 'mes:\n  base_url: http://127.0.0.1:9\n', 'utf8')
+      writeFileSync(
+        fullLater,
+        'mes:\n  base_url: http://127.0.0.1:8009\n  username: admin\n  password: real-secret\n',
+        'utf8',
+      )
+      process.env.WORKBUDDY_CONFIG_YAML = onlyUrl
+      // 把后文件塞进 DSH_HOME 候选，模拟 sidecar 抢先
+      const fakeDsh = join(dir, 'dsh-home')
+      mkdirSync(join(fakeDsh, 'link', 'DSH-ZR-WorkBuddy', 'apps', 'zr-workbuddy', 'engine', 'config'), { recursive: true })
+      writeFileSync(
+        join(fakeDsh, 'link', 'DSH-ZR-WorkBuddy', 'apps', 'zr-workbuddy', 'engine', 'config', 'config.yaml'),
+        readFileSync(fullLater, 'utf8'),
+        'utf8',
+      )
+      process.env.DSH_HOME = fakeDsh
+      const noMix = readWorkbuddyMes()
+      assert(noMix.baseUrl === 'http://127.0.0.1:9', 'first file base_url wins')
+      assert(noMix.password === '', 'must not inherit password from later file')
+      assert(noMix.username === '', 'must not inherit username from later file')
+    } finally {
+      if (prevWb === undefined) delete process.env.WORKBUDDY_CONFIG_YAML
+      else process.env.WORKBUDDY_CONFIG_YAML = prevWb
+      if (prevDsh === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prevDsh
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
 
   {

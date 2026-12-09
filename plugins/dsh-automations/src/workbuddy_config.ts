@@ -7,7 +7,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize, resolve } from 'node:path'
 
 export type WorkbuddyCreds = {
   visionApiKey: string
@@ -49,9 +49,14 @@ function stripScalar(raw: string): string {
   return v.trim()
 }
 
+function normalizeYamlNewlines(yaml: string): string {
+  return yaml.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
 function sectionBody(yaml: string, name: string): string {
+  const text = normalizeYamlNewlines(yaml)
   const re = new RegExp(`^${name}:\\s*\\n((?:[ \\t]+.*\\n?)*)`, 'm')
-  const m = yaml.match(re)
+  const m = text.match(re)
   return m ? m[1] : ''
 }
 
@@ -128,15 +133,41 @@ function parseDeepseekLlm(yaml: string): { api_key: string; base_url: string; mo
   }
 }
 
+function pathKey(p: string): string {
+  const n = resolve(normalize(p.trim())).replace(/\\/g, '/').replace(/\/+$/, '')
+  return process.platform === 'win32' ? n.toLowerCase() : n
+}
+
+function samePath(a: string, b: string): boolean {
+  return Boolean(a && b && pathKey(a) === pathKey(b))
+}
+
 export function workbuddyConfigCandidates(): string[] {
-  // WORKBUDDY_CONFIG_YAML 可能指向仅含 mes 的 sidecar；段缺失时继续回落引擎 config.yaml。
+  // 桌面宿主常把 DSH_HOME 指到 Profile；须同时扫用户 ~/.dsh 与 APPDATA/LOCALAPPDATA persist。
   const explicit = (process.env.WORKBUDDY_CONFIG_YAML || '').trim()
   if (explicit === '-') return []
   const home = homedir()
-  const dsh = (process.env.DSH_HOME || '').trim() || join(home, '.dsh')
-  const defaults = [
-    join(dsh, 'link', 'DSH-ZR-WorkBuddy', 'apps', 'zr-workbuddy', 'engine', 'config', 'config.yaml'),
-    join(home, 'ai_projects', 'DSH-ZR-WorkBuddy', 'apps', 'zr-workbuddy', 'engine', 'config', 'config.yaml'),
+  const userDsh = join(home, '.dsh')
+  const envDsh = (process.env.DSH_HOME || '').trim()
+  const dshHomes = envDsh && !samePath(envDsh, userDsh) ? [userDsh, envDsh] : [userDsh]
+  const appData = (process.env.APPDATA || '').trim() || join(home, 'AppData', 'Roaming')
+  const localApp = (process.env.LOCALAPPDATA || '').trim() || join(home, 'AppData', 'Local')
+  const defaults: string[] = []
+  for (const dsh of dshHomes) {
+    defaults.push(join(dsh, 'workbuddy-mes.yaml'))
+    defaults.push(join(dsh, 'link', 'DSH-ZR-WorkBuddy', 'apps', 'zr-workbuddy', 'engine', 'config', 'config.yaml'))
+  }
+  defaults.push(join(home, 'ai_projects', 'DSH-ZR-WorkBuddy', 'apps', 'zr-workbuddy', 'engine', 'config', 'config.yaml'))
+  if (appData) {
+    defaults.push(join(appData, 'zr-workbuddy-desktop', 'persist', 'config.yaml'))
+    defaults.push(
+      join(appData, 'zr-workbuddy-desktop', 'runtime-app', 'apps', 'zr-workbuddy', 'engine', 'config', 'config.yaml'),
+    )
+  }
+  if (localApp) {
+    defaults.push(join(localApp, 'zr-workbuddy-desktop', 'persist', 'config.yaml'))
+  }
+  defaults.push(
     join(
       home,
       'Library',
@@ -149,13 +180,15 @@ export function workbuddyConfigCandidates(): string[] {
       'config',
       'config.yaml',
     ),
-    join(home, 'Library', 'Application Support', 'zr-workbuddy-desktop', 'persist', 'config.yaml'),
-  ]
+  )
+  defaults.push(join(home, 'Library', 'Application Support', 'zr-workbuddy-desktop', 'persist', 'config.yaml'))
   const out: string[] = []
   const seen = new Set<string>()
   for (const p of explicit ? [explicit, ...defaults] : defaults) {
-    if (!p || seen.has(p)) continue
-    seen.add(p)
+    if (!p) continue
+    const key = pathKey(p)
+    if (seen.has(key)) continue
+    seen.add(key)
     out.push(p)
   }
   return out
@@ -164,7 +197,7 @@ export function workbuddyConfigCandidates(): string[] {
 function readYamlFile(path: string): string | null {
   if (!existsSync(path)) return null
   try {
-    return readFileSync(path, 'utf8')
+    return normalizeYamlNewlines(readFileSync(path, 'utf8'))
   } catch {
     return null
   }
@@ -203,13 +236,16 @@ export function readWorkbuddyCreds(): WorkbuddyCreds {
     yuqueCookie: '',
     yuqueHost: '',
   }
-  // 多文件合并：先出现的非空字段优先（sidecar 可只带 mes，引擎 yaml 补 deepseek）。
+  // 多文件按「段」合并：sidecar 可只带 mes、引擎补 deepseek；
+  // 但同一段内 base_url/密钥必须同文件，禁止跨文件拼凭证打到错误主机。
   const merged: WorkbuddyCreds = { ...empty }
   let any = false
-  let wecomEnabledSet = false
-  let wecomDrySet = false
-  let feishuEnabledSet = false
-  let feishuDrySet = false
+  let visionBound = false
+  let llmBound = false
+  let mesBound = false
+  let wecomBound = false
+  let feishuBound = false
+  let yuqueBound = false
   for (const path of workbuddyConfigCandidates()) {
     const yaml = readYamlFile(path)
     if (!yaml) continue
@@ -222,43 +258,47 @@ export function readWorkbuddyCreds(): WorkbuddyCreds {
       continue
     }
     any = true
-    if (!merged.visionApiKey && vision.api_key) merged.visionApiKey = vision.api_key
-    if (!merged.visionBaseUrl && vision.base_url) merged.visionBaseUrl = vision.base_url.replace(/\/+$/, '')
-    if (!merged.llmApiKey && llm.api_key) merged.llmApiKey = llm.api_key
-    if (!merged.llmBaseUrl && llm.base_url) merged.llmBaseUrl = llm.base_url.replace(/\/+$/, '')
-    if (!merged.llmModel && llm.model) merged.llmModel = llm.model
-    if (!merged.wecomWebhookKey && auto.wecom_webhook_key) merged.wecomWebhookKey = auto.wecom_webhook_key
-    if (!wecomEnabledSet && 'wecom_push_enabled' in auto) {
+    if (!visionBound && vision.api_key) {
+      merged.visionApiKey = vision.api_key
+      merged.visionBaseUrl = (vision.base_url || '').replace(/\/+$/, '')
+      visionBound = true
+    }
+    if (!llmBound && llm.api_key && llm.base_url) {
+      merged.llmApiKey = llm.api_key
+      merged.llmBaseUrl = llm.base_url.replace(/\/+$/, '')
+      merged.llmModel = llm.model || ''
+      llmBound = true
+    }
+    if (!wecomBound && auto.wecom_webhook_key) {
+      merged.wecomWebhookKey = auto.wecom_webhook_key
       merged.wecomPushEnabled = yamlBool(auto.wecom_push_enabled, false)
-      wecomEnabledSet = true
-    }
-    if (!wecomDrySet && 'wecom_push_dry_run' in auto) {
       merged.wecomDryRun = yamlBool(auto.wecom_push_dry_run, false)
-      wecomDrySet = true
+      wecomBound = true
     }
-    if (!merged.mesBaseUrl && mes.base_url) merged.mesBaseUrl = mes.base_url.replace(/\/+$/, '')
-    if (merged.mesAuthType === 'password' && mes.auth_type) merged.mesAuthType = mes.auth_type
-    if (!merged.mesUsername && mes.username) merged.mesUsername = mes.username
-    if (!merged.mesPassword && mes.password) merged.mesPassword = mes.password
-    if (!merged.mesToken && mes.token) merged.mesToken = mes.token
-    if (!merged.mesEnterpriseCode && mes.enterprise_code) merged.mesEnterpriseCode = mes.enterprise_code
-    if (merged.mesTimeoutSec === 30 && mes.timeout) {
+    if (!mesBound && mes.base_url) {
+      merged.mesBaseUrl = mes.base_url.replace(/\/+$/, '')
+      merged.mesAuthType = mes.auth_type || 'password'
+      merged.mesUsername = mes.username || ''
+      merged.mesPassword = mes.password || ''
+      merged.mesToken = mes.token || ''
+      merged.mesEnterpriseCode = mes.enterprise_code || ''
       const timeoutRaw = Number(mes.timeout)
       if (Number.isFinite(timeoutRaw) && timeoutRaw > 0) merged.mesTimeoutSec = timeoutRaw
+      mesBound = true
     }
-    if (!merged.feishuAppId && auto.feishu_app_id) merged.feishuAppId = auto.feishu_app_id
-    if (!merged.feishuAppSecret && auto.feishu_app_secret) merged.feishuAppSecret = auto.feishu_app_secret
-    if (!feishuEnabledSet && 'feishu_bitable_enabled' in auto) {
+    if (!feishuBound && auto.feishu_app_id) {
+      merged.feishuAppId = auto.feishu_app_id
+      merged.feishuAppSecret = auto.feishu_app_secret || ''
       merged.feishuBitableEnabled = yamlBool(auto.feishu_bitable_enabled, false)
-      feishuEnabledSet = true
-    }
-    if (!feishuDrySet && 'feishu_bitable_dry_run' in auto) {
       merged.feishuBitableDryRun = yamlBool(auto.feishu_bitable_dry_run, false)
-      feishuDrySet = true
+      feishuBound = true
     }
-    if (!merged.yuqueToken && auto.yuque_token) merged.yuqueToken = auto.yuque_token
-    if (!merged.yuqueCookie && auto.yuque_cookie) merged.yuqueCookie = auto.yuque_cookie
-    if (!merged.yuqueHost && auto.yuque_host) merged.yuqueHost = auto.yuque_host
+    if (!yuqueBound && (auto.yuque_token || auto.yuque_cookie)) {
+      merged.yuqueToken = auto.yuque_token || ''
+      merged.yuqueCookie = auto.yuque_cookie || ''
+      merged.yuqueHost = auto.yuque_host || ''
+      yuqueBound = true
+    }
   }
   return any ? merged : empty
 }

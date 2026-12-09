@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
-export const PLUGIN_VERSION = '0.1.65'
+export const PLUGIN_VERSION = '0.1.70'
 export const DEFAULT_PORT = 18786
 export const PRIVATE_DIR_MODE = 0o700
 export const PRIVATE_FILE_MODE = 0o600
@@ -133,7 +133,8 @@ export function normalizeHttpBaseUrl(raw: string, label: string): string {
 }
 
 export function parseFrontMatter(raw: string): { meta: Record<string, unknown>; body: string } {
-  const text = raw.replace(/^\uFEFF/, '')
+  // Windows 检出常为 CRLF；`.` 不匹配 `\r`，`$` 也不落在 `\r` 前，会把 `id: x\r` 整行丢掉。
+  const text = raw.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n')
   if (!text.startsWith('---')) return { meta: {}, body: text.trim() }
   const end = text.indexOf('\n---', 3)
   if (end < 0) return { meta: {}, body: text.trim() }
