@@ -1,0 +1,4 @@
+- insert:
+    - id: device-assist
+      name: '@zhongruan/dsh-device-assist'
+      config: {}

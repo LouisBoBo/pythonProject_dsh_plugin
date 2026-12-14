@@ -1,25 +1,34 @@
 ---
-description: 插件运行时凭证只读 WorkBuddy 系统配置，禁止再做第二套填写入口
+description: 业务凭证不进插件 config.json；MES 由共用壳系统设置（随 dsh-device-assist）写入本机 yaml
 alwaysApply: true
 ---
 
-# 配置只从 WorkBuddy 取
+# 配置源（三个共用壳）
 
-对话模型、智谱/视觉、MES、企微、飞书等 **一律只读** WorkBuddy 引擎 `config.yaml`（界面：系统配置）。`dsh-automations` 对照 `plugins/dsh-automations/src/workbuddy_config.ts`。
+江西鼎泰 / 江西中软 / 深圳中软共用壳。业务连接凭证 **禁止** 写进插件 `config.json`，也禁止在「推送配置」再造第二套。
+
+## MES（设备分析）
+
+- **入口**：装了 `@zhongruan/dsh-device-assist` 后，系统设置出现「设备MES」（`settings.section`，插件卸载即消失）
+- **落盘**：`~/.dsh/workbuddy-mes.yaml` 的 `mes.*`（可用 `WORKBUDDY_MES_YAML` 覆盖路径）
+- **运行时**：插件只读该 yaml（及候选路径）；对 MES **只读**，禁止工单/状态写回
+
+## 其它凭证
+
+对话模型、智谱/视觉、企微、飞书等仍读本机既有 yaml / 对应系统配置页；未配置时指去 **系统设置** 对应页，不要指「左侧栏自动化 → 推送配置」。
 
 ## 禁止
 
-- 在插件「推送配置」再要用户填 MES Base URL、LLM Key、智谱 Key、企微 Webhook、飞书 Secret
-- 插件 `config.json` 当业务凭证账本；环境变量当正式配置源
-- 未配置时把用户指去插件页（例如「左侧栏自动化 → 推送配置」）
+- 插件 `config.json` 当业务凭证账本
+- 环境变量当正式配置源（仅允许路径覆盖类，如 `WORKBUDDY_MES_YAML`）
+- 未配置时把用户指去插件内「推送配置」页
 
 ## 正确
 
-- 读 `mes.base_url`、`deepseek.*`、`vision.*`、`automations.*`
-- 未配置：请到 WorkBuddy「系统配置」对应页填写
-- 插件本地只留调度（端口、tick），不覆盖业务连接
-
 ```text
 ❌ 未配置 MES。请到「自动化」→ 推送配置填写 MES Base URL
-✅ 读 config.yaml → mes.base_url；空则提示去系统配置
+✅ 未配置：请到「系统设置 → 设备MES」填写（需已安装设备分析插件）
+✅ 读 ~/.dsh/workbuddy-mes.yaml → mes.base_url
 ```
+
+插件本地只留调度（端口、tick、forceMock），不覆盖业务连接。

@@ -1,0 +1,346 @@
+import type { Context } from '@deepseek-ai/cordis'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import {
+  buildOverview,
+  currentSource,
+  DeviceApiError,
+  getTelemetry,
+  listAlarms,
+} from './adapters/device_api.js'
+import { loadConfig, publicConfigView } from './config.js'
+import { buildLeadershipBrief } from './brief.js'
+import { runDiagnose } from './diagnose.js'
+import { generateReport } from './report.js'
+import { getListenAddr, isServerRunning, startServer } from './server.js'
+import { listReports, readReportMarkdown } from './store.js'
+import { PLUGIN_VERSION } from './util.js'
+
+export const name = 'device-assist'
+export const inject = ['tools'] as const
+
+declare const harness: {
+  handle: (method: string, fn: (args: Record<string, unknown>) => Promise<unknown>) => void
+}
+
+function textBlocks(text: string | undefined) {
+  return [{ type: 'text' as const, text: text ?? '' }]
+}
+
+function toolFail(e: unknown): string {
+  if (e instanceof DeviceApiError) {
+    return `失败 · ${e.code} · ${e.message}`
+  }
+  return `失败 · error · ${e instanceof Error ? e.message : String(e)}`
+}
+
+function registerHarnessHandlers(): void {
+  try {
+    const h =
+      typeof harness !== 'undefined'
+        ? harness
+        : (globalThis as unknown as { harness?: typeof harness }).harness
+    if (!h || typeof h.handle !== 'function') return
+
+    h.handle('deviceAssist.health', async () => ({
+      ok: true,
+      version: PLUGIN_VERSION,
+      listen: getListenAddr(),
+      running: isServerRunning(),
+      view: publicConfigView(loadConfig()),
+      source: currentSource(),
+    }))
+
+    h.handle('deviceAssist.overview', async () => buildOverview())
+  } catch {
+    /* harness 可选 */
+  }
+}
+
+const PROMPT =
+  '【AI 设备分析助手】你是厂长/领导的设备参谋，不是 MES 查表员。' +
+  '紧扣：实时采集证据 → 健康诊断 → 故障根因研判 → 预测维护窗口 → 降低非计划停机。' +
+  '领导要「今日结论/三句话/该拍什么」时优先 zr_device_brief；单机原因用 zr_device_diagnose；出报告用 zr_device_report。' +
+  '禁止编造未返回的数值、告警与金额；无单价时不要硬报元损失。' +
+  '回复突出决策点、根因置信度、若不处理的风险，并引用工具证据。' +
+  'deviceId 必须用工具返回的 id（MES 真源多为 eq-数字）。'
+
+export function apply(ctx: Context): void {
+  registerHarnessHandlers()
+  void startServer()
+    .then((addr) => console.log(`[device-assist] 本机服务 ${addr}`))
+    .catch((e) => console.error('[device-assist] 启动失败', e))
+
+  ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+    const transformed = await next()
+    const contexts = (transformed.contexts ?? []).filter(
+      (item: { name?: string }) => item.name !== 'dsh-device-assist:guide',
+    )
+    contexts.push({ name: 'dsh-device-assist:guide', text: PROMPT })
+    return { ...transformed, contexts }
+  })
+
+  ctx.tools.register(
+    defineTool({
+      name: 'zr_device_list',
+      description:
+        '列出设备与健康摘要（MES/ERP 编码、健康分、OEE、未关闭告警）。' +
+        '用户问有哪些设备、哪台异常、整体健康时调用。',
+      parameters: {},
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { summary: { type: 'string' } },
+        },
+        render: (_a, v) => textBlocks(v.summary),
+      },
+      async execute() {
+        try {
+          const ov = await buildOverview()
+          const lines = ov.devices.map(
+            (d) =>
+              `- ${d.id} ${d.name} [${d.health.level}/${d.health.score}] MES=${d.mesCode} 告警=${d.health.openAlarms}`,
+          )
+          return {
+            summary: [
+              `数据源：${ov.source.mode} · ${ov.source.label}`,
+              `汇总：共${ov.summary.total} 正常${ov.summary.ok} 关注${ov.summary.watch} 异常${ov.summary.alarm} 离线${ov.summary.offline}`,
+              ...lines,
+            ].join('\n'),
+          }
+        } catch (e) {
+          return { summary: toolFail(e) }
+        }
+      },
+    }),
+  )
+
+  ctx.tools.register(
+    defineTool({
+      name: 'zr_device_telemetry',
+      description: '读取指定设备测点最新值与短窗序列。deviceId 必填。',
+      parameters: {
+        deviceId: { type: 'string', required: true, description: '设备 id，如 dev-smt-02' },
+        windowMin: { type: 'number', description: '时间窗分钟，默认 30' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { summary: { type: 'string' } },
+        },
+        render: (_a, v) => textBlocks(v.summary),
+      },
+      async execute(args) {
+        try {
+          const tel = await getTelemetry(String(args.deviceId || ''), Number(args.windowMin || 30))
+          const lines = tel.latest.map(
+            (p) =>
+              `- ${p.label}=${p.value}${p.unit}${p.breached ? '【超阈】' : ''}` +
+              ` · ${p.sourceTag}/${p.quality}/lag=${p.lagMs}ms/conf=${Math.round(p.confidence * 100)}%`,
+          )
+          return {
+            summary: [
+              `设备 ${tel.deviceId} @ ${tel.asOf}（近 ${tel.windowMin} 分）`,
+              `契约 ${tel.schemaVersion} · 平均滞后 ${tel.avgLagMs}ms · good ${(tel.goodRatio * 100).toFixed(0)}%`,
+              ...lines,
+            ].join('\n'),
+          }
+        } catch (e) {
+          return { summary: toolFail(e) }
+        }
+      },
+    }),
+  )
+
+  ctx.tools.register(
+    defineTool({
+      name: 'zr_device_alarms',
+      description: '列出告警。可按 deviceId 过滤；省略则全部。',
+      parameters: {
+        deviceId: { type: 'string', description: '可选设备 id' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { summary: { type: 'string' } },
+        },
+        render: (_a, v) => textBlocks(v.summary),
+      },
+      async execute(args) {
+        try {
+          const id = String(args.deviceId || '').trim()
+          const items = await listAlarms(id || undefined)
+          if (!items.length) return { summary: '无告警记录' }
+          return {
+            summary: items
+              .map(
+                (a) =>
+                  `- ${a.endedAt ? '已关闭' : '未关闭'} ${a.level}/${a.code} ${a.deviceId} ${a.title} @ ${a.startedAt}`,
+              )
+              .join('\n'),
+          }
+        } catch (e) {
+          return { summary: toolFail(e) }
+        }
+      },
+    }),
+  )
+
+  ctx.tools.register(
+    defineTool({
+      name: 'zr_device_diagnose',
+      description:
+        '对指定设备做健康诊断与根因研判。必须提供 deviceId。' +
+        '基于测点与告警证据；无证据不得臆造。',
+      parameters: {
+        deviceId: { type: 'string', required: true, description: '设备 id' },
+        windowMin: { type: 'number', description: '时间窗分钟，默认 30' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { summary: { type: 'string' } },
+        },
+        render: (_a, v) => textBlocks(v.summary),
+      },
+      async execute(args) {
+        try {
+          const diag = await runDiagnose(String(args.deviceId || ''), Number(args.windowMin || 30))
+          const causes = diag.rootCauses
+            .map(
+              (c) =>
+                `${c.rank}. ${c.cause}（${Math.round(c.confidence * 100)}%） ← ${c.evidence}` +
+                (c.refs?.length ? ` [${c.refs.join(',')}]` : ''),
+            )
+            .join('\n')
+          const pdm = (diag.pdm || [])
+            .map(
+              (p) =>
+                `- [${p.urgency}/${p.windowDays}日] ${p.action} · 可规避¥${p.expectedLossAvoidYuan}/班`,
+            )
+            .join('\n')
+          return {
+            summary: [
+              diag.summary,
+              `健康 ${diag.health.score}/${diag.health.level} · 结论置信 ${Math.round(diag.confidence * 100)}% · llm=${diag.llmUsed}`,
+              diag.health.unplannedStopHours > 0
+                ? `停机风险 ${diag.health.downtimeRisk} · 今日非计划停机 ${diag.health.unplannedStopHours}h`
+                : `停机风险 ${diag.health.downtimeRisk} · 班次损失 ¥${diag.health.lossYuanPerShift}`,
+              '证据：',
+              ...diag.evidence.map((e) => `- ${e}`),
+              '根因：',
+              causes,
+              '预测维护：',
+              pdm || '- （无）',
+              '建议：',
+              ...diag.actions.map((a) => `- ${a}`),
+            ].join('\n'),
+          }
+        } catch (e) {
+          return { summary: toolFail(e) }
+        }
+      },
+    }),
+  )
+
+  ctx.tools.register(
+    defineTool({
+      name: 'zr_device_report',
+      description:
+        '生成并落盘设备诊断 Markdown 报告。必须提供 deviceId。' +
+        '用户明确要求出报告/诊断报告时调用。',
+      parameters: {
+        deviceId: { type: 'string', required: true, description: '设备 id' },
+        windowMin: { type: 'number', description: '时间窗分钟，默认 30' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { summary: { type: 'string' } },
+        },
+        render: (_a, v) => textBlocks(v.summary),
+      },
+      async execute(args) {
+        try {
+          const out = await generateReport(String(args.deviceId || ''), Number(args.windowMin || 30))
+          return {
+            summary: [
+              `已生成报告 ${out.report.id}（${out.report.status}）`,
+              out.report.title,
+              '',
+              out.markdown.slice(0, 4000),
+            ].join('\n'),
+          }
+        } catch (e) {
+          return { summary: toolFail(e) }
+        }
+      },
+    }),
+  )
+
+  ctx.tools.register(
+    defineTool({
+      name: 'zr_device_brief',
+      description:
+        '生成厂级领导决策简报：今日该拍什么、根因 Top、预测维护窗口、若不处理的风险。' +
+        '用户问领导结论/三句话/今日重点/给董事长汇报时优先调用。可选 limit（默认 3，最大 5）。',
+      parameters: {
+        limit: { type: 'number', description: '重点设备条数，默认 3，最大 5' },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { summary: { type: 'string' } },
+        },
+        render: (_a, v) => textBlocks(v.summary),
+      },
+      async execute(args) {
+        try {
+          const brief = await buildLeadershipBrief(Number(args.limit || 3))
+          const decisions = brief.decisions
+            .map(
+              (d) =>
+                `${d.rank}. ${d.deviceName}（${d.deviceId}）置信 ${Math.round(d.confidence * 100)}%\n` +
+                `   决策：${d.ask}\n` +
+                `   根因：${d.rootCauses.map((c) => c.cause).join('；') || '—'}\n` +
+                `   维护：${d.pdm.map((p) => `${p.urgency}/${p.windowDays}日`).join('，') || '—'}\n` +
+                `   若不处理：${d.ifIgnore}`,
+            )
+            .join('\n')
+          return {
+            summary: [
+              `数据源：${brief.source.mode} · ${brief.source.label}`,
+              '',
+              '【给领导的三句话】',
+              brief.headline,
+              '',
+              '【今日该拍什么】',
+              decisions || '（无）',
+              '',
+              brief.markdown.slice(0, 3500),
+            ].join('\n'),
+          }
+        } catch (e) {
+          return { summary: toolFail(e) }
+        }
+      },
+    }),
+  )
+
+  console.log(
+    `[device-assist] v${PLUGIN_VERSION} 已加载：zr_device_list/telemetry/alarms/diagnose/report/brief；侧栏 panel=device-assist；端口默认 18794`,
+  )
+}
+
+export function listLocalReports() {
+  return listReports(loadConfig().dataRoot)
+}
+
+export function readLocalReport(id: string) {
+  return readReportMarkdown(loadConfig().dataRoot, id)
+}
