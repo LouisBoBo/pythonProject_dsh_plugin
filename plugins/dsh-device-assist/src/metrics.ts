@@ -74,6 +74,57 @@ export function recordAiHit(dataRoot: string): void {
   save(dataRoot, m)
 }
 
+/** 本机短时采纳凭证：仅允许「刚研判成功」的工单计命中，防空 POST 灌水 */
+type PendingRepairHit = { asOf: string; eligible: boolean; at: number }
+const PENDING_REPAIR_HIT_TTL_MS = 2 * 60 * 60 * 1000
+const pendingRepairHits = new Map<string, PendingRepairHit>()
+
+function prunePendingRepairHits(now = Date.now()): void {
+  for (const [k, v] of pendingRepairHits) {
+    if (now - v.at > PENDING_REPAIR_HIT_TTL_MS) pendingRepairHits.delete(k)
+  }
+}
+
+/** 研判成功且有可采纳结论时登记；命中接口必须带同 ticketId+asOf */
+export function noteRepairDiagnosePendingHit(
+  ticketId: string,
+  asOf: string,
+  eligible: boolean,
+): void {
+  const id = String(ticketId || '').trim()
+  const stamp = String(asOf || '').trim()
+  if (!id || !stamp) return
+  prunePendingRepairHits()
+  pendingRepairHits.set(id, { asOf: stamp, eligible: !!eligible, at: Date.now() })
+}
+
+/**
+ * 消费一次采纳：ticketId+asOf 须匹配近期研判且当时有结论。
+ * 成功后删除登记，防重复灌水。
+ */
+export function consumeRepairDiagnoseHit(
+  ticketId: string,
+  asOf: string,
+): { ok: true } | { ok: false; code: string; detail: string } {
+  const id = String(ticketId || '').trim()
+  const stamp = String(asOf || '').trim()
+  if (!id) return { ok: false, code: 'invalid', detail: '缺少 ticketId' }
+  if (!stamp) return { ok: false, code: 'invalid', detail: '缺少 asOf' }
+  prunePendingRepairHits()
+  const row = pendingRepairHits.get(id)
+  if (!row) {
+    return { ok: false, code: 'not_diagnosed', detail: '请先对本单完成研判后再采纳' }
+  }
+  if (row.asOf !== stamp) {
+    return { ok: false, code: 'stale', detail: '研判结果已过期或已换单，请重新研判后再采纳' }
+  }
+  if (!row.eligible) {
+    return { ok: false, code: 'empty', detail: '当前无可用根因/方案，不能计为命中' }
+  }
+  pendingRepairHits.delete(id)
+  return { ok: true }
+}
+
 function shanghaiYmd(d = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',

@@ -5,9 +5,12 @@ import { buildOverview, getTelemetry, listAlarms, resolveLiveSource } from './ad
 import { parseEquipmentId } from './adapters/mes_erp.js'
 import { buildLeadershipBrief } from './brief.js'
 import { runDiagnose } from './diagnose.js'
+import { buildMustDecideToday } from './must_decide.js'
+import { buildKbMissGuide } from './repair_kb_miss.js'
 import { publicMesConfig, saveMesStore } from './mes_store.js'
 import { generateReport } from './report.js'
 import { hashSeed } from './mock/engine.js'
+import type { DeviceRecord, HealthSnapshot, PdmScheduleItem, RepairTicket } from './types.js'
 
 async function testMockPath(): Promise<void> {
   const root = join(tmpdir(), `dsh-device-assist-selftest-${Date.now()}`)
@@ -23,6 +26,12 @@ async function testMockPath(): Promise<void> {
   if (!ov.mission) throw new Error('missing mission overview')
   if (typeof ov.mission.collect.avgLagMs !== 'number') throw new Error('mission.collect incomplete')
   if (!ov.mission.priorityQueue.length) throw new Error('missing priorityQueue')
+  if (!Array.isArray(ov.mission.mustDecide)) throw new Error('missing mustDecide array')
+  for (const row of ov.mission.mustDecide) {
+    if (row.goto === 'rca' && !row.openRepairTicketId) {
+      throw new Error('mustDecide rca without openRepairTicketId')
+    }
+  }
 
   const smt2 = ov.devices.find((d) => d.id === 'dev-smt-02')
   if (!smt2) throw new Error('missing dev-smt-02')
@@ -111,7 +120,8 @@ async function testMesMappingStub(): Promise<void> {
   clearMesTokenCache()
   clearMesErpCache()
 
-  if (dingtaiPasswordCipher('Lndt2025.') !== '8b192abaeade8c14') {
+  // 固定向量（假口令，非现场凭证）：校验 MD5 截取口径不被改坏
+  if (dingtaiPasswordCipher('cipher-self-test-vector') !== '8a95fb46e7242182') {
     throw new Error('dingtaiPasswordCipher mismatch')
   }
 
@@ -119,6 +129,12 @@ async function testMesMappingStub(): Promise<void> {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = String(init?.method || 'GET').toUpperCase()
+    const ymd = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
     const dingtai = (Datas: unknown, extraHeaders?: Record<string, string>) =>
       new Response(
         JSON.stringify({
@@ -277,10 +293,35 @@ async function testMesMappingStub(): Promise<void> {
       ])
     }
     if (url.includes('/api/eam/Maintain/GetWaitingTasks')) {
-      return dingtai([])
+      return dingtai([
+        {
+          CID: 'M-1',
+          CWC_NO: '88.397.000006/1-ROU007',
+          CWC_NAME: '锣机007',
+          CTEMP_NAME: '月度保养',
+          CTEMP_NO: 'RULE_MAINTAIN_TEMP_TEST',
+          CTASK_TAG: '1次/月->第1次',
+          CTASK_STAND_TIME_S: `${ymd} 00:00:00.000`,
+          CTASK_STAND_TIME_E: `${ymd} 23:59:59.000`,
+          CPARENT_WC_NO: 'ZK',
+        },
+      ])
     }
     if (url.includes('/api/dt/Report/GetWaitingTasks')) {
-      return dingtai([])
+      return dingtai([
+        {
+          CID: 'P-1',
+          CWC_NO: '88.397.000006/1-ROU007',
+          CWC_NAME: '锣机007',
+          CTEMP_NAME: '开班点检',
+          CTEMP_NO: 'RULE_PM_TEMP_TEST',
+          CTASK_TAG: '3次/班->第1次',
+          CTASK_STAND_TIME_S: `${ymd} 07:50:00.000`,
+          CTASK_STAND_TIME_E: `${ymd} 11:50:00.000`,
+          CPARENT_WC_NO: 'ZK',
+          CSTATUS: '1',
+        },
+      ])
     }
     return dingtai(null)
   }) as typeof fetch
@@ -416,6 +457,118 @@ async function testMesStoreRoundtrip(): Promise<void> {
   console.log(JSON.stringify({ ok: true, path: 'mes-store' }, null, 2))
 }
 
+async function testRepairDiagnoseHelpers(): Promise<void> {
+  const { parseDiagnosisMarkdown } = await import('./adapters/dingtai_ai_diagnose.js')
+  const { findSimilarRepairs } = await import('./repair_similar.js')
+  const {
+    assessKbAgainstFault,
+    isProcessOnlyFaultDesc,
+    historyDescRelevant,
+    isKbNoHitMeta,
+  } = await import('./repair_relevance.js')
+  const parsed = parseDiagnosisMarkdown(
+    '**故障分析**\n1. 主轴异响属本体故障。\n\n**解决方案**\n1. 更换主轴。\n',
+  )
+  if (!parsed.analysisLines.length || !parsed.solutionLines.length) {
+    throw new Error('parseDiagnosisMarkdown failed')
+  }
+  if (!isProcessOnlyFaultDesc('重复开单')) {
+    throw new Error('重复开单 should be process-only')
+  }
+  const bad = assessKbAgainstFault(
+    '重复开单',
+    ['主传送轴及连轴器磨损严重，导致酸洗输送故障重复报修。'],
+    ['更换主传送轴及连轴器。'],
+  )
+  if (!bad.rejected || bad.keepSolutions.length) {
+    throw new Error('unrelated KB solution must be rejected for 重复开单')
+  }
+  const noHit = assessKbAgainstFault(
+    '2A 主轴异响',
+    [
+      '知识库中没有 “2A 主轴异响” 对应的直接故障记录。',
+      '仅有「三轴主轴异响」相关记录，不能直接用于判定 2A 主轴。',
+    ],
+    [
+      '知识库暂无针对 2A 主轴异响的排查或维修步骤。',
+      '安全提示：主轴拆卸涉及机械与气压风险，需停机泄压后处理。',
+    ],
+  )
+  if (!noHit.rejected || noHit.reason !== 'kb_no_hit' || noHit.keepSolutions.length) {
+    throw new Error('KB no-hit meta must not become root cause / solution')
+  }
+  if (!isKbNoHitMeta('知识库中没有对应故障记录')) {
+    throw new Error('isKbNoHitMeta failed')
+  }
+  const good = assessKbAgainstFault(
+    '主轴异响夹刀异常',
+    ['主轴异响属本体故障。'],
+    ['更换主轴轴承并复测夹刀。'],
+  )
+  if (good.rejected || !good.keepAnalysis.length || !good.keepSolutions.length) {
+    throw new Error('related KB should pass relevance gate')
+  }
+  // 短现象描述：方案字面不贴描述，但贴已采纳根因 → 必须保留
+  const convey = assessKbAgainstFault(
+    '输送不转',
+    [
+      '联轴器失效导致滚轮不转，造成棕化段输送卡停。',
+      '机台螺丝松动导致齿轮不转，造成传动中断。',
+      '电机过载导致热保护跳闸，电机停转。',
+    ],
+    [
+      '检查联轴器，失效则更换。',
+      '检查齿轮传动，螺丝松动则紧固。',
+      '电机过载时，热保护复位后试机。',
+    ],
+  )
+  if (convey.rejected || convey.keepSolutions.length < 2) {
+    throw new Error(
+      `solutions must attach to kept root causes, got ${convey.keepSolutions.length} reason=${convey.reason}`,
+    )
+  }
+  if (historyDescRelevant('重复开单', '主轴异响无法加工', 0.12)) {
+    throw new Error('history desc must not fake-match process ticket')
+  }
+  const base = {
+    id: 'repair-A',
+    repairId: 1,
+    repairCode: 'A',
+    equipmentCode: 'ROU043',
+    equipmentName: '锣机043',
+    faultCode: 'JX',
+    faultName: '机械故障',
+    faultDesc: '主轴异响夹刀异常',
+    status: '1',
+    statusName: '待派工',
+    urgent: false,
+    affectProduct: true,
+    applyAt: '2026-01-01',
+    applyBy: 'x',
+    startAt: null,
+    endAt: null,
+    workshop: '成型',
+    diagnosable: true,
+  }
+  const pool = [
+    { ...base, id: 'repair-B', repairCode: 'B', faultDesc: '主轴异响无法加工', endAt: '2026-01-02' },
+    {
+      ...base,
+      id: 'repair-C',
+      repairCode: 'C',
+      equipmentCode: 'OTHER',
+      faultCode: 'DQ',
+      faultName: '电气',
+      faultDesc: '完全无关的描述zzz',
+    },
+  ]
+  const sim = findSimilarRepairs(base, pool, 5)
+  if (!sim.length || sim[0].ticket.repairCode !== 'B') {
+    throw new Error('similar should prefer same equipment + desc')
+  }
+  console.log(JSON.stringify({ ok: true, path: 'repair-diagnose-helpers' }, null, 2))
+}
+
 async function testReportPathContainment(): Promise<void> {
   const { mkdtempSync, rmSync: rm } = await import('node:fs')
   const { tmpdir: td } = await import('node:os')
@@ -461,12 +614,881 @@ async function testReportPathContainment(): Promise<void> {
   console.log(JSON.stringify({ ok: true, path: 'report-path-guard' }, null, 2))
 }
 
+async function testPdmScheduleWindows(): Promise<void> {
+  const {
+    computeMaintainWindow,
+    computeInspectWindow,
+    buildRepairRisk,
+    summarizePdmItems,
+    humanFaultLabel,
+    formatPdmSummaryMarkdown,
+    buildBadActors,
+  } = await import('./pdm_schedule.js')
+  const today = '2026-12-15'
+  const overdue = computeMaintainWindow('2026-12-14', today)
+  if (overdue.windowDays !== 0 || overdue.priority !== 'high' || overdue.overdueDays !== 1) {
+    throw new Error(`逾期保养窗异常: ${JSON.stringify(overdue)}`)
+  }
+  const todayDue = computeMaintainWindow('2026-12-15 08:00:00', today)
+  if (todayDue.windowDays !== 0 || todayDue.overdueDays !== 0) {
+    throw new Error(`今日保养窗异常: ${JSON.stringify(todayDue)}`)
+  }
+  const d3 = computeMaintainWindow('2026-12-18', today)
+  if (d3.windowDays !== 3 || d3.priority !== 'medium') {
+    throw new Error(`3 日保养窗异常: ${JSON.stringify(d3)}`)
+  }
+  const noDate = computeInspectWindow(null, today)
+  if (noDate.windowDays !== 1 || !noDate.gaps.length) {
+    throw new Error(`点检无日期默认窗异常: ${JSON.stringify(noDate)}`)
+  }
+  const far = computeMaintainWindow('2026-12-30', today)
+  if (far.inPrimary) throw new Error('超 7 日不应进主表')
+
+  const none = buildRepairRisk({
+    equipmentCode: 'X',
+    equipmentName: 'X',
+    workshop: '',
+    deviceId: 'd-x',
+    recurrenceMax: 1,
+    recurrenceFault: 'a',
+    stopHoursToday: 0.2,
+    stopHoursRecent: 0.2,
+    oeeLow: false,
+    openRepairTicketId: null,
+  })
+  if (none) throw new Error('低旁证不得产出 repair_risk')
+
+  const risk = buildRepairRisk({
+    equipmentCode: 'Y',
+    equipmentName: 'Y',
+    workshop: '成型',
+    deviceId: 'd-y',
+    recurrenceMax: 3,
+    recurrenceFault: '机械故障',
+    stopHoursToday: 1.5,
+    stopHoursRecent: 1.5,
+    oeeLow: true,
+    openRepairTicketId: null,
+    workshopAvgStopHours: 0.6,
+  })
+  if (!risk || risk.kind !== 'repair_risk') {
+    throw new Error(`维修风险条异常: ${JSON.stringify(risk)}`)
+  }
+  if (risk.openRepairTicketId) throw new Error('风险条不应挂开修单')
+  if (!(risk.confidence > 0.55) || risk.confidence > 0.9) {
+    throw new Error(`强旁证置信应上浮且有上限: ${risk.confidence}`)
+  }
+  if (!/机械故障/.test(risk.actionHint) || !/停/.test(risk.actionHint)) {
+    throw new Error(`建议动作须贴合故障与停机旁证: ${risk.actionHint}`)
+  }
+  const stopOnly = buildRepairRisk({
+    equipmentCode: 'Z-stop',
+    equipmentName: 'Z',
+    workshop: '成型',
+    deviceId: 'd-zs',
+    recurrenceMax: 0,
+    recurrenceFault: '',
+    stopHoursToday: 4.5,
+    stopHoursRecent: 4.5,
+    oeeLow: true,
+    openRepairTicketId: null,
+    workshopAvgStopHours: 1.0,
+  })
+  if (!stopOnly || stopOnly.actionHint === risk.actionHint) {
+    throw new Error('不同旁证组合建议动作不得相同')
+  }
+  if (!/停机|均值|稼动/.test(stopOnly.actionHint)) {
+    throw new Error(`停机主导动作异常: ${stopOnly.actionHint}`)
+  }
+  const evText = (risk.evidence || []).map((e) => e.title + e.snippet).join('|')
+  if (!/门槛\s*≥\s*2/.test(evText) || !/机械故障/.test(evText)) {
+    throw new Error(`风险证据须写明复发门槛与故障名: ${evText}`)
+  }
+  if (!/均值/.test(evText)) {
+    throw new Error(`有车间均值时应写入停机对比: ${evText}`)
+  }
+  if (!risk.narrative || !/旁证|置信/.test(risk.narrative)) {
+    throw new Error(`维修风险须带 AI 叙事: ${risk.narrative}`)
+  }
+
+  if (humanFaultLabel('DQGZ', '') !== '电气故障' || humanFaultLabel('JXGZ', '机械故障') !== '机械故障') {
+    throw new Error('故障码中文化异常')
+  }
+  const md = formatPdmSummaryMarkdown(
+    [risk, stopOnly].filter(Boolean) as import('./types.js').PdmScheduleItem[],
+    {
+      total: 2,
+      immediate: 1,
+      within3d: 2,
+      within7d: 2,
+      watch: 0,
+      byKind: { maintain: 0, inspect: 0, repair_risk: 2 },
+      overdueMaintain: 0,
+      overdueInspect: 0,
+    },
+    '2026-12-15T12:00:00+08:00',
+  )
+  if (!/AI 排程要点/.test(md) || !/最急先动/.test(md)) {
+    throw new Error('排程摘要须含 AI 要点段')
+  }
+
+  const actors = buildBadActors(
+    [
+      {
+        id: '1',
+        repairId: 1,
+        repairCode: 'R1',
+        equipmentCode: 'A',
+        equipmentName: '机A',
+        faultCode: 'F1',
+        faultName: '卡停',
+        faultDesc: '卡',
+        status: '1',
+        statusName: '',
+        urgent: false,
+        affectProduct: false,
+        applyAt: '',
+        applyBy: '',
+        startAt: null,
+        endAt: null,
+        workshop: '成型',
+        diagnosable: true,
+      },
+      {
+        id: '2',
+        repairId: 2,
+        repairCode: 'R2',
+        equipmentCode: 'A',
+        equipmentName: '机A',
+        faultCode: 'F1',
+        faultName: '卡停',
+        faultDesc: '卡',
+        status: '1',
+        statusName: '',
+        urgent: false,
+        affectProduct: false,
+        applyAt: '',
+        applyBy: '',
+        startAt: null,
+        endAt: null,
+        workshop: '成型',
+        diagnosable: true,
+      },
+      {
+        id: '3',
+        repairId: 3,
+        repairCode: 'R3',
+        equipmentCode: 'A',
+        equipmentName: '机A',
+        faultCode: 'F2',
+        faultName: '漏油',
+        faultDesc: '',
+        status: '1',
+        statusName: '',
+        urgent: false,
+        affectProduct: false,
+        applyAt: '',
+        applyBy: '',
+        startAt: null,
+        endAt: null,
+        workshop: '成型',
+        diagnosable: false,
+      },
+      {
+        id: '4',
+        repairId: 4,
+        repairCode: 'R4',
+        equipmentCode: 'B',
+        equipmentName: '机B',
+        faultCode: 'F1',
+        faultName: '卡停',
+        faultDesc: '',
+        status: '1',
+        statusName: '',
+        urgent: false,
+        affectProduct: false,
+        applyAt: '',
+        applyBy: '',
+        startAt: null,
+        endAt: null,
+        workshop: '成型',
+        diagnosable: false,
+      },
+    ],
+    { riskCodes: new Set(['A']), limit: 5 },
+  )
+  if (actors.length !== 1 || actors[0].equipmentCode !== 'A') {
+    throw new Error(`坏演员应只出达复发门槛的机台: ${JSON.stringify(actors)}`)
+  }
+  if (actors[0].ticketCount !== 3 || actors[0].topFaultCount !== 2 || actors[0].topFault !== '卡停') {
+    throw new Error(`坏演员计数异常: ${JSON.stringify(actors[0])}`)
+  }
+  if (!actors[0].inRiskQueue) throw new Error('A 应标记已在风险队列')
+
+  const { filterBadActorsForWorkshop } = await import('./pdm_schedule.js')
+  const aligned = buildBadActors(
+    [
+      {
+        id: 'w1',
+        repairId: 11,
+        repairCode: 'RW1',
+        equipmentCode: 'LG029',
+        equipmentName: '锣机 029',
+        faultCode: 'F',
+        faultName: '卡刀',
+        faultDesc: '',
+        status: '1',
+        statusName: '',
+        urgent: false,
+        affectProduct: false,
+        applyAt: '',
+        applyBy: '',
+        startAt: null,
+        endAt: null,
+        workshop: '',
+        diagnosable: true,
+      },
+      {
+        id: 'w2',
+        repairId: 12,
+        repairCode: 'RW2',
+        equipmentCode: 'LG029',
+        equipmentName: '锣机 029',
+        faultCode: 'F',
+        faultName: '卡刀',
+        faultDesc: '',
+        status: '1',
+        statusName: '',
+        urgent: false,
+        affectProduct: false,
+        applyAt: '',
+        applyBy: '',
+        startAt: null,
+        endAt: null,
+        workshop: '报修单异名',
+        diagnosable: true,
+      },
+    ],
+    {
+      riskCodes: new Set(['LG029']),
+      workshopByCode: new Map([['LG029', '成型车间']]),
+    },
+  )
+  if (aligned[0]?.workshop !== '成型车间') {
+    throw new Error(`坏演员车间须对齐设备产线: ${JSON.stringify(aligned[0])}`)
+  }
+  const keptByCode = filterBadActorsForWorkshop(
+    [{ ...aligned[0], workshop: '' }],
+    '成型车间',
+    new Set(['LG029']),
+  )
+  if (keptByCode.length !== 1) {
+    throw new Error('切车间时占比应按设备码保留，不得因报修单车间空/不一致滤空')
+  }
+  const dropped = filterBadActorsForWorkshop(
+    [{ ...aligned[0], workshop: '钻孔车间', equipmentCode: 'OTHER' }],
+    '成型车间',
+    new Set(['LG029']),
+  )
+  if (dropped.length !== 0) throw new Error('他车间设备不得误入占比')
+
+  const blocked = buildRepairRisk({
+    equipmentCode: 'Z',
+    equipmentName: 'Z',
+    workshop: '',
+    deviceId: 'd-z',
+    recurrenceMax: 5,
+    recurrenceFault: 'x',
+    stopHoursToday: 3,
+    stopHoursRecent: 3,
+    oeeLow: true,
+    openRepairTicketId: 'repair-1',
+  })
+  if (blocked) throw new Error('已有开修单不得生成 repair_risk')
+
+  const { normalizeMaintTaskRow } = await import('./adapters/mes_maintain.js')
+  const mapped = normalizeMaintTaskRow(
+    {
+      CWC_NO: '88.1/A',
+      CWC_NAME: '线A',
+      CTEMP_NAME: '月保',
+      CTEMP_NO: 'RULE_MAINTAIN_X',
+      CTASK_TAG: '1次/季->第1次',
+      CTASK_STAND_TIME_S: '2026-10-01 08:00:00.000',
+      CTASK_STAND_TIME_E: '2026-12-14 08:00:00.000',
+      CID: '99',
+      CPARENT_WC_NO: 'ZK',
+    },
+    'maintain',
+  )
+  if (!mapped || mapped.equipmentCode !== '88.1/A' || !mapped.dueRaw) {
+    throw new Error('保养行归一化失败')
+  }
+  if (mapped.cycleTag !== '1次/季->第1次' || !mapped.snippet.includes('周期')) {
+    throw new Error(`保养周期/摘要未取证: ${mapped.snippet}`)
+  }
+  const insp = normalizeMaintTaskRow(
+    {
+      CID: '1300608029360027',
+      CWC_NO: '88.397.000006/1-DT-ZH-027',
+      CWC_NAME: '1#显影机',
+      CTEMP_NAME: '阻焊显影机点检&保养记录表',
+      CTEMP_NO: 'RULE_PM_TEMP_X',
+      CTASK_TAG: '3次/班->第1次',
+      CTASK_STAND_TIME_S: '2026-12-15 07:50:00.000',
+      CTASK_STAND_TIME_E: '2026-12-15 11:50:00.000',
+      CSTATUS: '1',
+    },
+    'inspect',
+  )
+  if (!insp || insp.dueRaw !== '2026-12-15 11:50:00.000' || insp.cycleTag !== '3次/班->第1次') {
+    throw new Error(`点检鼎泰字段映射失败: ${JSON.stringify(insp)}`)
+  }
+  if (insp.gaps.length) throw new Error(`点检有完整窗不应 gaps: ${insp.gaps.join(',')}`)
+  const legacy = normalizeMaintTaskRow(
+    {
+      CWC_NO: '88.1/B',
+      TemplateName: '旧键月保',
+      CVALID_TIME: '2026-12-14',
+      CID: 'legacy-1',
+    },
+    'maintain',
+  )
+  if (!legacy || !legacy.dueRaw) throw new Error('旧键 TemplateName/CVALID_TIME 应仍可用')
+  const noCode = normalizeMaintTaskRow({ TemplateName: 'x' }, 'maintain')
+  if (noCode) throw new Error('无设备编码应丢弃')
+
+  const sum = summarizePdmItems([
+    {
+      id: '1',
+      deviceId: 'a',
+      equipmentCode: 'a',
+      equipmentName: 'a',
+      workshop: '',
+      kind: 'maintain',
+      windowDays: 0,
+      priority: 'high',
+      reasonSummary: '',
+      actionHint: '',
+      confidence: 0.8,
+      dueAt: '2026-12-14',
+      overdueDays: 1,
+      openRepairTicketId: null,
+      evidence: [],
+      gaps: [],
+    },
+  ])
+  if (sum.immediate !== 1 || sum.overdueMaintain !== 1) {
+    throw new Error(`汇总口径异常: ${JSON.stringify(sum)}`)
+  }
+  const { sortPdmItems } = await import('./pdm_schedule.js')
+  const sorted = sortPdmItems([
+    {
+      id: 'm',
+      deviceId: 'm',
+      equipmentCode: 'm',
+      equipmentName: 'm',
+      workshop: '',
+      kind: 'maintain',
+      windowDays: 0,
+      priority: 'medium',
+      reasonSummary: '',
+      actionHint: '',
+      confidence: 0.8,
+      dueAt: null,
+      overdueDays: null,
+      openRepairTicketId: null,
+      evidence: [],
+      gaps: [],
+    },
+    {
+      id: 'h',
+      deviceId: 'h',
+      equipmentCode: 'h',
+      equipmentName: 'h',
+      workshop: '',
+      kind: 'repair_risk',
+      windowDays: 3,
+      priority: 'high',
+      reasonSummary: '',
+      actionHint: '',
+      confidence: 0.55,
+      dueAt: null,
+      overdueDays: null,
+      openRepairTicketId: null,
+      evidence: [],
+      gaps: [],
+    },
+  ])
+  if (sorted[0].id !== 'h') throw new Error('高风险须排在最前')
+
+  process.env.DSH_DEVICE_ASSIST_FORCE_MOCK = '1'
+  const root = join(tmpdir(), `dsh-device-assist-pdm-${Date.now()}`)
+  mkdirSync(root, { recursive: true })
+  process.env.DSH_DEVICE_ASSIST_HOME = root
+  try {
+    const { listPdmSchedule } = await import('./pdm_schedule.js')
+    const { clearPdmScheduleCache } = await import('./pdm_schedule.js')
+    clearPdmScheduleCache()
+    const out = await listPdmSchedule({ maxWindowDays: 7, pageSize: 50 })
+    if (!out.summary || typeof out.summary.immediate !== 'number') {
+      throw new Error('mock 排程缺 summary')
+    }
+    // 无证据不得硬塞假条目：允许 0 条，但结构须完整
+    if (!Array.isArray(out.items)) throw new Error('items 须为数组')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    delete process.env.DSH_DEVICE_ASSIST_HOME
+  }
+
+  console.log(JSON.stringify({ ok: true, path: 'pdm-schedule-windows' }, null, 2))
+}
+
+async function testPdmFeedbackLoop(): Promise<void> {
+  const root = join(tmpdir(), `dsh-device-assist-pdm-fb-${Date.now()}`)
+  mkdirSync(root, { recursive: true })
+  try {
+    const {
+      notePdmSuggestions,
+      applyPdmFeedback,
+      readPdmLoopStats,
+      readPdmFeedbackMap,
+    } = await import('./pdm_feedback.js')
+
+    const skipped = notePdmSuggestions(root, [
+      {
+        id: 'mes-only',
+        kind: 'inspect',
+        equipmentCode: 'X1',
+        equipmentName: '今日到期未逾期',
+        windowDays: 0,
+        overdueDays: 0,
+      },
+    ])
+    if (skipped !== 0) throw new Error('未逾期日历待办不得记入 AI 建议')
+
+    const n = notePdmSuggestions(root, [
+      {
+        id: 'pdm-a',
+        kind: 'maintain',
+        equipmentCode: 'A1',
+        equipmentName: '线体A',
+        overdueDays: 2,
+      },
+      {
+        id: 'pdm-b',
+        kind: 'repair_risk',
+        equipmentCode: 'B1',
+        equipmentName: '线体B',
+      },
+    ])
+    if (n !== 2) throw new Error(`AI 建议记账条数异常: ${n}`)
+    const again = notePdmSuggestions(root, [
+      { id: 'pdm-a', kind: 'maintain', overdueDays: 2 },
+    ])
+    if (again !== 0) throw new Error('同 id 不得重复计入建议')
+
+    const hitEarly = applyPdmFeedback(root, { id: 'pdm-a', action: 'hit' })
+    if (hitEarly.ok) throw new Error('未采纳不得标命中')
+
+    const forge = applyPdmFeedback(root, {
+      id: 'pdm-forged-never-noted',
+      action: 'adopt',
+      kind: 'repair_risk',
+      equipmentCode: 'FAKE',
+    })
+    if (forge.ok || forge.code !== 'not_suggested') {
+      throw new Error('禁止凭空造 AI 建议行再采纳')
+    }
+
+    const ad = applyPdmFeedback(root, { id: 'pdm-a', action: 'adopt' })
+    if (!ad.ok) throw new Error(ad.detail)
+    const ad2 = applyPdmFeedback(root, { id: 'pdm-a', action: 'adopt' })
+    if (ad2.ok || ad2.code !== 'already_adopted') throw new Error('重复采纳应拒绝')
+
+    const hit = applyPdmFeedback(root, { id: 'pdm-a', action: 'hit' })
+    if (!hit.ok) throw new Error(hit.detail)
+    const fa = applyPdmFeedback(root, { id: 'pdm-a', action: 'false_alarm' })
+    if (fa.ok) throw new Error('命中终态后不得改误报')
+
+    const adB = applyPdmFeedback(root, { id: 'pdm-b', action: 'adopt' })
+    if (!adB.ok) throw new Error(adB.detail)
+    const falseB = applyPdmFeedback(root, { id: 'pdm-b', action: 'false_alarm' })
+    if (!falseB.ok) throw new Error(falseB.detail)
+
+    const stats = readPdmLoopStats(root, 30, 88)
+    if (
+      stats.mesOpen !== 88 ||
+      stats.suggestions !== 2 ||
+      stats.adopted !== 2 ||
+      stats.hits !== 1 ||
+      stats.falseAlarms !== 1 ||
+      stats.adoptRatePct !== 100 ||
+      stats.hitRatePct !== 50
+    ) {
+      throw new Error(`闭环统计异常: ${JSON.stringify(stats)}`)
+    }
+    const map = readPdmFeedbackMap(root)
+    if (!map['pdm-a']?.adopted || map['pdm-a'].outcome !== 'hit' || map['pdm-a'].tier !== 'ai') {
+      throw new Error('feedbackMap 命中态异常')
+    }
+    if (map['pdm-b']?.outcome !== 'false_alarm') {
+      throw new Error('feedbackMap 误报态异常')
+    }
+
+    const { calibrateEquipmentsFromOutcomes } = await import('./pdm_feedback.js')
+    const none = calibrateEquipmentsFromOutcomes([
+      { equipmentCode: 'E1', outcome: 'false_alarm', outcomeAt: '2026-12-15T10:00:00+08:00' },
+    ], { nowYmd: '2026-12-15' })
+    if (none.length) throw new Error('单条闭环不得回灌')
+
+    const cal = calibrateEquipmentsFromOutcomes(
+      [
+        { equipmentCode: 'E1', outcome: 'false_alarm', outcomeAt: '2026-12-14T10:00:00+08:00' },
+        { equipmentCode: 'E1', outcome: 'false_alarm', outcomeAt: '2026-12-15T10:00:00+08:00' },
+        { equipmentCode: 'E2', outcome: 'hit', outcomeAt: '2026-12-14T10:00:00+08:00' },
+        { equipmentCode: 'E2', outcome: 'hit', outcomeAt: '2026-12-15T10:00:00+08:00' },
+      ],
+      { nowYmd: '2026-12-15' },
+    )
+    const e1 = cal.find((c) => c.equipmentCode === 'E1')
+    const e2 = cal.find((c) => c.equipmentCode === 'E2')
+    if (!e1 || e1.recurrenceBump !== 1 || !(e1.confidenceDelta < 0)) {
+      throw new Error(`误报回灌异常: ${JSON.stringify(e1)}`)
+    }
+    if (!e2 || e2.recurrenceBump !== 0 || !(e2.confidenceDelta > 0)) {
+      throw new Error(`命中回灌异常: ${JSON.stringify(e2)}`)
+    }
+
+    const { buildScheduleWindowHint, buildRepairRisk } = await import('./pdm_schedule.js')
+    const hint = buildScheduleWindowHint({
+      kind: 'repair_risk',
+      windowDays: 0,
+      priority: 'high',
+      stopHoursToday: 2,
+      workshopAvgStopHours: 0.5,
+    })
+    if (!/本班内/.test(hint) || !/停机时段/.test(hint)) {
+      throw new Error(`可排窗话术异常: ${hint}`)
+    }
+    const bumpedOut = buildRepairRisk({
+      equipmentCode: 'E1',
+      equipmentName: 'E1',
+      workshop: '成型',
+      deviceId: 'd-e1',
+      recurrenceMax: 2,
+      recurrenceFault: '电气故障',
+      stopHoursToday: 0,
+      stopHoursRecent: 0,
+      oeeLow: false,
+      openRepairTicketId: null,
+      recurrenceBump: 1,
+    })
+    if (bumpedOut) throw new Error('门槛+1 后复发=2 不得再出风险条')
+    const bumpedIn = buildRepairRisk({
+      equipmentCode: 'E1',
+      equipmentName: 'E1',
+      workshop: '成型',
+      deviceId: 'd-e1',
+      recurrenceMax: 3,
+      recurrenceFault: '电气故障',
+      stopHoursToday: 0,
+      stopHoursRecent: 0,
+      oeeLow: false,
+      openRepairTicketId: null,
+      recurrenceBump: 1,
+      calibrationNote: '误报 2/2，门槛+1',
+    })
+    if (!bumpedIn || !bumpedIn.scheduleWindowHint || !bumpedIn.calibrationNote) {
+      throw new Error('回灌后仍达门槛须带可排窗与回灌说明')
+    }
+    if (!/门槛\s*≥\s*3/.test((bumpedIn.evidence || []).map((e) => e.snippet).join('|'))) {
+      throw new Error('证据须写明回灌后门槛')
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+
+  console.log(JSON.stringify({ ok: true, path: 'pdm-feedback-loop' }, null, 2))
+}
+
+async function testMustDecideMerge(): Promise<void> {
+  const baseHealth = (over: Partial<HealthSnapshot>): HealthSnapshot => ({
+    deviceId: 'x',
+    score: 60,
+    level: 'watch',
+    confidence: 0.5,
+    oee: 0.7,
+    availability: 0.8,
+    performance: 0.8,
+    quality: 0.9,
+    openAlarms: 0,
+    criticalAlarms: 0,
+    updatedAt: '2026-01-01T00:00:00+08:00',
+    reasons: [],
+    formulaNote: 'test',
+    downtimeRisk: 40,
+    degradeSlope: 0,
+    lossYuanPerShift: 0,
+    unplannedStopHours: 0,
+    pdmWindowDays: 5,
+    leaderHint: '',
+    ...over,
+  })
+
+  const devices: Array<DeviceRecord & { health: HealthSnapshot }> = [
+    {
+      id: 'dev-a',
+      name: 'A机',
+      line: '一车间',
+      assetCode: 'A1',
+      mesCode: 'A1',
+      costCenter: '',
+      model: '',
+      vendor: '',
+      online: false,
+      updatedAt: '2026-01-01T00:00:00+08:00',
+      health: baseHealth({
+        deviceId: 'dev-a',
+        level: 'offline',
+        downtimeRisk: 90,
+        pdmWindowDays: 99,
+        leaderHint: '离线',
+      }),
+    },
+    {
+      id: 'dev-b',
+      name: 'B机',
+      line: '一车间',
+      assetCode: 'B1',
+      mesCode: 'B1',
+      costCenter: '',
+      model: '',
+      vendor: '',
+      online: true,
+      updatedAt: '2026-01-01T00:00:00+08:00',
+      health: baseHealth({
+        deviceId: 'dev-b',
+        level: 'alarm',
+        criticalAlarms: 1,
+        downtimeRisk: 75,
+        pdmWindowDays: 2,
+        leaderHint: '维修未闭环',
+      }),
+    },
+  ]
+
+  const pdmImmediate: PdmScheduleItem[] = [
+    {
+      id: 'pdm-b-maint',
+      deviceId: 'dev-b',
+      equipmentCode: 'B1',
+      equipmentName: 'B机',
+      workshop: '一车间',
+      kind: 'maintain',
+      windowDays: 0,
+      priority: 'high',
+      reasonSummary: '今日到期保养',
+      actionHint: '本班关单',
+      evidence: [],
+      gaps: [],
+      dueAt: null,
+      overdueDays: 0,
+      confidence: 0.8,
+      openRepairTicketId: 'repair-b-1',
+    },
+    {
+      id: 'pdm-c-risk',
+      deviceId: 'dev-c',
+      equipmentCode: 'C1',
+      equipmentName: 'C机',
+      workshop: '二车间',
+      kind: 'repair_risk',
+      windowDays: 0,
+      priority: 'medium',
+      reasonSummary: '复发旁证',
+      actionHint: '先核对联机',
+      evidence: [],
+      gaps: [],
+      dueAt: null,
+      overdueDays: 0,
+      confidence: 0.6,
+      openRepairTicketId: null,
+    },
+  ]
+
+  const rows = buildMustDecideToday({ devices, pdmImmediate, limit: 6 })
+  if (!rows.length) throw new Error('mustDecide empty')
+  if (rows.length > 6) throw new Error('mustDecide over limit')
+
+  const b = rows.find((r) => r.deviceId === 'dev-b')
+  if (!b) throw new Error('B机应入必断（矩阵+预测）')
+  if (!b.sources.includes('matrix') || !b.sources.includes('pdm')) {
+    throw new Error('B机应合并 matrix+pdm')
+  }
+  if (b.goto !== 'rca' || b.openRepairTicketId !== 'repair-b-1') {
+    throw new Error('有开修单须 goto=rca')
+  }
+
+  const c = rows.find((r) => r.deviceId === 'dev-c' || r.name === 'C机')
+  if (!c) throw new Error('C机预测立即应入表')
+  if (c.goto === 'rca') throw new Error('无开修单不得 goto=rca')
+  if (c.goto !== 'reports') throw new Error('纯预测立即应 goto=reports')
+
+  const a = rows.find((r) => r.deviceId === 'dev-a')
+  if (!a) throw new Error('离线 A机应入表')
+  if (a.goto === 'rca') throw new Error('离线无开修单不得进 rca')
+
+  console.log(
+    JSON.stringify(
+      { ok: true, path: 'must-decide', n: rows.length, top: rows[0]?.name },
+      null,
+      2,
+    ),
+  )
+}
+
+async function testKbMissGuide(): Promise<void> {
+  const empty = buildKbMissGuide({ faultDesc: '', kbError: 'empty_fault_desc' })
+  if (!empty.missing.some((m) => /故障现象|CREPAIR_DESC/.test(m))) {
+    throw new Error('空描述应提示缺 CREPAIR_DESC')
+  }
+  if (!empty.suggest.length) throw new Error('空描述应有补全建议')
+
+  const process = buildKbMissGuide({
+    faultDesc: '重复开单',
+    kbError: 'process_only_desc',
+  })
+  if (!process.missing.some((m) => /真实设备故障/.test(m))) {
+    throw new Error('流程话应提示缺真实现象')
+  }
+
+  const ticket: RepairTicket = {
+    id: 'r1',
+    repairId: 1,
+    repairCode: 'WX-1',
+    equipmentCode: 'E1',
+    equipmentName: '钻机1',
+    faultCode: 'JXGZ',
+    faultName: '机械故障',
+    faultDesc: '主轴异响停转',
+    status: '3',
+    statusName: '维修中',
+    urgent: false,
+    affectProduct: false,
+    applyAt: '2026-01-01',
+    applyBy: 'u',
+    startAt: null,
+    endAt: null,
+    workshop: '钻孔',
+    diagnosable: true,
+  }
+  const withSim = buildKbMissGuide({
+    faultDesc: '主轴异响停转',
+    faultCode: 'JXGZ',
+    kbError: 'kb_no_hit',
+    similar: [{ ticket, score: 0.72, why: '同机同描述' }],
+  })
+  if (withSim.similar.length !== 1) throw new Error('应带出相似单对照')
+  if (withSim.similar[0].repairCode !== 'WX-1') throw new Error('相似单号不对')
+  // 描述已含部位+现象时，缺的是知识库条目本身，不得编造换件
+  if (withSim.suggest.some((s) => /更换轴承|换件清单/.test(s))) {
+    throw new Error('空态禁止编造换件')
+  }
+
+  const short = buildKbMissGuide({ faultDesc: '坏了', kbError: 'kb_no_hit' })
+  if (!short.missing.some((m) => /部位|现象|过短/.test(m))) {
+    throw new Error('过短描述应提示缺部位/现象')
+  }
+
+  console.log(
+    JSON.stringify(
+      {
+        ok: true,
+        path: 'kb-miss-guide',
+        emptyMissing: empty.missing.length,
+        sim: withSim.similar.length,
+      },
+      null,
+      2,
+    ),
+  )
+}
+
+async function testNoSilentMock(): Promise<void> {
+  const root = join(tmpdir(), `dsh-device-assist-nosilent-${Date.now()}`)
+  mkdirSync(root, { recursive: true })
+  const prevHome = process.env.DSH_DEVICE_ASSIST_HOME
+  const prevForce = process.env.DSH_DEVICE_ASSIST_FORCE_MOCK
+  process.env.DSH_DEVICE_ASSIST_HOME = root
+  delete process.env.DSH_DEVICE_ASSIST_FORCE_MOCK
+  try {
+    const { resolveLiveSource: resolve } = await import('./adapters/device_api.js')
+    if (resolve() === 'mock') {
+      throw new Error('未显式 forceMock 时不得静默走演示厂')
+    }
+    if (resolve() !== 'mes' && resolve() !== 'api') {
+      throw new Error(`无真源配置时期望 mes/api，实际 ${resolve()}`)
+    }
+  } finally {
+    if (prevHome == null) delete process.env.DSH_DEVICE_ASSIST_HOME
+    else process.env.DSH_DEVICE_ASSIST_HOME = prevHome
+    if (prevForce == null) delete process.env.DSH_DEVICE_ASSIST_FORCE_MOCK
+    else process.env.DSH_DEVICE_ASSIST_FORCE_MOCK = prevForce
+    rmSync(root, { recursive: true, force: true })
+  }
+  console.log(JSON.stringify({ ok: true, path: 'no-silent-mock' }, null, 2))
+}
+
+async function testRepairHitGate(): Promise<void> {
+  const {
+    consumeRepairDiagnoseHit,
+    noteRepairDiagnosePendingHit,
+  } = await import('./metrics.js')
+
+  const empty = consumeRepairDiagnoseHit('', '')
+  if (empty.ok) throw new Error('empty ticket must fail hit gate')
+
+  const miss = consumeRepairDiagnoseHit('t-miss', '2026-12-15T00:00:00+08:00')
+  if (miss.ok || miss.code !== 'not_diagnosed') {
+    throw new Error('unregistered diagnose must not count hit')
+  }
+
+  noteRepairDiagnosePendingHit('t1', 'asof-a', false)
+  const ineligible = consumeRepairDiagnoseHit('t1', 'asof-a')
+  if (ineligible.ok || ineligible.code !== 'empty') {
+    throw new Error('empty diagnose must not count hit')
+  }
+
+  noteRepairDiagnosePendingHit('t2', 'asof-b', true)
+  const stale = consumeRepairDiagnoseHit('t2', 'asof-wrong')
+  if (stale.ok || stale.code !== 'stale') {
+    throw new Error('mismatched asOf must be stale')
+  }
+
+  const ok1 = consumeRepairDiagnoseHit('t2', 'asof-b')
+  if (!ok1.ok) throw new Error('eligible pending should consume once')
+  const ok2 = consumeRepairDiagnoseHit('t2', 'asof-b')
+  if (ok2.ok || ok2.code !== 'not_diagnosed') {
+    throw new Error('hit gate must be single-use')
+  }
+
+  console.log(JSON.stringify({ ok: true, path: 'repair-hit-gate' }, null, 2))
+}
+
 async function main(): Promise<void> {
   await testMockPath()
   await testMesMappingStub()
   await testMesReadOnlyGuard()
   await testMesStoreRoundtrip()
   await testReportPathContainment()
+  await testRepairDiagnoseHelpers()
+  await testPdmScheduleWindows()
+  await testPdmFeedbackLoop()
+  await testMustDecideMerge()
+  await testKbMissGuide()
+  await testNoSilentMock()
+  await testRepairHitGate()
 }
 
 main().catch((e) => {

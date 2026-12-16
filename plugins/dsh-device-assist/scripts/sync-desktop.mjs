@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 
 const PLUGIN_ID = '@zhongruan/dsh-device-assist'
 const SHORT = 'dsh-device-assist'
-const EXPECT_MARK = 'device-assist-0.2.38-review-harden'
+const EXPECT_MARK = 'device-assist-0.2.79-harden2'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const pluginRoot = join(__dirname, '..')
 const localAppData = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
@@ -207,8 +207,11 @@ function syncOne(home, version, clientSrc) {
         }
       })
     : false
-  if (patched + appended < 1 || !shellHasMark) {
-    die(`[${label}] desktop-shell 未写入 BUILD_MARK`)
+  if (!shellHasMark) {
+    die(`[${label}] desktop-shell 未写入 BUILD_MARK（patched=${patched} appended=${appended}）`)
+  }
+  if (patched + appended < 1) {
+    console.log(`[sync-desktop] shell 已含 ${EXPECT_MARK}，无需重写`)
   }
   console.log(
     `[sync-desktop] ok tenant=${label} version=${version} mark=${EXPECT_MARK} shellPatched=${patched} shellAppended=${appended}`,

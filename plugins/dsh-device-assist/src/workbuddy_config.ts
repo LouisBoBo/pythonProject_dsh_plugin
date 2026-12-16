@@ -17,6 +17,15 @@ export type WorkbuddyDeviceAssistCreds = {
   token: string
 }
 
+/** 鼎泰 AI 诊断（维修知识库），与 MES 分地址 */
+export type WorkbuddyDingtaiAiCreds = {
+  baseUrl: string
+  token: string
+}
+
+/** 鼎泰现场默认诊断服务（可被 yaml dingtai_ai.base_url 覆盖） */
+export const DEFAULT_DINGTAI_AI_BASE = 'http://113.90.149.166:19770/dingtai-api'
+
 export type WorkbuddyMesCreds = {
   baseUrl: string
   username: string
@@ -196,6 +205,19 @@ export function readWorkbuddyLlm(): WorkbuddyLlmCreds {
     }
   }
   return empty
+}
+
+/** 鼎泰 AI 诊断服务：yaml `dingtai_ai.*`，缺省用现场默认地址 */
+export function readWorkbuddyDingtaiAi(): WorkbuddyDingtaiAiCreds {
+  for (const path of workbuddyConfigCandidates()) {
+    const yaml = readYamlFile(path)
+    if (!yaml) continue
+    const sec = parseSectionFlat(yaml, 'dingtai_ai')
+    const baseUrl = (sec.base_url || '').replace(/\/+$/, '')
+    if (!baseUrl) continue
+    return { baseUrl, token: sec.token || '' }
+  }
+  return { baseUrl: DEFAULT_DINGTAI_AI_BASE, token: '' }
 }
 
 /** 真采集 API（可选）；优先于 mes.* */

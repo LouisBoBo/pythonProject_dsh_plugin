@@ -177,8 +177,23 @@ export const ALARM_TEMPLATES: Record<string, AlarmTemplate[]> = {
       detail: 'SCADA：氮气残氧接近 800 ppm 预警线，检查氮气管路压力。',
       source: 'scada',
     },
+    {
+      code: 'RF-MAINT-01',
+      level: 'warning',
+      title: '回流炉月度保养待办',
+      detail: 'ERP 待保养：热风马达与滤网点检模板 · 计划窗口内未关闭。',
+      source: 'erp',
+    },
   ],
-  'dev-aoi-01': [],
+  'dev-aoi-01': [
+    {
+      code: 'AOI-PM-01',
+      level: 'warning',
+      title: 'AOI 开班点检未完成',
+      detail: '待检任务：光源亮度与对位校准 · 窗口内未完成。',
+      source: 'mes',
+    },
+  ],
   'dev-cnc-01': [
     {
       code: 'CNC-OFF-01',

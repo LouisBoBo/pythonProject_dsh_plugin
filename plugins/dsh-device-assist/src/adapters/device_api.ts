@@ -36,6 +36,16 @@ import {
 import type { StopDeviceShare, StopLossShare } from '../types.js'
 import { notePlantStopHours, readAiHitRate } from '../metrics.js'
 import { MesHttpError } from './mes_http.js'
+import {
+  formatPdmSummaryMarkdown,
+  getPdmScheduleItem,
+  listPdmImmediateItems,
+  listPdmSchedule,
+  pdmMissionSummary,
+  pdmWindowByDeviceCode,
+} from '../pdm_schedule.js'
+import { buildMustDecideToday } from '../must_decide.js'
+export { listPdmSchedule, getPdmScheduleItem, formatPdmSummaryMarkdown }
 
 export class DeviceApiError extends Error {
   code: 'not_configured' | 'api_error' | 'not_found' | 'auth_error'
@@ -48,20 +58,16 @@ export class DeviceApiError extends Error {
 export type LiveSourceKind = 'mock' | 'api' | 'mes'
 
 /**
- * 数据源优先级（谨慎）：
- * 1) forceMock → mock
+ * 数据源优先级（谨慎 · 禁止静默假厂）：
+ * 1) forceMock → mock（仅显式联调/自测）
  * 2) device_assist.base_url → 专用采集 API
- * 3) mes.base_url → 公司 MES/ERP
- * 4) 否则 mock（演示）
+ * 3) 否则 mes（未配置时由下游报 not_configured / 空列表，绝不回落演示厂）
  */
 export function resolveLiveSource(): LiveSourceKind {
   const cfg = loadConfig()
   if (cfg.forceMock) return 'mock'
   if (readWorkbuddyDeviceAssist().baseUrl) return 'api'
-  const mes = readWorkbuddyMes()
-  if (mes.baseUrl && (mes.token || (mes.username && mes.password))) return 'mes'
-  if (mes.baseUrl) return 'mes' // 允许先探测，登录时再报缺账号
-  return 'mock'
+  return 'mes'
 }
 
 function useMock(): boolean {
@@ -92,16 +98,13 @@ export function currentSource(): DataSourceMeta {
   const kind = resolveLiveSource()
   const cfg = loadConfig()
   if (kind === 'mock') {
-    const why = cfg.forceMock
-      ? hint.configured
-        ? 'forceMock=true，已忽略系统配置中的 MES/采集 API'
-        : `未启用真源；演示厂区 ${MOCK_PLANT.plantName}`
-      : `未配置可用凭证；演示厂区 ${MOCK_PLANT.plantName}`
     return {
       mode: 'mock',
       label: 'MES/ERP Mock（开发演示）',
       asOf: shanghaiIso(),
-      note: why,
+      note: hint.configured
+        ? 'forceMock=true，已忽略系统配置中的 MES/采集 API（演示数据，非现场）'
+        : `forceMock=true；演示厂区 ${MOCK_PLANT.plantName}（非现场）`,
     }
   }
   if (kind === 'api') {
@@ -317,10 +320,29 @@ async function buildMission(
     (d) => d.health.level === 'alarm' || d.health.level === 'offline' || d.health.criticalAlarms > 0,
   ).length
 
-  const immediate = enriched.filter((d) => d.health.pdmWindowDays === 0).length
-  const within3d = enriched.filter((d) => d.health.pdmWindowDays > 0 && d.health.pdmWindowDays <= 3).length
-  const within7d = enriched.filter((d) => d.health.pdmWindowDays > 3 && d.health.pdmWindowDays <= 7).length
-  const watchPdm = enriched.filter((d) => d.health.pdmWindowDays > 7).length
+  // 与 /api/pdm/schedule 同源（按条）；失败时回退设备卡粗算
+  let immediate = 0
+  let within3d = 0
+  let within7d = 0
+  let watchPdm = 0
+  let pdmByKind = { maintain: 0, inspect: 0, repair_risk: 0 }
+  let overdueMaintain = 0
+  let overdueInspect = 0
+  try {
+    const pdmSum = await pdmMissionSummary()
+    immediate = pdmSum.immediate
+    within3d = pdmSum.within3d
+    within7d = pdmSum.within7d
+    watchPdm = pdmSum.watch
+    pdmByKind = pdmSum.byKind
+    overdueMaintain = pdmSum.overdueMaintain
+    overdueInspect = pdmSum.overdueInspect
+  } catch {
+    immediate = enriched.filter((d) => d.health.pdmWindowDays === 0).length
+    within3d = enriched.filter((d) => d.health.pdmWindowDays > 0 && d.health.pdmWindowDays <= 3).length
+    within7d = enriched.filter((d) => d.health.pdmWindowDays > 3 && d.health.pdmWindowDays <= 7).length
+    watchPdm = enriched.filter((d) => d.health.pdmWindowDays > 7).length
+  }
 
   const yuanShift = enriched.reduce((n, d) => n + d.health.lossYuanPerShift, 0)
   const unplannedStopHoursPlant = Number(
@@ -673,6 +695,24 @@ async function buildMission(
       `这里只帮你排轻重缓急，MES 里能查的台账不重复列。`
     : '暂时没有设备数据'
 
+  // 今日必断：三源合成；失败降级为空，绝不拖垮总览主路径
+  let mustDecide: MissionOverview['mustDecide'] = []
+  try {
+    let pdmImmediate: Awaited<ReturnType<typeof listPdmImmediateItems>> = []
+    try {
+      pdmImmediate = await listPdmImmediateItems(12)
+    } catch {
+      pdmImmediate = []
+    }
+    mustDecide = buildMustDecideToday({
+      devices: enriched,
+      pdmImmediate,
+      limit: 6,
+    })
+  } catch {
+    mustDecide = []
+  }
+
   return {
     collect: {
       onlineDevices,
@@ -690,7 +730,15 @@ async function buildMission(
       aiHits: aiHit.hits,
       aiJudges: aiHit.judges,
     },
-    pdm: { immediate, within3d, within7d, watch: watchPdm },
+    pdm: {
+      immediate,
+      within3d,
+      within7d,
+      watch: watchPdm,
+      byKind: pdmByKind,
+      overdueMaintain,
+      overdueInspect,
+    },
     loss: {
       yuanShift,
       unplannedStopHoursPlant,
@@ -711,6 +759,7 @@ async function buildMission(
     },
     insight,
     priorityQueue,
+    mustDecide,
   }
 }
 
@@ -728,6 +777,19 @@ export async function buildOverview(): Promise<OverviewPayload> {
       const health = await getHealth(d.id)
       enriched.push({ ...d, health })
     }
+  }
+  // 单台 pdmWindowDays = 该机排程条目最小窗（有证据才覆盖）
+  try {
+    const winMap = await pdmWindowByDeviceCode()
+    if (winMap.size) {
+      enriched = enriched.map((d) => {
+        const w = winMap.get(d.assetCode)
+        if (w == null) return d
+        return { ...d, health: { ...d.health, pdmWindowDays: w } }
+      })
+    }
+  } catch {
+    /* 排程失败不挡总览 */
   }
   const summary = {
     total: enriched.length,

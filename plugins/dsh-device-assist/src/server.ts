@@ -5,19 +5,38 @@ import {
   buildOverview,
   currentSource,
   DeviceApiError,
+  formatPdmSummaryMarkdown,
   getDevice,
   getHealth,
+  getPdmScheduleItem,
   getTelemetry,
   listAlarms,
+  listPdmSchedule,
   probeLiveSource,
   resolveLiveSource,
 } from './adapters/device_api.js'
+import { MesHttpError } from './adapters/mes_http.js'
 import { loadConfig, publicConfigView, saveConfig } from './config.js'
 import { buildLeadershipBrief } from './brief.js'
 import { runDiagnose } from './diagnose.js'
+import { runRepairDiagnose } from './repair_diagnose.js'
+import { listOpenRepairs, getRepairTicket } from './repair_tickets.js'
 import { generateReport } from './report.js'
 import { listReports, readReportMarkdown } from './store.js'
-import { packageRoot, PLUGIN_VERSION } from './util.js'
+import {
+  consumeRepairDiagnoseHit,
+  readAiHitRate,
+  recordAiHit,
+} from './metrics.js'
+import {
+  applyPdmFeedback,
+  notePdmSuggestions,
+  readPdmFeedbackMap,
+  readPdmLoopStats,
+  type PdmFeedbackAction,
+} from './pdm_feedback.js'
+import { clearPdmScheduleCache } from './pdm_schedule.js'
+import { packageRoot, PLUGIN_VERSION, shanghaiIso } from './util.js'
 import { publicMesConfig, saveMesStore } from './mes_store.js'
 import { publicDeviceSourceHint, readWorkbuddyLlm, readWorkbuddyMes } from './workbuddy_config.js'
 
@@ -33,6 +52,9 @@ export function getListenAddr(): string {
 }
 
 const DESKTOP_ORIGIN = 'dsh-app://app'
+/** 插件页必须带此头；防本机恶意页对写接口 CSRF（改 MES 凭证 / forceMock / 灌命中） */
+const PLUGIN_REQ_HEADER = 'x-dsh-device-assist'
+const PLUGIN_REQ_VALUE = '1'
 
 function requestOrigin(req: IncomingMessage): string {
   return String(req.headers.origin || '').trim()
@@ -55,12 +77,24 @@ function corsHeaders(req?: IncomingMessage): Record<string, string> {
   if (origin && isTrustedBrowserOrigin(origin)) {
     return {
       'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, X-DSH-Device-Assist',
       'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,OPTIONS',
       Vary: 'Origin',
     }
   }
   return {}
+}
+
+/** POST/PUT/PATCH 须带插件头；简单跨站表单无法自定义头 */
+function rejectUnsafeMutation(req: IncomingMessage, res: ServerResponse): boolean {
+  const m = (req.method || 'GET').toUpperCase()
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return false
+  const h = String(req.headers[PLUGIN_REQ_HEADER] || '').trim()
+  if (h !== PLUGIN_REQ_VALUE) {
+    send(res, 403, { ok: false, detail: '拒绝跨站写请求' }, req)
+    return true
+  }
+  return false
 }
 
 function send(res: ServerResponse, status: number, body: unknown, req?: IncomingMessage): void {
@@ -143,6 +177,12 @@ function fail(res: ServerResponse, req: IncomingMessage, e: unknown): void {
     send(res, status, { ok: false, code: e.code, detail: e.message }, req)
     return
   }
+  if (e instanceof MesHttpError) {
+    const status =
+      e.code === 'not_configured' || e.code === 'auth_error' ? 400 : e.status && e.status >= 400 ? e.status : 500
+    send(res, status, { ok: false, code: e.code, detail: e.message }, req)
+    return
+  }
   send(res, 500, { ok: false, code: 'error', detail: e instanceof Error ? e.message : String(e) }, req)
 }
 
@@ -178,6 +218,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   if (rejectNonLoopback(req, res)) return
+  if (rejectUnsafeMutation(req, res)) return
 
   // 本机托管 ECharts（离线可用，不依赖外网 CDN）
   if (method === 'GET' && path === '/vendor/echarts.min.js') {
@@ -241,12 +282,196 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       return
     }
 
+    if (method === 'GET' && path === '/api/pdm/schedule') {
+      const q = query(req)
+      const kind = String(q.get('kind') || '').trim() || undefined
+      const workshop = String(q.get('workshop') || '').trim() || undefined
+      const scope = String(q.get('scope') || '').trim() || undefined
+      const maxWindowDays = Number(q.get('maxWindowDays') || 7)
+      const out = await listPdmSchedule({
+        kind,
+        workshop,
+        scope,
+        maxWindowDays,
+        page: Number(q.get('page') || 1),
+        pageSize: Number(q.get('pageSize') || 50),
+      })
+      // 闭环：仅记 AI 档（维修风险/逾期）；MES 待办用实时 total，不进账本堆库存
+      const forNote = await listPdmSchedule({
+        kind,
+        workshop,
+        maxWindowDays,
+        page: 1,
+        pageSize: 500,
+      })
+      notePdmSuggestions(cfg.dataRoot, forNote.items)
+      const mesOpen = Number(forNote.total) || Number(forNote.summary?.total) || 0
+      send(
+        res,
+        200,
+        {
+          ok: true,
+          ...out,
+          loop: readPdmLoopStats(cfg.dataRoot, 30, mesOpen),
+          feedbackMap: readPdmFeedbackMap(cfg.dataRoot),
+          source: currentSource(),
+        },
+        req,
+      )
+      return
+    }
+
+    if (method === 'GET' && path.startsWith('/api/pdm/schedule/')) {
+      const id = decodeURIComponent(path.slice('/api/pdm/schedule/'.length).split('?')[0])
+      const item = await getPdmScheduleItem(id)
+      if (!item) {
+        send(res, 404, { ok: false, code: 'not_found', detail: '排程条目不存在' }, req)
+        return
+      }
+      send(res, 200, { ok: true, item, source: currentSource() }, req)
+      return
+    }
+
+    if (method === 'GET' && path === '/api/pdm/feedback') {
+      const days = Number(query(req).get('days') || 30)
+      const mesOpen = Number(query(req).get('mesOpen') || 0)
+      send(
+        res,
+        200,
+        {
+          ok: true,
+          loop: readPdmLoopStats(cfg.dataRoot, days, mesOpen),
+          feedbackMap: readPdmFeedbackMap(cfg.dataRoot),
+        },
+        req,
+      )
+      return
+    }
+
+    if (method === 'POST' && path === '/api/pdm/feedback') {
+      const body = await readJson(req)
+      const action = String(body.action || '').trim() as PdmFeedbackAction
+      const result = applyPdmFeedback(cfg.dataRoot, {
+        id: String(body.id || '').trim(),
+        action,
+        kind: body.kind != null ? String(body.kind) : undefined,
+        equipmentCode: body.equipmentCode != null ? String(body.equipmentCode) : undefined,
+        equipmentName: body.equipmentName != null ? String(body.equipmentName) : undefined,
+      })
+      if (!result.ok) {
+        send(res, 400, { ok: false, code: result.code, detail: result.detail }, req)
+        return
+      }
+      // 命中/误报后清排程缓存，下次列表带闭环回灌门槛
+      if (action === 'hit' || action === 'false_alarm') {
+        clearPdmScheduleCache()
+      }
+      send(
+        res,
+        200,
+        {
+          ok: true,
+          row: result.row,
+          loop: result.stats,
+          feedbackMap: readPdmFeedbackMap(cfg.dataRoot),
+        },
+        req,
+      )
+      return
+    }
+
+    if (method === 'POST' && path === '/api/pdm/summary') {
+      const body = await readJson(req)
+      const maxWindowDays = Number(body.maxWindowDays || 7)
+      const out = await listPdmSchedule({
+        kind: body.kind ? String(body.kind) : undefined,
+        workshop: body.workshop ? String(body.workshop) : undefined,
+        maxWindowDays,
+        page: 1,
+        pageSize: 500,
+      })
+      const markdown = formatPdmSummaryMarkdown(out.items, out.summary, out.asOf || shanghaiIso())
+      send(
+        res,
+        200,
+        {
+          ok: true,
+          items: out.items,
+          total: out.total,
+          markdown,
+          summary: out.summary,
+          asOf: out.asOf,
+          source: currentSource(),
+        },
+        req,
+      )
+      return
+    }
+
     if (method === 'POST' && path === '/api/diagnose') {
       const body = await readJson(req)
       const deviceId = String(body.deviceId || '').trim()
       const windowMin = Number(body.windowMin || 30)
       const result = await runDiagnose(deviceId, windowMin)
       send(res, 200, { ok: true, diagnose: result }, req)
+      return
+    }
+
+    if (method === 'GET' && path === '/api/repairs/open') {
+      const q = query(req)
+      const page = Number(q.get('page') || 1)
+      const pageSize = Number(q.get('pageSize') || 10)
+      const days = Number(q.get('days') || 30)
+      const out = await listOpenRepairs({ page, pageSize, days })
+      send(res, 200, { ok: true, ...out, source: currentSource() }, req)
+      return
+    }
+
+    if (method === 'GET' && path.startsWith('/api/repairs/') && path !== '/api/repairs/open') {
+      const id = decodeURIComponent(path.slice('/api/repairs/'.length).split('?')[0])
+      const ticket = await getRepairTicket(id)
+      if (!ticket) {
+        send(res, 404, { ok: false, code: 'not_found', detail: '维修单不存在' }, req)
+        return
+      }
+      send(res, 200, { ok: true, ticket, source: currentSource() }, req)
+      return
+    }
+
+    if (method === 'POST' && path === '/api/repair-diagnose') {
+      const body = await readJson(req)
+      const ticketId = String(body.ticketId || body.repairKey || '').trim()
+      const faultDesc =
+        body.faultDesc != null ? String(body.faultDesc) : undefined
+      const user = body.user != null ? String(body.user) : undefined
+      const result = await runRepairDiagnose({ ticketId, faultDesc, user })
+      send(res, 200, { ok: true, diagnose: result }, req)
+      return
+    }
+
+    /** 现场确认「采纳 AI 研判」→ 计入驾驶舱命中率分子（须匹配近期研判凭证） */
+    if (method === 'POST' && path === '/api/repair-diagnose/hit') {
+      const body = await readJson(req)
+      const ticketId = String(body.ticketId || body.repairKey || '').trim()
+      const asOf = String(body.asOf || '').trim()
+      const gate = consumeRepairDiagnoseHit(ticketId, asOf)
+      if (!gate.ok) {
+        send(res, 400, { ok: false, error: gate.code, detail: gate.detail }, req)
+        return
+      }
+      recordAiHit(cfg.dataRoot)
+      const rate = readAiHitRate(cfg.dataRoot)
+      send(
+        res,
+        200,
+        {
+          ok: true,
+          hitRatePct: rate.hitRatePct,
+          hits: rate.hits,
+          judges: rate.judges,
+        },
+        req,
+      )
       return
     }
 
@@ -323,12 +548,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
             hasPassword: Boolean(mes.password),
             hasToken: Boolean(mes.token),
             enterpriseCode: mes.enterpriseCode || store.enterpriseCode || '',
-            storePath: store.storePath,
+            instanceId: mes.instanceId || store.instanceId || '',
+            // 不回传 storePath 等本机绝对路径
           },
           llmConfigured: Boolean(readWorkbuddyLlm().baseUrl && readWorkbuddyLlm().apiKey),
           hint:
             'MES 账号请到「系统设置 → 设备MES」填写（随本插件安装出现；写入本机 ~/.dsh/workbuddy-mes.yaml）。' +
-            '对鼎泰业务数据仅只读，禁止工单/状态写回。本页只调调度（端口/轮询/forceMock）。关闭 forceMock 后走真源。',
+            '对鼎泰业务数据仅只读，禁止工单/状态写回。本页只调调度（端口/轮询/forceMock）。默认走 MES 真源；仅显式打开 forceMock 才用演示数据。',
         },
         req,
       )

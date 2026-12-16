@@ -33,6 +33,7 @@ import {
   mesGetOptional,
   mesPostReadOptional,
 } from './mes_http.js'
+import { isQueueStatus, mapRepairRow } from '../repair_tickets.js'
 
 export const MES_TELEMETRY_SCHEMA = 'dingtai-cnc-eap-v1'
 const ID_PREFIX = 'dt-'
@@ -83,6 +84,9 @@ function maxParts(a: StopParts, b: StopParts): StopParts {
 type RepairOpenMeta = {
   errorName: string
   statusName: string
+  /** 可进根因研判队列的工单（待派工/已派工/维修中） */
+  rcaTicketId?: string | null
+  rcaDiagnosable?: boolean
 }
 
 type CacheBag = {
@@ -102,6 +106,9 @@ type CacheBag = {
   /** 未关闭维修单 → 设备编码（assetCode） */
   repairOpenByCode: Map<string, RepairOpenMeta>
   maintAlerts: AlarmRecord[]
+  /** 保养/点检原始行（供提前排程归一化） */
+  maintRaw: JsonRow[]
+  inspRaw: JsonRow[]
 }
 
 type JsonRow = Record<string, unknown>
@@ -133,6 +140,41 @@ export function clearMesErpCache(): void {
   stopEnrichPromise = null
   cache = null
   stickyStop = null
+  // 排程缓存与 MES 缓存同生命周期
+  void import('../pdm_schedule.js')
+    .then((m) => m.clearPdmScheduleCache())
+    .catch(() => {})
+}
+
+/** 提前排程只读上下文（缓存快照） */
+export type MesPdmContext = {
+  devices: DeviceRecord[]
+  byId: Map<string, DeviceRecord>
+  byCode: Map<string, DeviceRecord>
+  live: Map<string, { status: string; oee: number; progress: number }>
+  stopByCode: Map<string, { seconds: number }>
+  repairs: AlarmRecord[]
+  repairOpenByCode: Map<string, RepairOpenMeta>
+  maintRaw: JsonRow[]
+  inspRaw: JsonRow[]
+}
+
+export async function mesGetPdmContext(): Promise<MesPdmContext> {
+  const cred = (
+    await import('../workbuddy_config.js')
+  ).readWorkbuddyMes()
+  const c = await loadCache(cred)
+  return {
+    devices: c.devices,
+    byId: c.byId,
+    byCode: c.byCode,
+    live: c.live,
+    stopByCode: c.stopByCode,
+    repairs: c.repairs,
+    repairOpenByCode: c.repairOpenByCode,
+    maintRaw: c.maintRaw || [],
+    inspRaw: c.inspRaw || [],
+  }
 }
 
 type ReasonParts = {
@@ -608,6 +650,24 @@ function shanghaiDayRange(): { start: string; end: string } {
   return { start: `${ymd} 00:00:00`, end: `${ymd} 23:59:59` }
 }
 
+/** 上海自然日 ±N：点检任务窗常跨多日（如 3次/月），仅查当日会漏单 */
+function shanghaiRangeAround(backDays: number, forwardDays: number): { start: string; end: string } {
+  const { ymd } = shanghaiDayParts()
+  const [y, m, d] = ymd.split('-').map(Number)
+  const base = Date.UTC(y, m - 1, d)
+  const startDt = new Date(base)
+  startDt.setUTCDate(startDt.getUTCDate() - Math.max(0, backDays))
+  const endDt = new Date(base)
+  endDt.setUTCDate(endDt.getUTCDate() + Math.max(0, forwardDays))
+  const fmt = (dt: Date) => {
+    const yy = dt.getUTCFullYear()
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0')
+    const dd = String(dt.getUTCDate()).padStart(2, '0')
+    return `${yy}-${mm}-${dd}`
+  }
+  return { start: `${fmt(startDt)} 00:00:00`, end: `${fmt(endDt)} 23:59:59` }
+}
+
 /** HH:MM:SS / 纯秒数字 → 秒；禁止把小数小时当金额编造 */
 function parseDurationSeconds(v: unknown): number {
   if (v == null || v === '') return 0
@@ -874,13 +934,16 @@ async function loadCache(cred: WorkbuddyMesCreds): Promise<CacheBag> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache
 
   const { start, end } = shanghaiDayRange()
+  // 点检：前后各扩 7 天，才能吃到「3次/月」等跨日标准窗（空 start/end 会 400）
+  const inspRange = shanghaiRangeAround(7, 7)
   const repairPath =
     `/api/eam/Repair/GetRepairDatas?condition=&startTime=${encodeURIComponent(start)}` +
     `&endTime=${encodeURIComponent(end)}&errorCode=&workshop=&Status=&pageIndex=1&pageSize=100`
   const maintPath =
-    '/api/eam/Maintain/GetWaitingTasks?templateName=&parentWcNo=&condition=&datapart=&pageIndex=1&pageSize=100&templateType='
+    '/api/eam/Maintain/GetWaitingTasks?templateName=&parentWcNo=&condition=&datapart=&pageIndex=1&pageSize=200&templateType='
   const inspPath =
-    `/api/dt/Report/GetWaitingTasks?templateName=&parentWcNo=&condition=&pageIndex=1&pageSize=50&startTime=${encodeURIComponent(start)}&endTime=${encodeURIComponent(end)}&templateType=`
+    `/api/dt/Report/GetWaitingTasks?templateName=&parentWcNo=&condition=&pageIndex=1&pageSize=200` +
+    `&startTime=${encodeURIComponent(inspRange.start)}&endTime=${encodeURIComponent(inspRange.end)}&templateType=`
 
   // 总览关键路径全部并行：任一路超时/中断 → 空结果，不整页失败
   const [ledger, cxRows, zkRows, repairBody, maintBody, inspBody] = await Promise.all([
@@ -969,21 +1032,54 @@ async function loadCache(cred: WorkbuddyMesCreds): Promise<CacheBag> {
   const repairs: AlarmRecord[] = []
   const repairOpenByCode = new Map<string, RepairOpenMeta>()
   for (const row of asMesItems(repairBody)) {
-    const code = str(row.CWC_NO)
+    const mapped = mapRepairRow(row)
+    const code = mapped?.equipmentCode || str(row.CWC_NO)
     const d = byCode.get(code)
     if (!d) continue
-    const statusName = str(row.CSTATUS_NAME) || str(row.CSTATUS)
-    if (/关闭|完成|已完成|CLOSED|DONE/i.test(statusName)) continue
+    const statusName = (mapped?.statusName || str(row.CSTATUS_NAME) || str(row.CSTATUS)).trim()
+    if (/关闭|完成|已完成|CLOSED|DONE|作废|取消/i.test(statusName)) continue
+    if (mapped?.endAt) continue
     const errorName =
-      str(row.CERROR_NAME) || str(row.CCAUSE) || str(row.CERROR_DESC) || '未填故障类型'
-    const urgent = str(row.CIS_URGENT) === 'Y' || /紧急/.test(str(row.CIS_URGENT_ZH))
-    // 同一机多张开修单：保留更紧急/维修中的状态名，故障名取已有或新值
+      (mapped?.faultName && mapped.faultName !== '未填故障类型' ? mapped.faultName : '') ||
+      str(row.CERROR_NAME) ||
+      str(row.CCAUSE) ||
+      str(row.CERROR_DESC) ||
+      '未填故障类型'
+    const urgent =
+      !!mapped?.urgent || str(row.CIS_URGENT) === 'Y' || /紧急/.test(str(row.CIS_URGENT_ZH))
+    const ticketId = mapped?.id || `repair-${str(row.CREPAIR_CODE) || str(row.CID) || code}`
+    const inRcaQueue = isQueueStatus(statusName)
+    const rcaDiagnosable = !!(mapped && mapped.diagnosable && inRcaQueue)
+    // 同一机多张开修单：保留更紧急/维修中的状态名；RCA 优先可研判单
     const prev = repairOpenByCode.get(code)
-    if (!prev || /维修中/.test(statusName) || (!/维修中/.test(prev.statusName) && urgent)) {
-      repairOpenByCode.set(code, { errorName, statusName: statusName || 'open' })
+    const nextMeta: RepairOpenMeta = {
+      errorName,
+      statusName: statusName || 'open',
+      rcaTicketId: prev?.rcaTicketId || null,
+      rcaDiagnosable: !!prev?.rcaDiagnosable,
     }
+    if (!prev || /维修中/.test(statusName) || (!/维修中/.test(prev.statusName) && urgent)) {
+      nextMeta.errorName = errorName
+      nextMeta.statusName = statusName || 'open'
+    } else {
+      nextMeta.errorName = prev.errorName
+      nextMeta.statusName = prev.statusName
+    }
+    if (inRcaQueue) {
+      if (!prev?.rcaDiagnosable && rcaDiagnosable) {
+        nextMeta.rcaTicketId = ticketId
+        nextMeta.rcaDiagnosable = true
+      } else if (!prev?.rcaTicketId) {
+        nextMeta.rcaTicketId = ticketId
+        nextMeta.rcaDiagnosable = rcaDiagnosable
+      } else if (prev.rcaDiagnosable) {
+        nextMeta.rcaTicketId = prev.rcaTicketId
+        nextMeta.rcaDiagnosable = true
+      }
+    }
+    repairOpenByCode.set(code, nextMeta)
     repairs.push({
-      id: `repair-${str(row.CREPAIR_CODE) || str(row.CID) || code}`,
+      id: ticketId,
       deviceId: d.id,
       code: str(row.CREPAIR_CODE) || str(row.CERROR_CODE) || 'REPAIR',
       level: urgent || /待派工|维修中/.test(statusName) ? 'critical' : 'warning',
@@ -1027,10 +1123,17 @@ async function loadCache(cred: WorkbuddyMesCreds): Promise<CacheBag> {
     maintAlerts.push({
       id: `maint-${str(row.CID) || asset}`,
       deviceId,
-      code: str(row.TemplateNo) || str(row.CTEMPLATE_NO) || 'MAINT',
+      code: str(row.CTEMP_NO) || str(row.TemplateNo) || str(row.CTEMPLATE_NO) || 'MAINT',
       level: 'warning',
-      title: str(row.TemplateName) || str(row.CTEMPLATE_NAME) || '待保养任务',
-      detail: str(row.TaskDesc) || str(row.CVALID_TIME) || '鼎泰待保养任务',
+      title:
+        str(row.CTEMP_NAME) ||
+        str(row.TemplateName) ||
+        str(row.CTEMPLATE_NAME) ||
+        '待保养任务',
+      detail:
+        [str(row.CTASK_TAG), str(row.CTASK_STAND_TIME_E) || str(row.CVALID_TIME), str(row.TaskDesc)]
+          .filter(Boolean)
+          .join(' · ') || '鼎泰待保养任务',
       startedAt: shanghaiIso(),
       endedAt: null,
       source: 'mes',
@@ -1048,10 +1151,13 @@ async function loadCache(cred: WorkbuddyMesCreds): Promise<CacheBag> {
     maintAlerts.push({
       id: `pm-${str(row.CID) || asset}`,
       deviceId: d.id,
-      code: str(row.TemplateNo) || 'PM',
+      code: str(row.CTEMP_NO) || str(row.TemplateNo) || 'PM',
       level: 'warning',
-      title: str(row.TemplateName) || '待检任务',
-      detail: '鼎泰待检任务未关闭',
+      title: str(row.CTEMP_NAME) || str(row.TemplateName) || '待检任务',
+      detail:
+        [str(row.CTASK_TAG), str(row.CTASK_STAND_TIME_S), str(row.CTASK_STAND_TIME_E)]
+          .filter(Boolean)
+          .join(' · ') || '鼎泰待检任务未关闭',
       startedAt: shanghaiIso(),
       endedAt: null,
       source: 'mes',
@@ -1071,6 +1177,8 @@ async function loadCache(cred: WorkbuddyMesCreds): Promise<CacheBag> {
     repairs,
     repairOpenByCode,
     maintAlerts,
+    maintRaw: asMesItems(maintBody),
+    inspRaw: asMesItems(inspBody),
   }
   cache = bag
   if (needStopEnrich && !stopEnrichPromise) {
@@ -1178,6 +1286,12 @@ function healthFromCache(c: CacheBag, deviceId: string): HealthSnapshot {
     `unplannedStopHours=EAP_RECORD积分停机/离线/报警（异步）或 MONITOR.AlarmTime；` +
     `单机时段见打开设备；lossYuan=0（MES 无单价，不编造）；只读对接`
 
+  const repairMeta = c.repairOpenByCode.get(device.assetCode)
+  const rcaTicketId =
+    repairMeta?.rcaDiagnosable && repairMeta.rcaTicketId
+      ? String(repairMeta.rcaTicketId)
+      : null
+
   return {
     deviceId,
     score,
@@ -1189,6 +1303,8 @@ function healthFromCache(c: CacheBag, deviceId: string): HealthSnapshot {
     quality: Number(quality.toFixed(4)),
     openAlarms: open.length,
     criticalAlarms: critical,
+    rcaTicketId,
+    rcaDiagnosable: !!rcaTicketId,
     updatedAt: shanghaiIso(),
     reasons,
     formulaNote,

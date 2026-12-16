@@ -9,7 +9,7 @@ export type DeviceAssistConfig = {
   dataRoot: string
   /** 看板轮询秒数（仅本地调度，不是业务凭证） */
   pollSec: number
-  /** 强制 Mock；真 API 未配时也走 Mock */
+  /** 仅显式 true 时走演示厂；默认 false，三模块只读 MES/采集真源 */
   forceMock: boolean
 }
 
@@ -75,6 +75,13 @@ export type HealthSnapshot = {
   quality: number
   openAlarms: number
   criticalAlarms: number
+  /**
+   * 可进「故障根因研判」的开修单 id（待派工/已派工/维修中且有描述）。
+   * 无则画像抽屉不展示研判按钮，避免空跳转。
+   */
+  rcaTicketId?: string | null
+  /** 与 rcaTicketId 对应，是否 diagnosable（描述≥4字） */
+  rcaDiagnosable?: boolean
   updatedAt: string
   reasons: string[]
   /** 健康分计算说明（可对账） */
@@ -188,6 +195,26 @@ export type DataSourceMeta = {
   note: string
 }
 
+/** 总览「今日必断」行：领导拍板用，MES 只读证据 */
+export type MustDecideSource = 'matrix' | 'pdm' | 'rca'
+
+export type MustDecideItem = {
+  rank: number
+  deviceId: string
+  name: string
+  sources: MustDecideSource[]
+  ask: string
+  why: string
+  ifIgnore: string
+  action: string
+  /** peek=画像；plan=根因列表；reports=预测；rca=带开修单进根因 */
+  goto: 'peek' | 'plan' | 'reports' | 'rca'
+  openRepairTicketId: string | null
+  pdmItemId: string | null
+  downtimeRisk: number
+  pdmWindowDays: number
+}
+
 /** 紧扣需求五要点的厂级可对账指标 */
 export type MissionOverview = {
   /** ① 实时采集 */
@@ -218,12 +245,15 @@ export type MissionOverview = {
     /** 研判发起次数 */
     aiJudges: number
   }
-  /** ④ 预测性维护 */
+  /** ④ 预测性维护（与 /api/pdm/schedule 同源，按条计数） */
   pdm: {
     immediate: number
     within3d: number
     within7d: number
     watch: number
+    byKind?: { maintain: number; inspect: number; repair_risk: number }
+    overdueMaintain?: number
+    overdueInspect?: number
   }
   /** ⑤ 非计划停机产能损失（先时长、后金额） */
   loss: {
@@ -274,6 +304,11 @@ export type MissionOverview = {
     lossYuanPerShift: number
     pdmWindowDays: number
   }>
+  /**
+   * 今日必断（三源合成）：高危矩阵 + 预测立即窗 + 待研判开修。
+   * 与 priorityQueue 并存；失败时为空数组，不得拖垮总览。
+   */
+  mustDecide: MustDecideItem[]
 }
 
 /** @deprecated 兼容旧字段；看板以 mission 为准 */
@@ -355,6 +390,87 @@ export type ReportRecord = {
   path: string
 }
 
+/** 维修故障研判：MES 待修/历史工单 */
+export type RepairTicket = {
+  id: string
+  repairId: number
+  repairCode: string
+  equipmentCode: string
+  equipmentName: string
+  faultCode: string
+  faultName: string
+  faultDesc: string
+  status: string
+  statusName: string
+  urgent: boolean
+  affectProduct: boolean
+  applyAt: string
+  applyBy: string
+  startAt: string | null
+  endAt: string | null
+  workshop: string
+  /** 有可检索故障描述才允许调知识库 */
+  diagnosable: boolean
+}
+
+export type RepairEvidenceRef = {
+  source: 'kb' | 'history'
+  ref: string
+  title: string
+  snippet: string
+}
+
+/** KB 未命中时的结构化空态（缺什么 / 补什么 / 相似对照） */
+export type KbMissGuide = {
+  title: string
+  reason: string
+  missing: string[]
+  suggest: string[]
+  similar: Array<{
+    repairCode: string
+    equipmentName: string
+    faultName: string
+    faultDesc: string
+    score: number
+    why: string
+  }>
+}
+
+export type RepairDiagnoseResult = {
+  ticketId: string
+  equipmentCode: string
+  asOf: string
+  summary: string
+  confidence: number
+  rootCauses: Array<{
+    rank: number
+    cause: string
+    evidence: string
+    confidence: number
+    refs: RepairEvidenceRef[]
+  }>
+  solutions: Array<{ step: string; refs: RepairEvidenceRef[] }>
+  kb: {
+    /** HTTP/解析拿到诊断正文 */
+    ok: boolean
+    /** 是否有可写入根因/方案的实质命中（「没有记录」不算命中） */
+    hit: boolean
+    rawSummary: string
+    hits: RepairEvidenceRef[]
+    error?: string
+  }
+  similar: Array<{
+    ticket: RepairTicket
+    score: number
+    why: string
+  }>
+  gaps: string[]
+  /** 仅知识库未采纳时给出；命中则为 null */
+  kbMissGuide: KbMissGuide | null
+  thinkLog: string[]
+  llmUsed: boolean
+}
+
 /** 领导决策简报：MES 没有的「今日该拍什么」 */
 export type LeadershipBrief = {
   asOf: string
@@ -381,4 +497,106 @@ export type LeadershipBrief = {
     pdmDue: number
   }
   markdown: string
+}
+
+/** 提前排程类型 */
+export type PdmKind = 'maintain' | 'inspect' | 'repair_risk'
+
+export type PdmEvidenceRef = {
+  source: 'maintain' | 'inspect' | 'repair_history' | 'stop' | 'monitor'
+  ref: string
+  title: string
+  /** MES 原文摘要，禁止模型改写事实 */
+  snippet: string
+}
+
+/** 有据提前排程条目 */
+export type PdmScheduleItem = {
+  id: string
+  deviceId: string
+  equipmentCode: string
+  equipmentName: string
+  workshop: string
+  kind: PdmKind
+  /** 建议介入窗口：0=立即/逾期，1..N=未来第 N 天 */
+  windowDays: number
+  priority: 'high' | 'medium' | 'low'
+  reasonSummary: string
+  actionHint: string
+  /** 0~1，证据充分度（非寿命概率） */
+  confidence: number
+  /** 规则结论人话（侧栏 AI 叙事，可对账） */
+  narrative?: string
+  /** 建议落在哪类班次/可停机窗（P1，规则） */
+  scheduleWindowHint?: string
+  /** 闭环回灌说明（有才写） */
+  calibrationNote?: string
+  dueAt: string | null
+  overdueDays: number | null
+  openRepairTicketId: string | null
+  evidence: PdmEvidenceRef[]
+  gaps: string[]
+}
+
+export type PdmScheduleSummary = {
+  total: number
+  immediate: number
+  within3d: number
+  within7d: number
+  watch: number
+  byKind: { maintain: number; inspect: number; repair_risk: number }
+  overdueMaintain: number
+  overdueInspect: number
+}
+
+/** 近窗坏演员（复发主导，只读旁证） */
+export type PdmBadActor = {
+  equipmentCode: string
+  equipmentName: string
+  workshop: string
+  /** 近窗报修总次数 */
+  ticketCount: number
+  topFault: string
+  topFaultCount: number
+  /** 是否已出现在维修风险队列 */
+  inRiskQueue: boolean
+}
+
+export type PdmScheduleListResult = {
+  items: PdmScheduleItem[]
+  total: number
+  page: number
+  pageSize: number
+  summary: PdmScheduleSummary
+  asOf: string
+  /** 近 30 天坏演员 Top（与 history 池同源） */
+  badActors?: PdmBadActor[]
+}
+
+/** 保养/点检归一化行（适配层输出） */
+export type MaintTaskKind = 'maintain' | 'inspect'
+
+export type MaintTaskRow = {
+  kind: MaintTaskKind
+  taskId: string
+  equipmentCode: string
+  equipmentName: string
+  workshop: string
+  templateName: string
+  /** 鼎泰 CTEMP_NO */
+  templateNo: string
+  /** 鼎泰 CTASK_TAG，如「3次/班->第1次」「1次/季->第1次」 */
+  cycleTag: string
+  /** 标准任务窗起止原文 */
+  standTimeS: string | null
+  standTimeE: string | null
+  statusRaw: string
+  parentWcNo: string
+  /** 原始计划/到期字段原文（优先 STAND_TIME_E） */
+  dueRaw: string | null
+  title: string
+  snippet: string
+  gaps: string[]
+  /** 对账用 MES 只读路径 */
+  mesPath: string
 }

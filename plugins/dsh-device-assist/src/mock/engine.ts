@@ -348,6 +348,9 @@ export function mockHealth(deviceId: string, at = new Date()): HealthSnapshot | 
     quality: Number(quality.toFixed(4)),
     openAlarms: alarms.length,
     criticalAlarms: critical,
+    // Mock：有严重未闭环时给可研判单号，便于抽屉按钮联调；无则隐藏按钮
+    rcaTicketId: critical > 0 ? `repair-mock-${deviceId}` : null,
+    rcaDiagnosable: critical > 0,
     updatedAt: shanghaiIso(at),
     reasons,
     formulaNote,

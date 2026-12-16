@@ -1,6 +1,6 @@
 /**
  * 左侧栏「AI 设备分析助手」：紧扣实时采集 / 健康诊断 / 根因研判 / 预测维护 / 停机损失
- * BUILD_MARK: device-assist-0.2.38-review-harden
+ * BUILD_MARK: device-assist-0.2.79-harden2
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-device-assist',
@@ -32,7 +32,12 @@ window.__ModuleLoader__.load({
     }
 
     async function api(path, opts) {
-      var res = await fetch(apiBase() + path, Object.assign({ cache: 'no-store' }, opts || {}))
+      var o = Object.assign({ cache: 'no-store' }, opts || {})
+      o.headers = Object.assign(
+        { 'X-DSH-Device-Assist': '1' },
+        o.headers || {},
+      )
+      var res = await fetch(apiBase() + path, o)
       var data = await res.json().catch(function () {
         return { ok: false, detail: '非 JSON 响应' }
       })
@@ -177,21 +182,11 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 侧栏「AI根因研判」是否展示：只认权威字段，正常/待机不打扰。
-     * 需要：矩阵非正常，或联机停/离线/报警，或严重维修未闭环，或非计划时长/高风险。
+     * 画像抽屉「AI根因研判」：仅当 MES 有可研判开修单（待派工/已派工/维修中 + 有描述）。
+     * 纯停机/离线无开修单不展示，避免跳进空工作台。
      */
-    function needsDrawerRca(opts) {
-      var d = opts.device || {}
-      var ht = opts.health || {}
-      var st = opts.statusTag || healthStatusTag({ health: ht, online: d.online })
-      var mesKind = String(opts.mesKind || '')
-      if (st.cls === 'down' || st.cls === 'warn') return true
-      if (!d.online) return true
-      if (mesKind === 'stop' || mesKind === 'offline' || mesKind === 'alarm') return true
-      if ((ht.criticalAlarms || 0) > 0) return true
-      if ((ht.unplannedStopHours || 0) >= 1) return true
-      if ((ht.downtimeRisk || 0) >= 70) return true
-      return false
+    function canDrawerRca(ht) {
+      return !!(ht && ht.rcaTicketId && ht.rcaDiagnosable)
     }
 
     function barMiniEl(score) {
@@ -268,11 +263,11 @@ window.__ModuleLoader__.load({
     function ensureCss() {
       if (typeof document === 'undefined') return
       var old = document.getElementById(CSS_ID)
-      if (old && old.getAttribute('data-v') === 'proto-12') return
+      if (old && old.getAttribute('data-v') === 'proto-42-rca-open-only') return
       if (old && old.parentNode) old.parentNode.removeChild(old)
       var s = document.createElement('style')
       s.id = CSS_ID
-      s.setAttribute('data-v', 'proto-12')
+      s.setAttribute('data-v', 'proto-42-rca-open-only')
       s.textContent = [
         '@keyframes da-fade-up{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}',
         '@keyframes da-spin{to{transform:rotate(360deg)}}',
@@ -393,6 +388,9 @@ window.__ModuleLoader__.load({
         '.da-btn.primary:hover{background:#0f45b0;color:#fff}',
         '.da-btn.sm{padding:5px 10px;font-size:11.5px}',
         '.da-btn.ghost{background:var(--brand-soft);border-color:#d5e3ff;color:var(--brand)}',
+        '.da-btn.ok{background:#f3f9f5;border-color:#d5ecdd;color:#0d8a44;font-weight:600}',
+        '.da-btn.ok:hover{background:#e7f5ec;border-color:#0d8a44;color:#0d8a44}',
+        '.da-btn.ok:disabled{opacity:.55;cursor:not-allowed}',
         '.da-btn:disabled{opacity:.45;cursor:not-allowed}',
         '.da-panel{background:var(--panel);border:1px solid var(--line);border-radius:11px;box-shadow:var(--shadow);padding:16px 18px;margin-bottom:16px}',
         '.da-panel-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:10px}',
@@ -444,6 +442,25 @@ window.__ModuleLoader__.load({
         '.da-ai-banner .ai-mark{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,#1554d1,#0e8fa8);color:#fff;display:flex;align-items:center;justify-content:center;flex:none;font-size:11px;font-weight:800}',
         '.da-ai-banner h4{margin:0;font-size:12.5px;font-weight:700;color:var(--brand)}',
         '.da-ai-banner p{margin:3px 0 0;font-size:11.5px;color:var(--ink2);line-height:1.65}',
+        '.da-must-list{display:flex;flex-direction:column;gap:8px}',
+        '.da-must-item{display:grid;grid-template-columns:28px 1fr;gap:8px;align-items:start;padding:9px 10px;border:1px solid var(--line2);border-radius:9px;background:#fbfcfe;cursor:pointer;transition:.15s}',
+        '.da-must-item:hover{border-color:#c9d8f5;background:#f5f8ff}',
+        '.da-must-rank{width:26px;height:26px;border-radius:7px;background:#fdeaea;color:var(--down);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800}',
+        '.da-must-ask{font-size:12.5px;font-weight:650;color:var(--ink);line-height:1.45}',
+        '.da-must-why{font-size:11.5px;color:var(--ink2);margin-top:4px;line-height:1.55}',
+        '.da-must-ignore{font-size:11px;color:#a15a12;margin-top:4px}',
+        '.da-must-src{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px;align-items:center}',
+        '.da-must-go{font-size:11px;color:var(--brand);font-weight:600;margin-left:auto}',
+        '.da-kb-miss{margin:8px 0 12px;padding:12px 14px;border-radius:9px;border:1px solid #f0d9b5;background:#fff9f0}',
+        '.da-kb-miss h5{margin:0 0 6px;font-size:12.5px;font-weight:700;color:#9a5b08}',
+        '.da-kb-miss .miss-reason{font-size:11.5px;color:var(--ink2);line-height:1.55;margin:0 0 10px}',
+        '.da-kb-miss .miss-sec{margin-top:8px}',
+        '.da-kb-miss .miss-sec .lab{font-size:10.5px;font-weight:650;color:#9a5b08;margin-bottom:4px}',
+        '.da-kb-miss ul{margin:0;padding-left:16px;font-size:11.5px;color:var(--ink);line-height:1.55}',
+        '.da-kb-miss .sim-row{padding:7px 0;border-top:1px dashed #f0e0c8;font-size:11.5px;line-height:1.45}',
+        '.da-kb-miss .sim-row:first-of-type{border-top:none;padding-top:0}',
+        '.da-kb-miss .sim-row b{font-weight:650}',
+        '.da-kb-miss .sim-meta{color:var(--ink3);font-size:10.5px;margin-top:2px}',
         'table.da-table{width:100%;border-collapse:collapse;font-size:12px}',
         '.da-table th{text-align:left;font-size:11px;color:var(--ink3);font-weight:600;padding:9px 10px;background:#f8f9fc;border-bottom:1px solid var(--line);white-space:nowrap}',
         '.da-table td{padding:10px;border-bottom:1px solid var(--line2);color:var(--ink2);vertical-align:middle}',
@@ -465,65 +482,243 @@ window.__ModuleLoader__.load({
         '.da-metric .m-name{font-size:11px;color:var(--ink3)}',
         '.da-metric .m-val{font-size:15px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}',
         '.da-metric .m-val small{font-size:10.5px;font-weight:400;color:var(--ink3)}',
-        '.da-rca-layout{display:grid;grid-template-columns:238px 1fr;gap:16px}',
-        '.da-case-item{border:1px solid var(--line);border-radius:9px;padding:11px 12px;margin-bottom:9px;cursor:pointer;background:#fff;transition:.15s}',
-        '.da-case-item:hover{border-color:var(--brand)}',
-        '.da-case-item.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 0 0 2px rgba(21,84,209,.08)}',
-        '.da-case-item .c-top{display:flex;justify-content:space-between;align-items:center;gap:6px}',
-        '.da-case-item .c-id{font-size:11px;color:var(--brand);font-weight:700}',
-        '.da-case-item .c-name{font-size:12.5px;font-weight:600;margin-top:5px}',
-        '.da-case-item .c-desc{font-size:11px;color:var(--ink3);margin-top:3px}',
-        '.da-pipeline{display:flex;align-items:center;gap:0;background:#f8faff;border:1px solid #e4ecff;border-radius:9px;padding:12px 10px;margin-bottom:14px;overflow-x:auto}',
-        '.da-step{display:flex;align-items:center;gap:7px;flex:1;min-width:112px}',
+        '.da-rca-layout{display:grid;grid-template-columns:minmax(268px,300px) minmax(0,1fr);gap:18px;align-items:start;width:100%;min-width:0}',
+        '.da-rca-layout>*{min-width:0}',
+        '.da-rca-queue.da-panel{padding:14px 14px 12px;position:sticky;top:8px}',
+        '.da-rca-main{min-width:0;overflow:visible}',
+        '.da-rca-main>.da-panel{overflow:visible;max-width:100%;padding:16px 18px 14px}',
+        '.da-rca-ticket{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:0 0 14px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(180deg,#fbfcfe,#fff)}',
+        '.da-rca-ticket .tk-name{font-size:14px;font-weight:700;color:var(--ink);margin-right:4px}',
+        '.da-rca-ticket .tk-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
+        '.da-rca-ticket .tk-desc{flex:1 1 100%;margin:2px 0 0;font-size:12px;line-height:1.55;color:var(--ink2);word-break:break-word}',
+        '.da-rca-ticket .tk-desc.missing{color:#b42318}',
+        '.da-rca-sec{margin-top:2px}',
+        '.da-rca-sec-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}',
+        '.da-rca-sec-h .ttl{font-size:12.5px;font-weight:700;color:var(--ink);display:flex;align-items:center;gap:7px}',
+        '.da-rca-sec-h .ttl:before{content:"";width:3px;height:12px;border-radius:2px;background:var(--brand)}',
+        '.da-rca-sec-h .hint{font-size:11px;color:var(--ink3)}',
+        '.da-rca-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px 14px;margin-bottom:14px;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:#fbfcfe}',
+        '.da-rca-summary .s-item{min-width:0}',
+        '.da-rca-summary .s-k{font-size:10.5px;color:var(--ink3);margin-bottom:2px}',
+        '.da-rca-summary .s-v{font-size:12px;font-weight:600;color:var(--ink);word-break:break-word;line-height:1.4}',
+        '.da-rca-summary .s-desc{grid-column:1/-1}',
+        '.da-case-item{border:1px solid var(--line);border-radius:10px;padding:11px 12px;margin-bottom:8px;cursor:pointer;background:#fff;transition:.15s;border-left:3px solid transparent}',
+        '.da-case-item:hover{border-color:#c9d8f5;background:#f8fbff}',
+        '.da-case-item.on{border-color:var(--brand);border-left-color:var(--brand);background:linear-gradient(100deg,#f3f7ff,#fff);box-shadow:0 4px 14px rgba(21,84,209,.08)}',
+        '.da-case-item .c-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}',
+        '.da-case-item .c-id{font-size:11px;color:var(--brand);font-weight:700;word-break:break-all;white-space:normal;line-height:1.35;flex:1;min-width:0}',
+        '.da-case-item .c-name{font-size:12.5px;font-weight:650;margin-top:5px;word-break:break-word;color:var(--ink)}',
+        '.da-case-item .c-code{font-size:10.5px;color:var(--ink3);margin-top:3px;word-break:break-all;line-height:1.4}',
+        '.da-case-item .c-desc{font-size:11px;color:var(--ink3);margin-top:5px;word-break:break-word;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}',
+        '.da-case-item .c-desc.missing{color:#b42318;-webkit-line-clamp:3}',
+        '.da-case-item.dim{opacity:.7}',
+        '.da-desc-box{margin-top:8px;padding:10px 12px;border-radius:9px;background:#f8fafc;border:1px solid var(--line2);font-size:12px;line-height:1.6;color:var(--ink2);word-break:break-word;white-space:pre-wrap}',
+        '.da-desc-box.missing{background:#fff5f5;border-color:#fecdca;color:#b42318}',
+        '.da-pipeline{display:flex;align-items:stretch;gap:0;flex-wrap:wrap;background:linear-gradient(180deg,#f5f8ff,#fafbff);border:1px solid #e0eaff;border-radius:12px;padding:12px 12px;margin-bottom:12px;overflow:visible;width:100%;box-sizing:border-box}',
+        '.da-step{display:flex;align-items:center;gap:7px;flex:1 1 120px;min-width:0;max-width:100%}',
         '.da-step-n{width:22px;height:22px;border-radius:50%;background:#e6ecf8;color:#8fa1c2;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex:none}',
-        '.da-step-t{font-size:11.5px;color:var(--ink3);white-space:nowrap}',
-        '.da-step:after{content:"";flex:1;height:1px;background:#dfe6f5;margin:0 8px;min-width:8px}',
+        '.da-step-t{font-size:11.5px;color:var(--ink3);white-space:normal;line-height:1.3;min-width:0}',
+        '.da-step:after{content:"";flex:1;height:1px;background:#dfe6f5;margin:0 8px;min-width:6px}',
         '.da-step:last-child:after{display:none}',
         '.da-step.done .da-step-n{background:var(--brand);color:#fff}',
         '.da-step.done .da-step-t{color:var(--brand);font-weight:600}',
         '.da-step.run .da-step-n{background:#fff;border:2px solid var(--brand);color:var(--brand);animation:da-pulse2 1s infinite}',
-        '.da-reason{border:1px solid var(--line);border-radius:9px;padding:11px 13px;margin-bottom:9px;display:flex;gap:12px;align-items:flex-start}',
-        '.da-reason.top{background:#fbfdff;border-color:#bfd3f8}',
-        '.da-r-rank{width:24px;height:24px;border-radius:6px;background:#f0f3f9;color:var(--ink2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none}',
-        '.da-reason.top .da-r-rank{background:var(--brand);color:#fff}',
-        '.da-r-title{font-size:12.5px;font-weight:600;display:flex;justify-content:space-between;gap:10px}',
-        '.da-r-pct{color:var(--brand);font-weight:700}',
-        '.da-r-desc{font-size:11.5px;color:var(--ink2);margin-top:4px;line-height:1.6}',
-        '.da-r-bar{height:5px;background:#eef1f6;border-radius:3px;margin-top:8px;overflow:hidden}',
+        '.da-think{margin:0 0 14px;padding:12px 14px;border-radius:12px;border:1px solid #e4ecff;background:linear-gradient(180deg,#f8faff,#fff);max-height:160px;overflow:auto}',
+        '.da-think-title{font-size:11px;font-weight:700;color:var(--brand);margin-bottom:8px;display:flex;align-items:center;gap:6px}',
+        '.da-think-title i{width:6px;height:6px;border-radius:50%;background:var(--brand);box-shadow:0 0 0 3px rgba(21,84,209,.18);animation:da-pulse2 1.2s infinite}',
+        '.da-think-line{font-size:11.5px;color:var(--ink2);line-height:1.7;padding:2px 0 2px 12px;position:relative;opacity:0;animation:da-think-in .28s ease forwards}',
+        '.da-think-line:before{content:"";position:absolute;left:0;top:10px;width:5px;height:5px;border-radius:50%;background:#9db7e8}',
+        '.da-think-line.live{color:var(--brand);font-weight:600;opacity:1;animation:none}',
+        '.da-think-line.live:before{background:var(--brand);box-shadow:0 0 0 3px rgba(21,84,209,.18)}',
+        '@keyframes da-think-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}',
+        '.da-pager-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;padding-top:10px;border-top:1px dashed var(--line2);flex-wrap:wrap}',
+        '.da-pager-bar .muted{font-size:11px;color:var(--ink3)}',
+        '.da-reason{border:1px solid var(--line);border-radius:11px;padding:12px 13px;margin-bottom:10px;display:flex;gap:12px;align-items:flex-start;background:#fff;transition:border-color .15s,box-shadow .15s}',
+        '.da-reason.top{background:linear-gradient(145deg,#f5f8ff 0%,#fff 55%);border-color:#b7cff8;box-shadow:0 4px 12px rgba(21,84,209,.06)}',
+        '.da-r-rank{width:26px;height:26px;border-radius:8px;background:#eef2f8;color:var(--ink2);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;flex:none}',
+        '.da-reason.top .da-r-rank{background:linear-gradient(135deg,#1554d1,#3d7aef);color:#fff}',
+        '.da-r-title{font-size:13px;font-weight:650;display:flex;justify-content:space-between;gap:10px;min-width:0;line-height:1.45}',
+        '.da-r-title>span:first-child{min-width:0;word-break:break-word}',
+        '.da-r-pct{color:var(--brand);font-weight:800;flex:none;font-variant-numeric:tabular-nums}',
+        '.da-r-desc{font-size:11.5px;color:var(--ink2);margin-top:5px;line-height:1.55;word-break:break-word}',
+        '.da-r-bar{height:5px;background:#eef1f6;border-radius:3px;margin-top:9px;overflow:hidden}',
         '.da-r-bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#1554d1,#5b9bff)}',
-        '.da-evidence{display:flex;gap:9px;padding:9px 0;border-bottom:1px dashed var(--line2);font-size:11.8px;color:var(--ink2);line-height:1.6}',
-        '.da-evidence:last-child{border-bottom:none}',
-        '.da-ev-dot{width:6px;height:6px;border-radius:50%;background:var(--brand);margin-top:6px;flex:none}',
-        '.da-two-col{display:grid;grid-template-columns:1fr 1fr;gap:14px}',
+        '.da-evidence{display:flex;gap:10px;padding:0;border:1px solid var(--line);border-radius:11px;background:#fff;margin:0;font-size:12px;color:var(--ink2);line-height:1.55;min-width:0}',
+        '.da-evidence>div{min-width:0;flex:1;padding:10px 12px;word-break:break-word;overflow-wrap:anywhere}',
+        '.da-evidence b{display:block;font-size:11.5px;font-weight:700;color:var(--ink);margin-bottom:3px}',
+        '.da-ev-dot{width:4px;align-self:stretch;flex:none;border-radius:11px 0 0 11px;background:var(--brand);margin:0}',
+        '.da-evidence.kb{flex-direction:column;align-items:stretch;gap:0;padding:12px 14px;background:#fff}',
+        '.da-evidence.kb .ev-cap{padding:0;margin:0 0 8px;font-size:12px;font-weight:700;color:var(--ink)}',
+        '.da-evidence.kb .da-desc-box{margin:0;max-height:260px;overflow:auto;border-radius:8px;padding:10px 12px;background:#f6f8fc;border:1px solid var(--line2)}',
+        '.da-two-col{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;width:100%;min-width:0}',
+        '.da-two-col>*{min-width:0}',
+        '.da-rca-col{display:flex;flex-direction:column;gap:2px;min-width:0}',
+        '.da-rca-flow{display:flex;flex-direction:column;gap:14px;width:100%;min-width:0;margin-top:2px}',
+        '.da-rca-block{border:1px solid var(--line);border-radius:12px;background:#fff;padding:14px 14px 12px;min-width:0}',
+        '.da-rca-block .da-rca-sec-h{margin-bottom:12px}',
+        '.da-rca-causes{display:flex;flex-direction:column;gap:8px}',
+        '.da-rca-causes .da-reason{margin-bottom:0}',
+        '.da-rca-block .da-info-box{margin-top:12px}',
+        '.da-rca-block .da-kb-miss{margin:10px 0 0}',
+        '.da-rca-verdict{border:1px solid #d7e4ff;border-radius:14px;background:linear-gradient(180deg,#f7faff 0%,#fff 48%);padding:0;overflow:hidden;min-width:0}',
+        '.da-rca-verdict-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:14px 16px;border-bottom:1px solid #e4ecff;background:linear-gradient(100deg,#eef4ff,#f8fbff)}',
+        '.da-rca-verdict-head .vh-ai{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#1554d1,#0e8fa8);color:#fff;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;flex:none}',
+        '.da-rca-verdict-head .vh-title{font-size:13px;font-weight:750;color:var(--brand);margin-right:4px}',
+        '.da-rca-verdict-head .ai-stats{display:flex;flex-wrap:wrap;gap:6px;margin:0}',
+        '.da-rca-verdict-body{padding:14px 16px 14px}',
+        '.da-rca-verdict-body .da-rca-sec-h{margin-bottom:10px}',
+        '.da-rca-verdict-body .da-info-box.ok{margin-top:12px}',
+        '.da-rca-ev-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:12px;align-items:start;width:100%;min-width:0}',
+        '.da-rca-ev-grid.solo{grid-template-columns:1fr}',
+        '.da-rca-sim-stack{display:flex;flex-direction:column;gap:8px;min-width:0}',
+        '.da-rca-sim-stack .da-evidence{background:#fbfcfe}',
+        '.da-pipe-done{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;margin-bottom:12px;border-radius:10px;background:#f3f7ff;border:1px solid #dbe7ff;font-size:11.5px;color:var(--brand);font-weight:600}',
+        '.da-pipe-done span{color:var(--ink3);font-weight:500}',
+        '.da-ai-run{margin:0 0 14px;padding:14px 16px 12px;border-radius:14px;border:1px solid #c9dbff;background:linear-gradient(145deg,#eef4ff 0%,#f8fbff 42%,#fff 100%);box-shadow:0 8px 24px rgba(21,84,209,.1);position:relative;overflow:hidden}',
+        '.da-ai-run:before{content:"";position:absolute;inset:0;background:linear-gradient(110deg,transparent 30%,rgba(255,255,255,.55) 48%,transparent 66%);transform:translateX(-120%);animation:da-ai-shimmer 1.8s ease-in-out infinite;pointer-events:none}',
+        '@keyframes da-ai-shimmer{to{transform:translateX(120%)}}',
+        '.da-ai-run-head{display:flex;align-items:center;gap:12px;margin-bottom:12px;position:relative;z-index:1}',
+        '.da-ai-orb{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#1554d1,#0e8fa8);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;flex:none;position:relative;box-shadow:0 0 0 0 rgba(21,84,209,.35);animation:da-ai-pulse 1.4s ease-out infinite}',
+        '.da-ai-orb:after{content:"";position:absolute;inset:-4px;border-radius:14px;border:2px solid rgba(21,84,209,.25);animation:da-ai-ring 1.4s ease-out infinite}',
+        '@keyframes da-ai-pulse{0%{box-shadow:0 0 0 0 rgba(21,84,209,.4)}70%{box-shadow:0 0 0 12px rgba(21,84,209,0)}100%{box-shadow:0 0 0 0 rgba(21,84,209,0)}}',
+        '@keyframes da-ai-ring{0%{opacity:1;transform:scale(.92)}100%{opacity:0;transform:scale(1.18)}}',
+        '.da-ai-run-title{font-size:14px;font-weight:750;color:var(--brand);margin:0}',
+        '.da-ai-run-sub{font-size:12px;color:var(--ink2);margin:3px 0 0;line-height:1.45}',
+        '.da-ai-run .da-pipeline{margin-bottom:10px;background:rgba(255,255,255,.72);position:relative;z-index:1}',
+        '.da-ai-run .da-think{margin:0;max-height:200px;border-color:#cfe0ff;background:rgba(255,255,255,.88);position:relative;z-index:1}',
+        '.da-ai-run .da-think-title{font-size:12px}',
+        '.da-ai-run .da-think-line{font-size:12px;color:var(--ink);opacity:1}',
+        '.da-ai-run .da-think-line.live{color:var(--brand);font-weight:600}',
+        '.da-think.done{margin:0 0 14px;max-height:140px;border-color:#e4ecff;background:#f8faff}',
+        '.da-think.done .da-think-title{color:var(--ink2)}',
+        '.da-skel{display:flex;flex-direction:column;gap:10px;margin:0 0 14px}',
+        '.da-skel-line{height:12px;border-radius:6px;background:linear-gradient(90deg,#eef1f6 20%,#f7f9fc 40%,#eef1f6 60%);background-size:200% 100%;animation:da-skel 1.2s linear infinite}',
+        '.da-skel-line.lg{height:56px;border-radius:10px}',
+        '.da-skel-line.md{width:72%}',
+        '.da-skel-line.sm{width:48%}',
+        '@keyframes da-skel{0%{background-position:100% 0}100%{background-position:-100% 0}}',
+        '.da-ai-banner{min-width:0;border-radius:12px;padding:14px 16px;margin-bottom:14px;box-shadow:0 2px 10px rgba(21,84,209,.05)}',
+        '.da-ai-banner h4,.da-ai-banner p{word-break:break-word;overflow-wrap:anywhere}',
+        '.da-ai-banner .ai-stats,.da-rca-verdict-head .ai-stats{display:flex;flex-wrap:wrap;gap:6px}',
+        '.da-ai-banner .ai-stats{margin-top:8px}',
+        '.ai-stat{font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(21,84,209,.08);color:var(--brand);font-weight:600}',
+        '.ai-stat.miss{background:#fff5e8;color:#a15a12}',
+        '.da-adopt-bar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:14px;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:#f8fafc}',
+        '.da-adopt-bar .da-muted{margin-left:0;flex:1;min-width:180px;line-height:1.45}',
         '.da-info-box{border:1px solid var(--line);border-radius:9px;padding:12px 14px;background:#fbfcfe}',
         '.da-info-box h5{margin:0 0 8px;font-size:12px;font-weight:700}',
         '.da-info-box p{margin:0;font-size:11.5px;color:var(--ink2);line-height:1.7}',
         '.da-info-box.ok{background:#f3f9f5;border-color:#d5ecdd}',
         '.da-info-box.ok h5{color:#0d8a44}',
         '.da-info-box.ok b{color:#0d8a44}',
+        '.da-info-box.ok li:before{color:#0d8a44}',
         '.da-info-box ul{list-style:none;font-size:11.5px;color:var(--ink2);line-height:1.9;margin:0;padding:0}',
         '.da-info-box li:before{content:"·";color:var(--brand);font-weight:700;margin-right:6px}',
-        '.da-kv-row{display:flex;justify-content:space-between;align-items:center;font-size:11.8px;padding:6px 0;border-bottom:1px dashed var(--line2);gap:10px}',
+        '.da-kv-row{display:flex;justify-content:space-between;align-items:flex-start;font-size:11.8px;padding:6px 0;border-bottom:1px dashed var(--line2);gap:12px}',
         '.da-kv-row:last-child{border-bottom:none}',
-        '.da-kv-row span{color:var(--ink3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-        '.da-kv-row b{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums;flex:none}',
+        '.da-kv-row>span:first-child{color:var(--ink3);flex:0 0 72px;line-height:1.45}',
+        '.da-kv-row b,.da-kv-row .da-kv-val{color:var(--ink);font-weight:700;font-variant-numeric:tabular-nums;flex:1;min-width:0;text-align:right;line-height:1.45;word-break:break-word;overflow-wrap:anywhere;white-space:normal}',
+        '.da-kv-row.stack{flex-direction:column;align-items:stretch;gap:4px}',
+        '.da-kv-row.stack>span:first-child{flex:none}',
+        '.da-kv-row.stack .da-kv-val{text-align:left;font-weight:600}',
+        '.da-ev-card{border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:#fbfcfe;margin-top:8px}',
+        '.da-ev-card .ev-h{font-size:11px;font-weight:700;color:var(--ink3);margin-bottom:8px}',
+        '.da-ev-card .da-kv-row{padding:5px 0}',
+        '.da-ev-card .da-kv-row>span:first-child{flex-basis:64px}',
+        '.da-pdm-sheet{display:flex;flex-direction:column;gap:12px;margin-top:2px}',
+        '.da-pdm-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}',
+        '.da-pdm-metric{background:#f8fafc;border:1px solid var(--line2);border-radius:10px;padding:10px 8px 9px;text-align:center;min-width:0}',
+        '.da-pdm-metric .k{font-size:10.5px;color:var(--ink3);line-height:1.2}',
+        '.da-pdm-metric .v{font-size:12.5px;font-weight:700;color:var(--ink);margin-top:5px;line-height:1.35;word-break:break-word}',
+        '.da-pdm-metric .v.hi{color:var(--down)}',
+        '.da-pdm-metric .v.mid{color:#c6511c}',
+        '.da-pdm-block{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:#fff}',
+        '.da-pdm-block .lbl{font-size:11px;font-weight:700;color:var(--ink3);margin:0 0 6px;letter-spacing:.02em}',
+        '.da-pdm-block .body{font-size:12.5px;color:var(--ink);line-height:1.65;margin:0;font-weight:600;word-break:break-word}',
+        '.da-pdm-block.action{background:linear-gradient(145deg,#f3f7ff 0%,#fff 70%);border-color:#d7e4ff}',
+        '.da-pdm-block.action .lbl{color:var(--brand)}',
+        '.da-pdm-block.action .body{font-weight:650}',
+        '.da-pdm-ev-note{font-size:11px;color:var(--ink3);margin:0 0 2px;line-height:1.45}',
+        '.da-pdm-ev-list{display:flex;flex-direction:column;gap:8px}',
+        '.da-pdm-ev{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe}',
+        '.da-pdm-ev .ic{flex:none;min-width:40px;height:22px;padding:0 6px;border-radius:6px;background:var(--brand-soft);color:var(--brand);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;letter-spacing:.02em}',
+        '.da-pdm-ev .ic.stop{background:#fff0e7;color:#c6511c}',
+        '.da-pdm-ev .ic.monitor{background:#e8f7ee;color:#0d8a44}',
+        '.da-pdm-ev .ic.repair_history{background:#fff0e7;color:#c6511c}',
+        '.da-pdm-ev .ic.maintain{background:#e8f7ee;color:#0d8a44}',
+        '.da-pdm-ev .ic.inspect{background:#e8f4fc;color:#0e6e8f}',
+        '.da-pdm-ev .bd{flex:1;min-width:0}',
+        '.da-pdm-ev .t{font-size:12px;font-weight:700;color:var(--ink);line-height:1.35}',
+        '.da-pdm-ev .s{font-size:11.5px;color:var(--ink2);margin-top:3px;line-height:1.55;word-break:break-word}',
+        '.da-pdm-sec-h{display:flex;align-items:center;gap:8px;margin:2px 0 2px}',
+        '.da-pdm-sec-h .bar{width:3px;height:12px;border-radius:2px;background:var(--brand);flex:none}',
+        '.da-pdm-sec-h .tt{font-size:12.5px;font-weight:700;color:var(--ink)}',
+        '.da-pdm-sec-h .sub{font-size:11px;color:var(--ink3);margin-left:auto}',
+        '.da-bad-list{display:flex;flex-direction:column;gap:6px;margin-top:4px}',
+        '.da-bad-row{display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;cursor:pointer;text-align:left;font:inherit;color:inherit;width:100%}',
+        '.da-bad-row:hover{border-color:#c5d5f5;background:#f8fbff}',
+        '.da-bad-row .rk{flex:none;width:22px;height:22px;border-radius:6px;background:#fff0e7;color:#c6511c;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}',
+        '.da-bad-row .bd{flex:1;min-width:0}',
+        '.da-bad-row .bn{font-size:12.5px;font-weight:700;color:var(--ink)}',
+        '.da-bad-row .bm{font-size:11px;color:var(--ink2);margin-top:2px;line-height:1.45;word-break:break-word}',
+        '.da-bad-row .bt{flex:none;font-size:10.5px;color:var(--ink3)}',
+        '.da-risk-map{display:grid;grid-template-columns:minmax(200px,.85fr) minmax(0,1.15fr);gap:14px;align-items:stretch;margin-top:4px}',
+        '.da-risk-map .chart-col{min-width:0;display:flex;flex-direction:column;justify-content:center}',
+        '.da-risk-map .side-col{min-width:0;display:flex;flex-direction:column;gap:10px}',
+        '.da-risk-insight{border:1px solid #f0d9c8;background:linear-gradient(135deg,#fff8f3,#fff);border-radius:10px;padding:12px 14px}',
+        '.da-risk-insight .ri-k{font-size:11px;font-weight:700;color:#c6511c;letter-spacing:.02em;margin:0 0 6px}',
+        '.da-risk-insight .ri-t{font-size:13px;font-weight:700;color:var(--ink);line-height:1.45;margin:0 0 6px}',
+        '.da-risk-insight .ri-b{font-size:12px;color:var(--ink2);line-height:1.6;margin:0}',
+        '.da-risk-insight .ri-b b{color:var(--ink)}',
+        '.da-filter-chip{appearance:none;border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 10px;font:inherit;font-size:11.5px;color:var(--ink2);cursor:pointer}',
+        '.da-filter-chip.on{border-color:var(--brand);background:var(--brand-soft);color:var(--brand);font-weight:600}',
+        '.da-pdm-views{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px}',
+        '.da-pdm-view{appearance:none;border:1px solid var(--line);background:#fff;border-radius:10px;padding:10px 14px;font:inherit;cursor:pointer;text-align:left;min-width:140px;color:var(--ink);transition:.12s}',
+        '.da-pdm-view:hover{border-color:#c5d5f5;background:#f8fbff}',
+        '.da-pdm-view.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 0 0 2px rgba(21,84,209,.1)}',
+        '.da-pdm-view .v1{font-size:13px;font-weight:700}',
+        '.da-pdm-view.on .v1{color:var(--brand)}',
+        '.da-pdm-view .v2{font-size:11px;color:var(--ink3);margin-top:3px;line-height:1.4}',
+        '.da-pdm-hint{font-size:12px;color:var(--ink2);margin:0 0 12px;line-height:1.55;padding:8px 12px;background:#f7f9fc;border-radius:8px;border:1px solid var(--line2)}',
+        '.da-pdm-hint b{color:var(--ink)}',
+        '.da-pdm-loop-bar{margin-bottom:14px}',
+        '.da-pdm-loop-bar .da-kpi{padding:12px 14px}',
+        '.da-pdm-loop-bar .da-kpi-label{font-size:11px}',
+        '.da-pdm-loop-bar .da-kpi-val{font-size:22px}',
+        '.da-pdm-loop-bar .da-kpi-delta{color:var(--ink3)}',
+        '@media(max-width:900px){.da-risk-map{grid-template-columns:1fr}}',
         '.da-kv-click{cursor:pointer;border-radius:6px;margin:0 -6px;padding-left:6px;padding-right:6px}',
         '.da-kv-click:hover{background:#f3f6fc}',
         '.da-grid-2>.da-panel{display:flex;flex-direction:column;min-height:0}',
         '.da-insight-stack{display:flex;flex-direction:column;gap:10px;flex:1}',
         '.da-insight-stack .da-ai-banner{margin-bottom:0}',
-        '.da-stat-row{display:flex;gap:22px;flex-wrap:wrap}',
-        '.da-stat{min-width:96px}',
-        '.da-stat .s-v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}',
-        '.da-stat .s-l{font-size:11px;color:var(--ink3);margin-top:2px}',
-        '.da-gantt{display:grid;grid-template-columns:120px repeat(7,1fr);gap:0;font-size:11px;align-items:center}',
-        '.da-gantt .gh{padding:7px 4px;text-align:center;color:var(--ink3);font-size:10.5px;border-bottom:1px solid var(--line)}',
-        '.da-gantt .gl{padding:9px 4px;color:var(--ink2);font-weight:500;border-bottom:1px solid var(--line2)}',
-        '.da-gantt .gc{height:34px;border-bottom:1px solid var(--line2);position:relative}',
-        '.da-gantt .gbar{position:absolute;left:4px;right:4px;top:9px;height:16px;border-radius:4px;background:var(--brand-soft);color:var(--brand);font-size:10px;display:flex;align-items:center;padding-left:7px;white-space:nowrap;overflow:hidden}',
-        '.da-gantt .gbar.warn{background:#fff3d8;color:#a56c00}',
-        '.da-gantt .gbar.danger{background:#fde6e4;color:#c0261b}',
+        '.da-stat-row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}',
+        '.da-stat{min-width:72px}',
+        '.da-stat .s-v{font-size:28px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.5px;line-height:1.15}',
+        '.da-stat .s-l{font-size:12px;color:var(--ink3);margin-top:4px}',
+        '.da-tag.maintain{background:#e8f7ee;color:#0d8a44}',
+        '.da-tag.inspect{background:#e8f4fc;color:#0e6e8f}',
+        '.da-tag.repair_risk{background:#fff0e7;color:#c6511c}',
+        '.da-pdm-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}',
+        '.da-pdm-row.on{background:#f0f5ff}',
+        '.da-conf{font-variant-numeric:tabular-nums;font-size:11px;color:var(--ink3)}',
+        '.da-stat.click{cursor:pointer;border-radius:8px;padding:4px 8px;margin:-4px -8px;transition:.12s}',
+        '.da-stat.click:hover{background:#f3f6fc}',
+        '.da-stat.click.on{background:var(--brand-soft)}',
+        '.da-weekstrip{display:grid;grid-template-columns:repeat(8,minmax(88px,1fr));gap:8px;margin-bottom:14px;overflow-x:auto}',
+        '.da-weekchip{border:1px solid var(--line);border-radius:10px;background:#fff;padding:10px 8px;cursor:pointer;text-align:left;transition:.15s;font:inherit;color:inherit}',
+        '.da-weekchip:hover{border-color:#c5d5f5;background:#f8fbff}',
+        '.da-weekchip.on{border-color:var(--brand);background:var(--brand-soft);box-shadow:0 0 0 2px rgba(21,84,209,.1)}',
+        '.da-weekchip .d1{font-size:13px;font-weight:700;color:var(--ink)}',
+        '.da-weekchip.on .d1{color:var(--brand)}',
+        '.da-weekchip .d2{font-size:11px;color:var(--ink3);margin-top:2px}',
+        '.da-weekchip .d3{font-size:18px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums;letter-spacing:-.3px}',
+        '.da-weekchip .d3 small{font-size:11px;font-weight:500;color:var(--ink3);margin-left:3px}',
+        '.da-weekchip .d4{font-size:10.5px;color:var(--ink2);margin-top:4px;line-height:1.45}',
+        '.da-weekchip .hi{color:var(--down);font-weight:700}',
         '.da-scroll-x{overflow-x:auto}',
+        '@media(max-width:1100px){.da-weekstrip{grid-template-columns:repeat(4,minmax(0,1fr))}}',
+        '@media(max-width:720px){.da-weekstrip{grid-template-columns:repeat(2,minmax(0,1fr))}}',
         '.da-hr{height:1px;background:var(--line);margin:14px 0}',
         '.da-muted{color:var(--ink3);font-size:12px}',
         '.da-foot-note{font-size:11px;color:var(--ink3);text-align:center;padding:8px 0 0}',
@@ -540,8 +735,9 @@ window.__ModuleLoader__.load({
         '.da-input,.da-select{height:34px;border:1px solid var(--line);border-radius:7px;padding:0 10px;font:inherit;background:#fff;color:var(--ink2)}',
         '.da-kv{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;font-size:12px}',
         '.da-md{white-space:pre-wrap;font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.55;max-height:420px;overflow:auto;background:#f9fafb;border-radius:12px;padding:12px;border:1px solid var(--line)}',
-        '@media(max-width:1250px){.da-kpi-grid{grid-template-columns:repeat(3,1fr)}.da-grid-2{grid-template-columns:1fr}.da-rca-layout{grid-template-columns:200px 1fr}}',
-        '@media(max-width:720px){.da-kpi-grid{grid-template-columns:repeat(2,1fr)}.da-metric-grid{grid-template-columns:1fr 1fr}.da-two-col{grid-template-columns:1fr}}',
+        '@media(max-width:1250px){.da-kpi-grid{grid-template-columns:repeat(3,1fr)}.da-grid-2{grid-template-columns:1fr}.da-rca-layout{grid-template-columns:minmax(240px,280px) minmax(0,1fr)}.da-two-col{grid-template-columns:1fr}.da-rca-ev-grid{grid-template-columns:1fr}}',
+        '@media(max-width:900px){.da-rca-layout{grid-template-columns:1fr}.da-pipeline .da-step:after{display:none}.da-rca-queue.da-panel{position:static}}',
+        '@media(max-width:720px){.da-kpi-grid{grid-template-columns:repeat(2,1fr)}.da-metric-grid{grid-template-columns:1fr 1fr}.da-two-col{grid-template-columns:1fr}.da-rca-layout{grid-template-columns:1fr}.da-rca-ev-grid{grid-template-columns:1fr}}',
       ].join('\n')
       document.head.appendChild(s)
     }
@@ -1143,15 +1339,118 @@ window.__ModuleLoader__.load({
       var reportMdState = useState('')
       var reportMd = reportMdState[0]
       var setReportMd = reportMdState[1]
-      var settingsState = useState(null)
-      var settings = settingsState[0]
-      var setSettings = settingsState[1]
+      var pdmListState = useState([])
+      var pdmList = pdmListState[0]
+      var setPdmList = pdmListState[1]
+      var pdmSummaryState = useState(null)
+      var pdmSummary = pdmSummaryState[0]
+      var setPdmSummary = pdmSummaryState[1]
+      var pdmLoadingState = useState(false)
+      var pdmLoading = pdmLoadingState[0]
+      var setPdmLoading = pdmLoadingState[1]
+      var pdmKindState = useState('all')
+      var pdmKind = pdmKindState[0]
+      var setPdmKind = pdmKindState[1]
+      var pdmWinState = useState('7')
+      var pdmWin = pdmWinState[0]
+      var setPdmWin = pdmWinState[1]
+      var pdmWorkshopState = useState('all')
+      var pdmWorkshop = pdmWorkshopState[0]
+      var setPdmWorkshop = pdmWorkshopState[1]
+      /** 车间下拉稳定池：只增不减，避免跟当前页/筛选列表联动变来变去 */
+      var pdmWsOptsState = useState([])
+      var pdmWsOpts = pdmWsOptsState[0]
+      var setPdmWsOpts = pdmWsOptsState[1]
+      var pdmSelState = useState(null)
+      var pdmSel = pdmSelState[0]
+      var setPdmSel = pdmSelState[1]
+      var pdmBriefState = useState(null)
+      var pdmBrief = pdmBriefState[0]
+      var setPdmBrief = pdmBriefState[1]
+      var pdmPageState = useState(1)
+      var pdmPage = pdmPageState[0]
+      var setPdmPage = pdmPageState[1]
+      var pdmTotalState = useState(0)
+      var pdmTotal = pdmTotalState[0]
+      var setPdmTotal = pdmTotalState[1]
+      var pdmCalState = useState([])
+      var pdmCal = pdmCalState[0]
+      var setPdmCal = pdmCalState[1]
+      /** null=近7日全部；0..6=只看某一天（与上方队列同一张表，不重复第二套列表） */
+      var pdmCalDayState = useState(null)
+      var pdmCalDay = pdmCalDayState[0]
+      var setPdmCalDay = pdmCalDayState[1]
+      /** 近 30 天闭环：suggestions / adopted / hits / falseAlarms */
+      var pdmLoopState = useState(null)
+      var pdmLoop = pdmLoopState[0]
+      var setPdmLoop = pdmLoopState[1]
+      /** id → { adopted, outcome } */
+      var pdmFeedbackMapState = useState({})
+      var pdmFeedbackMap = pdmFeedbackMapState[0]
+      var setPdmFeedbackMap = pdmFeedbackMapState[1]
+      var pdmFbBusyState = useState('')
+      var pdmFbBusy = pdmFbBusyState[0]
+      var setPdmFbBusy = pdmFbBusyState[1]
+      var pdmBadActorsState = useState([])
+      var pdmBadActors = pdmBadActorsState[0]
+      var setPdmBadActors = pdmBadActorsState[1]
+      /** calendar=MES待办 · risk=设备风险占比+维修风险队列；闭环 KPI 常驻顶栏 */
+      var pdmViewState = useState('calendar')
+      var pdmView = pdmViewState[0]
+      var setPdmView = pdmViewState[1]
+      /** 预测/画像 → 根因页互链：带入设备与开修单偏好，不写 MES */
+      var pdmRcaHandoffState = useState(null)
+      var pdmRcaHandoff = pdmRcaHandoffState[0]
+      var setPdmRcaHandoff = pdmRcaHandoffState[1]
+      /** 切入根因页时由 useEffect 消费，避免与「无偏好拉队列」竞态 */
+      var repairPreferRef = useRef(null)
+      var repairPreferAfterRef = useRef(null)
+      var PDM_PAGE_SIZE = 10
       var busyState = useState('')
       var busy = busyState[0]
       var setBusy = busyState[1]
       var diagState = useState(null)
       var diagnose = diagState[0]
       var setDiagnose = diagState[1]
+      var repairListState = useState([])
+      var repairList = repairListState[0]
+      var setRepairList = repairListState[1]
+      var repairTotalState = useState(0)
+      var repairTotal = repairTotalState[0]
+      var setRepairTotal = repairTotalState[1]
+      var repairPageState = useState(1)
+      var repairPage = repairPageState[0]
+      var setRepairPage = repairPageState[1]
+      var repairSelState = useState(null)
+      var repairSel = repairSelState[0]
+      var setRepairSel = repairSelState[1]
+      var repairDiagState = useState(null)
+      var repairDiag = repairDiagState[0]
+      var setRepairDiag = repairDiagState[1]
+      var repairBusyState = useState(false)
+      var repairBusy = repairBusyState[0]
+      var setRepairBusy = repairBusyState[1]
+      /** ticketId+asOf → 已点「采纳AI研判」，防止重复计入命中 */
+      var repairAdoptedState = useState({})
+      var repairAdopted = repairAdoptedState[0]
+      var setRepairAdopted = repairAdoptedState[1]
+      var repairAdoptBusyState = useState(false)
+      var repairAdoptBusy = repairAdoptBusyState[0]
+      var setRepairAdoptBusy = repairAdoptBusyState[1]
+      var repairLoadingState = useState(false)
+      var repairLoading = repairLoadingState[0]
+      var setRepairLoading = repairLoadingState[1]
+      var pipeStepState = useState(-1)
+      var pipeStep = pipeStepState[0]
+      var setPipeStep = pipeStepState[1]
+      var thinkLinesState = useState([])
+      var thinkLines = thinkLinesState[0]
+      var setThinkLines = thinkLinesState[1]
+      /** 处理过程逐行播出中（与 repairBusy 解耦，避免结束后整块涌出） */
+      var thinkStreamingState = useState(false)
+      var thinkStreaming = thinkStreamingState[0]
+      var setThinkStreaming = thinkStreamingState[1]
+      var thinkStreamTimersRef = useRef([])
       var decideFilterState = useState('decide')
       var decideFilter = decideFilterState[0]
       var setDecideFilter = decideFilterState[1]
@@ -1169,11 +1468,29 @@ window.__ModuleLoader__.load({
       var setDrawerOpen = drawerOpenState[1]
 
       function needsOverview(t) {
-        return t === 'decide' || t === 'plan' || t === 'reports'
+        return t === 'decide' || t === 'reports'
       }
 
       function closeDrawer() {
         setDrawerOpen(false)
+        setPdmSel(null)
+      }
+
+      function openPdmDetail(it) {
+        setPdmSel(it)
+        setDrawerOpen(true)
+      }
+
+      function pdmKindLabel(k) {
+        return { maintain: '保养', inspect: '点检', repair_risk: '维修风险' }[k] || k || '—'
+      }
+
+      function pdmWinLabel(w) {
+        return Number(w) === 0 ? '立即/逾期' : Number(w) + ' 日内'
+      }
+
+      function pdmPriLabel(p) {
+        return { high: '高', medium: '中', low: '低' }[p] || p || '—'
       }
 
       function setDecideFilterAndReset(next) {
@@ -1308,6 +1625,7 @@ window.__ModuleLoader__.load({
         // 已打开时只换内容，不关不重开抽屉，避免主界面跟着横移闪一下
         setBusy('detail')
         setDiagnose(null)
+        setPdmSel(null)
         setDrawerOpen(true)
         return api('/api/device/' + encodeURIComponent(id) + '?windowMin=720')
           .then(function (data) {
@@ -1344,6 +1662,401 @@ window.__ModuleLoader__.load({
           })
       }
 
+      function equipmentCodeMatch(a, b) {
+        var x = String(a || '').trim()
+        var y = String(b || '').trim()
+        if (!x || !y) return false
+        if (x === y) return true
+        if (x.endsWith(y) || y.endsWith(x)) return true
+        var sx = x.split(/[/\\]/).pop()
+        var sy = y.split(/[/\\]/).pop()
+        return !!(sx && sy && sx === sy)
+      }
+
+      function loadOpenRepairs(page, prefer) {
+        var p = Math.max(1, Number(page) || 1)
+        var preferTicket = prefer && prefer.ticketId ? String(prefer.ticketId).trim() : ''
+        var preferCode = prefer && prefer.equipmentCode ? String(prefer.equipmentCode).trim() : ''
+        var hadPrefer = !!(preferTicket || preferCode)
+        // 带设备偏好时加大页宽，避免目标单在第 2 页时误判「无单」
+        var pageSize = hadPrefer ? 50 : 10
+        setRepairLoading(true)
+        return api(
+          '/api/repairs/open?page=' +
+            encodeURIComponent(String(p)) +
+            '&pageSize=' +
+            encodeURIComponent(String(pageSize)) +
+            '&days=30',
+        )
+          .then(function (data) {
+            var items = data.items || []
+            setRepairList(items)
+            setRepairTotal(Number(data.total) || 0)
+            setRepairPage(Number(data.page) || p)
+            var pick = null
+            if (preferTicket) {
+              pick = items.find(function (t) {
+                return t.id === preferTicket || t.repairCode === preferTicket
+              }) || null
+            }
+            if (!pick && preferCode) {
+              pick =
+                items.find(function (t) {
+                  return equipmentCodeMatch(t.equipmentCode, preferCode)
+                }) || null
+            }
+            if (pick) {
+              setRepairSel(pick)
+              setRepairDiag(null)
+              setThinkLines([])
+              setPipeStep(-1)
+            } else if (hadPrefer) {
+              // 有指定机台/工单却没命中：禁止回落队列第一单（否则像「点了135却打开019」）
+              setRepairSel(null)
+              setRepairDiag(null)
+              setThinkLines([])
+              setPipeStep(-1)
+            } else if (!repairSel && items.length) {
+              setRepairSel(items[0])
+              setRepairDiag(null)
+              setThinkLines([])
+              setPipeStep(-1)
+            } else if (repairSel) {
+              var still = items.find(function (t) {
+                return t.id === repairSel.id
+              })
+              if (still) setRepairSel(still)
+            }
+            return pick
+          })
+          .catch(function (e) {
+            flashToast(false, String(e.message || e))
+            setRepairList([])
+            setRepairTotal(0)
+            if (hadPrefer) {
+              setRepairSel(null)
+              setRepairDiag(null)
+            }
+            return null
+          })
+          .finally(function () {
+            setRepairLoading(false)
+          })
+      }
+
+      /** 带偏好进根因页；已在根因页则直接拉队列，否则交给 tab effect 消费 ref */
+      function enterRcaWithPrefer(prefer, afterPick) {
+        var pref = {
+          ticketId: (prefer && prefer.ticketId) || '',
+          equipmentCode: (prefer && prefer.equipmentCode) || '',
+        }
+        repairPreferAfterRef.current =
+          typeof afterPick === 'function' ? afterPick : null
+        function finish(pick) {
+          var fn = repairPreferAfterRef.current
+          repairPreferAfterRef.current = null
+          if (fn) fn(pick || null)
+        }
+        if (tab === 'plan') {
+          repairPreferRef.current = null
+          loadOpenRepairs(1, pref).then(finish)
+          return
+        }
+        repairPreferRef.current = pref
+        setTab('plan')
+      }
+
+      function goPdmToRca(sel) {
+        if (!sel) return
+        var handoff = {
+          from: 'pdm',
+          equipmentCode: sel.equipmentCode || '',
+          equipmentName: sel.equipmentName || '',
+          reasonSummary: sel.reasonSummary || '',
+          actionHint: sel.actionHint || '',
+          narrative: sel.narrative || '',
+          scheduleWindowHint: sel.scheduleWindowHint || '',
+          openRepairTicketId: sel.openRepairTicketId || null,
+          fromPdmId: sel.id || '',
+        }
+        setPdmRcaHandoff(handoff)
+        setPdmSel(null)
+        setDrawerOpen(false)
+        enterRcaWithPrefer(
+          {
+            ticketId: handoff.openRepairTicketId || '',
+            equipmentCode: handoff.equipmentCode,
+          },
+          function (pick) {
+            if (pick && pick.diagnosable) {
+              flashToast(true, '已带入预测依据并定位开修单，开始研判')
+              runRepairDiag(pick)
+            } else if (pick) {
+              flashToast(false, '已定位开修单，但缺故障描述，请先在 MES 补全后再研判')
+            } else {
+              flashToast(
+                false,
+                handoff.openRepairTicketId
+                  ? '未在待研判队列找到该开修单（仅待派工/已派工/维修中）'
+                  : '已带入预测依据；该机暂无待研判开修单，请先在 MES 报修',
+              )
+            }
+          },
+        )
+      }
+
+      /** 画像抽屉「AI根因研判」：须已有 rcaTicketId；按单号/设备编码定位并开研判 */
+      function goDrawerToRca(device, health) {
+        if (!device) return
+        var ht = health || {}
+        if (!canDrawerRca(ht)) {
+          flashToast(false, '该机暂无可研判开修单，请先在 MES 报修并补描述')
+          return
+        }
+        var code = String(device.assetCode || device.mesCode || '').trim()
+        var ticketId = String(ht.rcaTicketId || '').trim()
+        var handoff = {
+          from: 'drawer',
+          equipmentCode: code,
+          equipmentName: device.name || '',
+          reasonSummary:
+            ht.leaderHint ||
+            (ht.reasons && ht.reasons.length ? ht.reasons[0] : '') ||
+            '开修单待研判',
+          actionHint: '按该机开修单做根因研判',
+          narrative: '',
+          scheduleWindowHint: '',
+          openRepairTicketId: ticketId,
+          fromPdmId: '',
+        }
+        setPdmRcaHandoff(handoff)
+        setDrawerOpen(false)
+        enterRcaWithPrefer(
+          { ticketId: ticketId, equipmentCode: code },
+          function (pick) {
+            if (pick && pick.diagnosable) {
+              flashToast(true, '已定位「' + (device.name || code) + '」开修单，开始研判')
+              runRepairDiag(pick)
+            } else if (pick) {
+              flashToast(false, '已定位开修单，但缺故障描述，请先在 MES 补全')
+            } else {
+              flashToast(
+                false,
+                '未在待研判队列找到该开修单，请刷新后再试或到 MES 核对工单状态',
+              )
+            }
+          },
+        )
+      }
+
+      /** 今日必断跳转：仅有开修单才进 rca；否则 peek / 根因列表 / 预测，不破坏主路径 */
+      function goMustDecide(row) {
+        if (!row) return
+        var goto = row.goto || 'peek'
+        if (goto === 'rca' && row.openRepairTicketId) {
+          goPdmToRca({
+            equipmentCode: '',
+            equipmentName: row.name || '',
+            reasonSummary: row.why || '',
+            actionHint: row.action || '',
+            narrative: row.ask || '',
+            scheduleWindowHint: '',
+            openRepairTicketId: row.openRepairTicketId,
+            id: row.pdmItemId || '',
+          })
+          return
+        }
+        if (goto === 'plan' || (goto === 'rca' && !row.openRepairTicketId)) {
+          setDrawerOpen(false)
+          setTab('plan')
+          loadOpenRepairs(1, {})
+          flashToast(true, '已打开根因研判；请选择对应开修单')
+          return
+        }
+        if (goto === 'reports') {
+          setDrawerOpen(false)
+          setTab('reports')
+          flashToast(true, '已打开预测性维护 · 请按立即窗排程')
+          return
+        }
+        if (row.deviceId) peekDevice(row.deviceId)
+      }
+
+      function mustSourceLabel(s) {
+        if (s === 'matrix') return '高危'
+        if (s === 'pdm') return '预测立即'
+        if (s === 'rca') return '待研判'
+        return s
+      }
+
+      function clearThinkStreamTimers() {
+        ;(thinkStreamTimersRef.current || []).forEach(function (t) {
+          clearTimeout(t)
+        })
+        thinkStreamTimersRef.current = []
+      }
+
+      /** 处理过程逐行追加；intervalMs 控制行间间隔 */
+      function streamThinkLines(lines, intervalMs) {
+        clearThinkStreamTimers()
+        var list = (lines || []).map(function (x) {
+          return String(x || '').trim()
+        }).filter(Boolean)
+        var gap = Math.max(280, Number(intervalMs) || 420)
+        setThinkStreaming(true)
+        setThinkLines([])
+        if (!list.length) {
+          setThinkStreaming(false)
+          return
+        }
+        var i = 0
+        function tick() {
+          var line = list[i]
+          i += 1
+          setThinkLines(function (prev) {
+            return (prev || []).concat([line])
+          })
+          if (i >= list.length) {
+            setThinkStreaming(false)
+            return
+          }
+          thinkStreamTimersRef.current.push(setTimeout(tick, gap))
+        }
+        thinkStreamTimersRef.current.push(setTimeout(tick, 80))
+      }
+
+      function selectRepairTicket(t) {
+        clearThinkStreamTimers()
+        setThinkStreaming(false)
+        setRepairSel(t)
+        setRepairDiag(null)
+        setThinkLines([])
+        setPipeStep(-1)
+      }
+
+      function adoptRepairKey(d, ticket) {
+        if (!d || !ticket) return ''
+        return String(ticket.id || '') + '|' + String(d.asOf || '')
+      }
+
+      function adoptAiDiagnose() {
+        if (!repairSel || !repairDiag) return
+        var key = adoptRepairKey(repairDiag, repairSel)
+        if (repairAdopted[key]) {
+          flashToast(true, '本单已采纳，勿重复计入')
+          return
+        }
+        if (!(repairDiag.rootCauses || []).length && !(repairDiag.solutions || []).length) {
+          flashToast(false, '当前无可用根因/方案，不能计为命中')
+          return
+        }
+        setRepairAdoptBusy(true)
+        api('/api/repair-diagnose/hit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ticketId: repairSel.id,
+            asOf: repairDiag.asOf,
+          }),
+        })
+          .then(function (data) {
+            setRepairAdopted(function (prev) {
+              var next = Object.assign({}, prev || {})
+              next[key] = true
+              return next
+            })
+            var pctHit =
+              data && data.hitRatePct != null ? Number(data.hitRatePct) : null
+            flashToast(
+              true,
+              pctHit != null
+                ? '已计入驾驶舱命中率（当前 ' + pctHit + '%）'
+                : '已计入驾驶舱命中率',
+            )
+            try {
+              loadOverview(null, { soft: true })
+            } catch (e) {}
+          })
+          .catch(function (e) {
+            flashToast(false, String(e.message || e))
+          })
+          .finally(function () {
+            setRepairAdoptBusy(false)
+          })
+      }
+
+      function runRepairDiag(ticketOverride) {
+        // onClick 会把 event 当作首参；只认带 id 的工单对象，避免误报「无故障描述」
+        var ticket =
+          ticketOverride &&
+          typeof ticketOverride === 'object' &&
+          ticketOverride.id &&
+          !ticketOverride.nativeEvent
+            ? ticketOverride
+            : repairSel
+        if (!ticket || !ticket.id) return
+        var desc = String(ticket.faultDesc || '').trim()
+        if (desc.length < 4) {
+          flashToast(false, '该工单无故障描述，无法有据研判')
+          return
+        }
+        clearThinkStreamTimers()
+        setThinkStreaming(false)
+        setThinkLines([])
+        setRepairBusy(true)
+        setRepairDiag(null)
+        setPipeStep(0)
+        var timers = []
+        var aborted = false
+        // 进行中只推进流水线步骤，不往 thinkLines 堆阶段文案（避免与返回后的 thinkLog 播两遍）
+        ;[1, 2, 3, 4].forEach(function (step, idx) {
+          timers.push(
+            setTimeout(function () {
+              if (aborted) return
+              setPipeStep(step)
+            }, 520 * (idx + 1)),
+          )
+        })
+        api('/api/repair-diagnose', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ticketId: ticket.id,
+            faultDesc: ticket.faultDesc,
+          }),
+        })
+          .then(function (data) {
+            aborted = true
+            timers.forEach(function (t) {
+              clearTimeout(t)
+            })
+            var d = data.diagnose || null
+            setRepairDiag(d)
+            setPipeStep(5)
+            setRepairBusy(false)
+            var logs = (d && d.thinkLog) || []
+            if (logs.length) {
+              streamThinkLines(logs, 420)
+            } else {
+              setThinkLines(['研判结束（服务未返回思考日志）'])
+              setThinkStreaming(false)
+            }
+            if (d && (d.rootCauses || []).length) flashToast(true, '研判完成')
+            else flashToast(true, '研判结束（请查看证据缺口）')
+          })
+          .catch(function (e) {
+            aborted = true
+            timers.forEach(function (t) {
+              clearTimeout(t)
+            })
+            setPipeStep(-1)
+            setRepairBusy(false)
+            setThinkStreaming(false)
+            setThinkLines(['研判失败：' + String(e.message || e)])
+            flashToast(false, String(e.message || e))
+          })
+      }
+
       function loadReports() {
         return api('/api/reports')
           .then(function (data) {
@@ -1354,13 +2067,159 @@ window.__ModuleLoader__.load({
           })
       }
 
-      function loadSettings() {
-        return api('/api/settings')
+      function pdmFilterQs(extra) {
+        var qs = []
+        if (pdmView === 'calendar') qs.push('scope=calendar')
+        else if (pdmView === 'risk') qs.push('scope=risk')
+        if (pdmKind && pdmKind !== 'all') qs.push('kind=' + encodeURIComponent(pdmKind))
+        if (pdmWorkshop && pdmWorkshop !== 'all') qs.push('workshop=' + encodeURIComponent(pdmWorkshop))
+        if (extra && extra.length) qs = qs.concat(extra)
+        return qs
+      }
+
+      function switchPdmView(next) {
+        var v = next === 'risk' ? 'risk' : 'calendar'
+        setPdmView(v)
+        setPdmCalDay(null)
+        setPdmPage(1)
+        if (v === 'risk') setPdmKind('all')
+        else if (pdmKind === 'repair_risk') setPdmKind('all')
+      }
+
+      function applyPdmLoopPayload(data) {
+        if (data && data.loop) setPdmLoop(data.loop)
+        if (data && data.feedbackMap) setPdmFeedbackMap(data.feedbackMap)
+      }
+
+      /** 行动队列车间下拉：只留中文车间/部门，剔除 CT/DD/MES_SB_CJ 等工作中心码 */
+      function isPdmWorkshopOption(w) {
+        var s = String(w || '').trim()
+        if (!s) return false
+        if (/^[A-Za-z0-9_./\-]+$/.test(s)) return false
+        if (/车间/.test(s) || /部$/.test(s)) return true
+        return /[\u4e00-\u9fff]/.test(s)
+      }
+
+      function absorbPdmWorkshops(items, actors) {
+        var extra = []
+        ;(items || []).forEach(function (it) {
+          var w = it && String(it.workshop || '').trim()
+          if (w && isPdmWorkshopOption(w)) extra.push(w)
+        })
+        ;(actors || []).forEach(function (a) {
+          var w = a && String(a.workshop || '').trim()
+          if (w && isPdmWorkshopOption(w)) extra.push(w)
+        })
+        if (!extra.length) return
+        setPdmWsOpts(function (prev) {
+          var map = {}
+          ;(prev || []).forEach(function (w) {
+            if (isPdmWorkshopOption(w)) map[w] = 1
+          })
+          extra.forEach(function (w) {
+            map[w] = 1
+          })
+          return Object.keys(map).sort(function (a, b) {
+            return String(a).localeCompare(String(b), 'zh')
+          })
+        })
+      }
+
+      function refreshPdmWorkshopCatalog() {
+        // 车间下拉专用：不带 scope/车间筛，只扩稳定选项池
+        return api('/api/pdm/schedule?page=1&pageSize=500&maxWindowDays=14')
           .then(function (data) {
-            setSettings(data)
+            absorbPdmWorkshops(data.items, data.badActors)
+          })
+          .catch(function () {
+            /* 目录失败不挡主流程 */
+          })
+      }
+
+      function loadPdmCalendar() {
+        var qs = pdmFilterQs([
+          'page=1',
+          'pageSize=500',
+          'maxWindowDays=7',
+        ])
+        return api('/api/pdm/schedule?' + qs.join('&'))
+          .then(function (data) {
+            setPdmCal(data.items || [])
+            if (Array.isArray(data.badActors)) setPdmBadActors(data.badActors)
+            applyPdmLoopPayload(data)
+          })
+          .catch(function () {
+            /* 日历失败不挡列表 */
+          })
+      }
+
+      function loadPdmSchedule(page) {
+        var nextPage = Math.max(1, Number(page) || pdmPage || 1)
+        setPdmLoading(true)
+        var qs = pdmFilterQs([
+          'page=' + nextPage,
+          'pageSize=' + PDM_PAGE_SIZE,
+          'maxWindowDays=' + encodeURIComponent(pdmWin || '7'),
+        ])
+        return api('/api/pdm/schedule?' + qs.join('&'))
+          .then(function (data) {
+            setPdmList(data.items || [])
+            setPdmSummary(data.summary || null)
+            setPdmTotal(Number(data.total) || (data.summary && data.summary.total) || 0)
+            setPdmPage(Number(data.page) || nextPage)
+            if (Array.isArray(data.badActors)) setPdmBadActors(data.badActors)
+            applyPdmLoopPayload(data)
+            setPdmSel(function (prev) {
+              if (!prev) return null
+              var next = (data.items || []).find(function (x) {
+                return x.id === prev.id
+              })
+              return next || null
+            })
+            var after = [loadPdmCalendar()]
+            // 无车间筛时刷新稳定目录；有筛时不重拉，避免选项跟表一起缩
+            if (!pdmWorkshop || pdmWorkshop === 'all') {
+              after.push(refreshPdmWorkshopCatalog())
+            }
+            return Promise.all(after)
           })
           .catch(function (e) {
             flashToast(false, String(e.message || e))
+          })
+          .finally(function () {
+            setPdmLoading(false)
+          })
+      }
+
+      function submitPdmFeedback(action) {
+        if (!pdmSel || !pdmSel.id) return
+        setPdmFbBusy(action)
+        api('/api/pdm/feedback', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: pdmSel.id,
+            action: action,
+            kind: pdmSel.kind,
+            equipmentCode: pdmSel.equipmentCode,
+            equipmentName: pdmSel.equipmentName,
+          }),
+        })
+          .then(function (data) {
+            applyPdmLoopPayload(data)
+            var tip =
+              action === 'adopt'
+                ? '已计入「被采纳」'
+                : action === 'hit'
+                  ? '已计入「确认命中」'
+                  : '已计入「误报」'
+            flashToast(true, tip)
+          })
+          .catch(function (e) {
+            flashToast(false, String(e.message || e))
+          })
+          .finally(function () {
+            setPdmFbBusy('')
           })
       }
 
@@ -1400,15 +2259,31 @@ window.__ModuleLoader__.load({
             }
           }
           // 总览/列表页只拉厂级轻量 overview；单机 EAP/轨迹仅 peekDevice → /api/device
-          if (tab === 'decide' || tab === 'plan' || tab === 'reports') {
+          if (tab === 'decide' || tab === 'reports') {
             loadOverview(gen).then(function (data) {
               if (tab === 'decide') scheduleStopHoursPoll(data)
             })
           }
+          if (tab === 'plan') {
+            var pref = repairPreferRef.current
+            repairPreferRef.current = null
+            loadOpenRepairs(1, pref || undefined).then(function (pick) {
+              var fn = repairPreferAfterRef.current
+              repairPreferAfterRef.current = null
+              if (fn) fn(pick || null)
+            })
+          }
           if (tab === 'reports') {
+            setPdmPage(1)
+            loadPdmSchedule(1)
             loadReports()
-          } else if (tab === 'settings') {
-            loadSettings()
+          }
+          // 插件内「设置」页已去掉；MES 凭证在系统设置 → 设备MES
+          if (tab === 'settings') {
+            setTab('decide')
+            return function () {
+              gen.cancelled = true
+            }
           }
           if (pollRef.current) clearInterval(pollRef.current)
           pollRef.current = null
@@ -1430,6 +2305,25 @@ window.__ModuleLoader__.load({
           }
         },
         [tab],
+      )
+
+      useEffect(
+        function () {
+          if (tab !== 'reports') return
+          setPdmCalDay(null)
+          setPdmPage(1)
+          loadPdmSchedule(1)
+        },
+        [pdmKind, pdmWin, pdmWorkshop, pdmView],
+      )
+
+      useEffect(
+        function () {
+          if (pdmWorkshop && pdmWorkshop !== 'all' && !isPdmWorkshopOption(pdmWorkshop)) {
+            setPdmWorkshop('all')
+          }
+        },
+        [pdmWorkshop],
       )
 
       var devices = (overview && overview.devices) || []
@@ -1777,7 +2671,7 @@ window.__ModuleLoader__.load({
               ? '加载中…'
               : overview && overview.source
                 ? '实时 · ' + overview.source.label
-                : tab === 'settings' || tab === 'reports' || tab === 'plan'
+                : tab === 'reports' || tab === 'plan'
                   ? PANEL_LABEL
                   : '待加载',
           ),
@@ -1789,7 +2683,6 @@ window.__ModuleLoader__.load({
             ['decide', '总览驾驶舱'],
             ['plan', '故障根因研判'],
             ['reports', '预测性维护'],
-            ['settings', '设置'],
           ].map(function (t) {
             return h(
               'button',
@@ -1822,25 +2715,15 @@ window.__ModuleLoader__.load({
 
           tab === 'decide' && overview
             ? (function () {
-                var queue = (function () {
-                  // 服务端已与洞察 Top 对齐；有 priorityQueue 时勿再客户端重排，否则 Top 机被挤出前 8
-                  if (mission && mission.priorityQueue && mission.priorityQueue.length) {
-                    return mission.priorityQueue.slice()
-                  }
-                  return sortByRisk(devices)
-                    .slice(0, 12)
-                    .map(function (d) {
-                      return {
-                        deviceId: d.id,
-                        name: d.name,
-                        title: (d.health && d.health.leaderHint) || d.name,
-                        detail: (d.health && d.health.leaderHint) || '',
-                        downtimeRisk: (d.health && d.health.downtimeRisk) || 0,
-                        pdmWindowDays: (d.health && d.health.pdmWindowDays) || 99,
-                      }
-                    })
-                })()
-                var highRisk = decideCounts.decide
+                // 与下方矩阵同一套着色：down=红高危/停机，warn=黄预警；禁止另套「处置队列」口径
+                var matrixDown = 0
+                var matrixWarn = 0
+                for (var mi = 0; mi < devices.length; mi++) {
+                  var band = cellClassForDevice(devices[mi])
+                  if (band === 'down') matrixDown += 1
+                  else if (band === 'warn') matrixWarn += 1
+                }
+                var matrixActive = matrixDown + matrixWarn
                 var matrixLines = (function () {
                   var map = {}
                   devices.forEach(function (d) {
@@ -1857,12 +2740,6 @@ window.__ModuleLoader__.load({
                 var onlineN = devices.filter(function (d) {
                   return d.online
                 }).length
-
-                function alertMeta(r) {
-                  if (r.pdmWindowDays === 0 || r.downtimeRisk >= 70)
-                    return { tag: 'down', label: '高危', icon: '' }
-                  return { tag: 'warn', label: '预警', icon: 'o' }
-                }
 
                 return h('div', { key: 'overview-proto' }, [
                   h('div', { className: 'da-page-head' }, [
@@ -1945,12 +2822,12 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'da-kpi k3' }, [
                       h('div', { className: 'da-kpi-label' }, '活跃预警设备'),
                       h('div', { className: 'da-kpi-val' }, [
-                        String((summary.alarm || 0) + (summary.watch || 0) || activeWarnCount),
+                        String(matrixActive),
                         h('small', null, '台'),
                       ]),
                       h('div', { className: 'da-kpi-delta down' }, [
-                        highRisk + ' 高危',
-                        h('span', null, ' · 需优先处置'),
+                        matrixDown + ' 高危/停机',
+                        h('span', null, ' · ' + matrixWarn + ' 预警（同矩阵）'),
                       ]),
                     ]),
                     h('div', { className: 'da-kpi k4' }, [
@@ -2061,58 +2938,105 @@ window.__ModuleLoader__.load({
                       : h('div', { className: 'da-empty' }, '暂无设备'),
                   ]),
                   h('div', { className: 'da-grid-2', style: { gridTemplateColumns: '1fr 1fr' } }, [
-                    h('div', { className: 'da-panel' }, [
-                      h('div', { className: 'da-panel-head' }, [
-                        h('div', { className: 'da-panel-title' }, [
-                          h('span', { className: 'bar' }),
-                          'AI 实时告警队列',
+                    (function () {
+                      var mustRows =
+                        (mission && mission.mustDecide && mission.mustDecide.slice()) || []
+                      return h('div', { className: 'da-panel', key: 'must-decide' }, [
+                        h('div', { className: 'da-panel-head' }, [
+                          h('div', { className: 'da-panel-title' }, [
+                            h('span', { className: 'bar' }),
+                            '今日必断 ',
+                            h(
+                              'span',
+                              { className: 'da-panel-sub' },
+                              '高危 · 预测立即 · 待研判',
+                            ),
+                          ]),
+                          h(
+                            'span',
+                            { className: 'da-tag blue' },
+                            mustRows.length ? mustRows.length + ' 台' : '暂无',
+                          ),
                         ]),
-                        h(
-                          'button',
-                          {
-                            type: 'button',
-                            className: 'da-btn sm',
-                            onClick: function () {
-                              setTab('plan')
-                            },
-                          },
-                          '查看全部',
-                        ),
-                      ]),
-                      queue.length
-                        ? queue.slice(0, 8).map(function (r) {
-                            var m = alertMeta(r)
-                            return h(
+                        mustRows.length
+                          ? h(
                               'div',
-                              {
-                                className: 'da-alert-item',
-                                key: r.deviceId + r.title,
-                                onClick: function () {
-                                  peekDevice(r.deviceId)
-                                },
-                              },
-                              [
-                                h(
+                              { className: 'da-must-list' },
+                              mustRows.map(function (row) {
+                                return h(
                                   'div',
-                                  { className: 'da-a-icon' + (m.icon ? ' ' + m.icon : '') },
-                                  '!',
-                                ),
-                                h('div', { className: 'da-a-body' }, [
-                                  h('div', { className: 'da-a-title' }, [
-                                    h('span', null, r.name + ' · ' + (r.title || r.detail)),
-                                    h('em', null, pillarLabel(r.pillar)),
-                                  ]),
-                                  h('div', { className: 'da-a-desc' }, r.detail || r.title || '—'),
-                                  h('div', { className: 'da-a-meta' }, [
-                                    h('span', { className: 'da-tag ' + m.tag }, m.label),
-                                    h('span', { className: 'da-tag grey' }, '风险 ' + r.downtimeRisk),
-                                  ]),
-                                ]),
-                              ],
+                                  {
+                                    className: 'da-must-item',
+                                    key: 'must-' + row.deviceId + '-' + row.rank,
+                                    onClick: function () {
+                                      goMustDecide(row)
+                                    },
+                                  },
+                                  [
+                                    h(
+                                      'div',
+                                      { className: 'da-must-rank' },
+                                      String(row.rank),
+                                    ),
+                                    h('div', null, [
+                                      h(
+                                        'div',
+                                        { className: 'da-must-ask' },
+                                        row.ask || row.name,
+                                      ),
+                                      h(
+                                        'div',
+                                        { className: 'da-must-why' },
+                                        '为啥：' + (row.why || '—'),
+                                      ),
+                                      h(
+                                        'div',
+                                        { className: 'da-must-ignore' },
+                                        '不管：' + (row.ifIgnore || '—'),
+                                      ),
+                                      h(
+                                        'div',
+                                        { className: 'da-must-src' },
+                                        (row.sources || [])
+                                          .map(function (s) {
+                                            return h(
+                                              'span',
+                                              {
+                                                className:
+                                                  'da-tag ' +
+                                                  (s === 'rca'
+                                                    ? 'down'
+                                                    : s === 'pdm'
+                                                      ? 'warn'
+                                                      : 'alert'),
+                                                key: s,
+                                              },
+                                              mustSourceLabel(s),
+                                            )
+                                          })
+                                          .concat([
+                                            h(
+                                              'span',
+                                              {
+                                                className: 'da-must-go',
+                                                key: 'go',
+                                              },
+                                              row.action || '查看',
+                                            ),
+                                          ]),
+                                      ),
+                                    ]),
+                                  ],
+                                )
+                              }),
                             )
-                          })
-                        : h('div', { className: 'da-empty' }, '当前无活跃告警'),
-                    ]),
+                          : h(
+                              'div',
+                              { className: 'da-empty' },
+                              '本班暂无必断项 · 可对照上方健康矩阵',
+                            ),
+                      ])
+                    })(),
                     h('div', { className: 'da-panel' }, [
                       h('div', { className: 'da-panel-head' }, [
                         h('div', { className: 'da-panel-title' }, [
@@ -2322,45 +3246,83 @@ window.__ModuleLoader__.load({
 
           tab === 'plan'
             ? (function () {
-                var caseQueue =
-                  (mission && mission.priorityQueue && mission.priorityQueue.length
-                    ? mission.priorityQueue
-                    : sortByRisk(devices)
-                        .slice(0, 8)
-                        .map(function (d) {
-                          return {
-                            deviceId: d.id,
-                            name: d.name,
-                            title: (d.health && d.health.leaderHint) || d.name,
-                            detail: (d.health && d.health.leaderHint) || '',
-                            downtimeRisk: (d.health && d.health.downtimeRisk) || 0,
-                            pdmWindowDays: (d.health && d.health.pdmWindowDays) || 99,
-                          }
-                        })) || []
-                var selId = detail && detail.device && detail.device.id
-                var pipeDone = !!diagnose
+                var pageSize = 10
+                var pages = Math.max(1, Math.ceil((repairTotal || 0) / pageSize))
                 var steps = [
-                  '多源数据对齐',
-                  '异常特征识别',
-                  '工况与告警比对',
-                  '知识库检索',
-                  '结论与建议生成',
+                  '读取维修工单',
+                  '知识库 AI 诊断',
+                  '历史相似工单',
+                  '证据交叉印证',
+                  '结论与方案',
                 ]
+                var pipeDone = !!repairDiag && !repairBusy
+                var canRun = !!(repairSel && repairSel.diagnosable && !repairBusy)
 
-                function caseTag(r) {
-                  if (r.pdmWindowDays === 0 || r.downtimeRisk >= 70)
-                    return { cls: 'down', text: '高危' }
-                  return { cls: 'warn', text: '预警' }
+                function ticketTag(t) {
+                  if (!t.diagnosable) return { cls: 'grey', text: '缺描述' }
+                  if (t.urgent) return { cls: 'down', text: '紧急' }
+                  if (/维修中/.test(t.statusName || '')) return { cls: 'alert', text: '维修中' }
+                  if (/已派工/.test(t.statusName || '')) return { cls: 'warn', text: '已派工' }
+                  if (/待派工/.test(t.statusName || '')) return { cls: 'warn', text: '待派工' }
+                  return { cls: 'warn', text: t.statusName || '待修' }
                 }
 
-                return h('div', { key: 'rca-proto' }, [
+                function compactEvidenceText(s) {
+                  return String(s || '')
+                    .replace(/\r\n/g, '\n')
+                    .replace(/[ \t]+\n/g, '\n')
+                    .replace(/\n{3,}/g, '\n\n')
+                    .trim()
+                }
+
+                function evidenceBlocks() {
+                  var out = []
+                  // 结论区=结构化根因/方案；证据区=原文 + 相似单，避免同一句话抄两遍
+                  if (
+                    repairDiag &&
+                    repairDiag.kb &&
+                    repairDiag.kb.rawSummary
+                  ) {
+                    var kbHit =
+                      repairDiag.kb.hit === true
+                    var kbBody = compactEvidenceText(repairDiag.kb.rawSummary)
+                    if (kbBody) {
+                      out.push({
+                        key: 'kb-raw',
+                        title: kbHit
+                          ? '知识库诊断原文'
+                          : '知识库诊断原文（未命中可施工条目）',
+                        body: kbBody,
+                      })
+                    }
+                  }
+                  ;(repairDiag && repairDiag.similar ? repairDiag.similar : [])
+                    .slice(0, 3)
+                    .forEach(function (s, i) {
+                      out.push({
+                        key: 'h' + i,
+                        title:
+                          '相似工单（' +
+                          s.why +
+                          ' · ' +
+                          Math.round(s.score * 100) +
+                          '%）',
+                        body: compactEvidenceText(
+                          s.ticket.faultDesc || s.ticket.faultName || '—',
+                        ),
+                      })
+                    })
+                  return out
+                }
+
+                return h('div', { key: 'rca-repair' }, [
                   h('div', { className: 'da-page-head' }, [
                     h('div', null, [
                       h('h1', null, '故障根因智能研判'),
                       h(
                         'p',
                         null,
-                        '从「一条告警」到「带证据链的处置建议」，工程师确认与决策',
+                        '维修知识库 AI 诊断 + MES 历史相似工单 → 带证据链的根因与方案（不瞎编）',
                       ),
                     ]),
                     h('div', { className: 'da-head-actions' }, [
@@ -2370,248 +3332,894 @@ window.__ModuleLoader__.load({
                         {
                           type: 'button',
                           className: 'da-btn primary',
-                          disabled: !detail || busy === 'diag',
-                          onClick: runDiag,
+                          disabled: !canRun,
+                          onClick: function () {
+                            runRepairDiag()
+                          },
                         },
-                        busy === 'diag' ? '研判中…' : '重新研判',
+                        repairBusy ? '研判中…' : '重新研判',
                       ),
                     ]),
                   ]),
+                  pdmRcaHandoff
+                    ? h(
+                        'div',
+                        {
+                          className: 'da-ai-banner',
+                          key: 'rca-handoff',
+                          style: { marginBottom: 12 },
+                        },
+                        [
+                          h(
+                            'div',
+                            { className: 'ai-mark' },
+                            pdmRcaHandoff.from === 'drawer' ? '画像' : '预测',
+                          ),
+                          h('div', { style: { flex: 1, minWidth: 0 } }, [
+                            h(
+                              'h4',
+                              null,
+                              (pdmRcaHandoff.from === 'drawer'
+                                ? '来自设备画像 · '
+                                : '来自预测性维护 · ') +
+                                (pdmRcaHandoff.equipmentName ||
+                                  pdmRcaHandoff.equipmentCode ||
+                                  '设备'),
+                            ),
+                            h(
+                              'p',
+                              null,
+                              (pdmRcaHandoff.reasonSummary
+                                ? '依据：' + pdmRcaHandoff.reasonSummary + '。'
+                                : '') +
+                                (pdmRcaHandoff.scheduleWindowHint
+                                  ? '可排窗：' + pdmRcaHandoff.scheduleWindowHint + '。'
+                                  : '') +
+                                (pdmRcaHandoff.actionHint
+                                  ? '建议：' + pdmRcaHandoff.actionHint
+                                  : '') +
+                                (repairSel
+                                  ? ''
+                                  : ' 当前队列未命中该机开修单时，请先到 MES 报修（仅待派工/已派工/维修中可研判）。'),
+                            ),
+                          ]),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'da-btn sm',
+                              onClick: function () {
+                                setPdmRcaHandoff(null)
+                              },
+                            },
+                            '关闭',
+                          ),
+                        ],
+                      )
+                    : null,
                   h('div', { className: 'da-rca-layout' }, [
                     h('div', null, [
-                      h('div', { className: 'da-panel', style: { padding: 14 } }, [
+                      h('div', { className: 'da-panel da-rca-queue' }, [
                         h('div', { className: 'da-panel-head', style: { marginBottom: 10 } }, [
                           h('div', { className: 'da-panel-title', style: { fontSize: '12.5px' } }, [
                             h('span', { className: 'bar' }),
                             '待研判队列',
+                            h(
+                              'span',
+                              { className: 'da-tag down', style: { marginLeft: 'auto' } },
+                              String(repairTotal || 0) + ' 单',
+                            ),
                           ]),
                         ]),
-                        caseQueue.length
-                          ? caseQueue.map(function (r) {
-                              var tg = caseTag(r)
-                              return h(
-                                'div',
-                                {
-                                  key: r.deviceId,
-                                  className:
-                                    'da-case-item' + (selId === r.deviceId ? ' on' : ''),
-                                  onClick: function () {
-                                    openDevice(r.deviceId, 'plan')
+                        repairLoading
+                          ? h('div', { className: 'da-empty' }, [
+                              h('div', { className: 'da-spin' }),
+                              h('div', null, '正在拉取 MES 待维修工单…'),
+                            ])
+                          : repairList.length
+                            ? repairList.map(function (t) {
+                                var tg = ticketTag(t)
+                                var hasDesc = !!(t.faultDesc && String(t.faultDesc).trim())
+                                return h(
+                                  'div',
+                                  {
+                                    key: t.id,
+                                    className:
+                                      'da-case-item' +
+                                      (repairSel && repairSel.id === t.id ? ' on' : '') +
+                                      (!t.diagnosable ? ' dim' : ''),
+                                    onClick: function () {
+                                      selectRepairTicket(t)
+                                    },
                                   },
+                                  [
+                                    h('div', { className: 'c-top' }, [
+                                      h(
+                                        'span',
+                                        { className: 'c-id', title: t.equipmentCode },
+                                        t.equipmentCode || '—',
+                                      ),
+                                      h('span', { className: 'da-tag ' + tg.cls }, tg.text),
+                                    ]),
+                                    h(
+                                      'div',
+                                      { className: 'c-name' },
+                                      t.equipmentName +
+                                        (t.faultName ? ' · ' + t.faultName : ''),
+                                    ),
+                                    h(
+                                      'div',
+                                      {
+                                        className:
+                                          'c-desc' + (hasDesc ? '' : ' missing'),
+                                      },
+                                      hasDesc
+                                        ? t.faultDesc
+                                        : '无故障描述（MES 未填报修说明）· 不可研判',
+                                    ),
+                                  ],
+                                )
+                              })
+                            : h(
+                                'div',
+                                { className: 'da-empty' },
+                                '近 30 天无未闭环维修单',
+                              ),
+                        h('div', { className: 'da-pager-bar' }, [
+                          h(
+                            'span',
+                            { className: 'muted' },
+                            '第 ' +
+                              repairPage +
+                              '/' +
+                              pages +
+                              ' 页 · 每页 ' +
+                              pageSize +
+                              ' 条',
+                          ),
+                          h('div', { style: { display: 'flex', gap: 6 } }, [
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'da-btn sm',
+                                disabled: repairPage <= 1 || repairLoading,
+                                onClick: function () {
+                                  loadOpenRepairs(repairPage - 1)
                                 },
-                                [
-                                  h('div', { className: 'c-top' }, [
-                                    h('span', { className: 'c-id' }, r.deviceId),
-                                    h('span', { className: 'da-tag ' + tg.cls }, tg.text),
-                                  ]),
-                                  h('div', { className: 'c-name' }, r.name),
-                                  h('div', { className: 'c-desc' }, r.title || r.detail || '—'),
-                                ],
-                              )
-                            })
-                          : h('div', { className: 'da-empty' }, '暂无待研判设备'),
+                              },
+                              '上一页',
+                            ),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'da-btn sm',
+                                disabled: repairPage >= pages || repairLoading,
+                                onClick: function () {
+                                  loadOpenRepairs(repairPage + 1)
+                                },
+                              },
+                              '下一页',
+                            ),
+                          ]),
+                        ]),
                       ]),
                     ]),
-                    h('div', { className: 'da-panel' }, [
-                      !detail
-                        ? h('div', { className: 'da-empty' }, '请从左侧队列或总览选择一台设备')
-                        : [
+                    h('div', { className: 'da-rca-main' }, [
+                      !repairSel
+                        ? h(
+                            'div',
+                            { className: 'da-panel' },
+                            h('div', { className: 'da-empty' }, '请从左侧选择一条 MES 待维修工单'),
+                          )
+                        : h('div', { className: 'da-panel' }, [
                             h('div', { className: 'da-panel-head', key: 'ph' }, [
                               h('div', { className: 'da-panel-title' }, [
                                 h('span', { className: 'bar' }),
-                                'AI 研判流水线 ',
-                                h('span', { className: 'da-panel-sub' }, detail.device.name),
+                                '研判工作台',
                               ]),
                               h(
                                 'span',
-                                { className: 'da-tag blue' },
-                                pipeDone ? '已完成' : '待运行',
+                                {
+                                  className:
+                                    'da-tag ' +
+                                    (pipeDone ? 'ok' : repairBusy ? 'blue' : 'grey'),
+                                },
+                                pipeDone ? '已完成' : repairBusy ? '运行中' : '待运行',
                               ),
                             ]),
-                            h(
-                              'div',
-                              { className: 'da-pipeline', key: 'pipe' },
-                              steps.map(function (label, i) {
-                                var cls = 'da-step'
-                                if (pipeDone) cls += ' done'
-                                else if (i === 0) cls += ' run'
-                                return h('div', { className: cls, key: 's' + i }, [
-                                  h('i', { className: 'da-step-n' }, i + 1),
-                                  h('span', { className: 'da-step-t' }, label),
-                                ])
-                              }),
-                            ),
-                            diagnose
-                              ? h('div', { className: 'da-ai-banner', key: 'ban' }, [
-                                  h('div', { className: 'ai-mark' }, 'AI'),
-                                  h('div', null, [
-                                    h('h4', null, diagnose.summary || '研判结论'),
+                            (function () {
+                              var tg = ticketTag(repairSel)
+                              var hasDesc = !!(
+                                repairSel.faultDesc && String(repairSel.faultDesc).trim()
+                              )
+                              return h(
+                                'div',
+                                { className: 'da-rca-ticket', key: 'ticket' },
+                                [
+                                  h(
+                                    'span',
+                                    { className: 'tk-name' },
+                                    repairSel.equipmentName || repairSel.equipmentCode || '—',
+                                  ),
+                                  h('div', { className: 'tk-meta' }, [
                                     h(
-                                      'p',
-                                      null,
-                                      '综合置信度 ' +
-                                        pct(diagnose.confidence) +
-                                        ' · 基于 MES / 测点证据',
+                                      'span',
+                                      { className: 'da-tag blue' },
+                                      repairSel.equipmentCode || '无编码',
                                     ),
+                                    repairSel.faultName
+                                      ? h(
+                                          'span',
+                                          { className: 'da-tag grey' },
+                                          repairSel.faultName,
+                                        )
+                                      : null,
+                                    h('span', { className: 'da-tag ' + tg.cls }, tg.text),
+                                    repairSel.repairCode
+                                      ? h(
+                                          'span',
+                                          { className: 'da-tag grey' },
+                                          repairSel.repairCode,
+                                        )
+                                      : null,
                                   ]),
-                                ])
-                              : h('div', { className: 'da-ai-banner', key: 'ban2' }, [
-                                  h('div', { className: 'ai-mark' }, 'AI'),
-                                  h('div', null, [
-                                    h('h4', null, '尚未运行研判'),
-                                    h(
-                                      'p',
-                                      null,
-                                      '点击「重新研判」基于当前设备 MES 证据生成根因排序与维护建议。',
-                                    ),
-                                  ]),
-                                ]),
-                            h('div', { className: 'da-two-col', key: 'cols' }, [
-                              h('div', null, [
-                                h(
-                                  'div',
-                                  { className: 'da-panel-title', style: { fontSize: '12.5px', marginBottom: 9 } },
-                                  '可能根因排序（置信度）',
-                                ),
-                                (diagnose && diagnose.rootCauses && diagnose.rootCauses.length
-                                  ? diagnose.rootCauses
-                                  : []
-                                ).map(function (c, i) {
-                                  var p = Math.round(Number(c.confidence || 0) * 100)
-                                  return h(
+                                  h(
                                     'div',
                                     {
-                                      className: 'da-reason' + (i === 0 ? ' top' : ''),
-                                      key: 'rc' + c.rank,
+                                      className: 'tk-desc' + (hasDesc ? '' : ' missing'),
                                     },
-                                    [
-                                      h('div', { className: 'da-r-rank' }, c.rank || i + 1),
-                                      h('div', { style: { flex: 1 } }, [
-                                        h('div', { className: 'da-r-title' }, [
-                                          h('span', null, c.cause),
-                                          h('span', { className: 'da-r-pct' }, p + '%'),
-                                        ]),
-                                        h('div', { className: 'da-r-desc' }, c.evidence || '—'),
-                                        h('div', { className: 'da-r-bar' }, [
-                                          h('i', { style: { width: p + '%' } }),
-                                        ]),
+                                    hasDesc
+                                      ? repairSel.faultDesc
+                                      : '无故障描述（MES 未填报修说明）· 不可研判',
+                                  ),
+                                ],
+                              )
+                            })(),
+                            repairBusy
+                              ? h(
+                                  'div',
+                                  { className: 'da-ai-run', key: 'ai-run' },
+                                  [
+                                    h('div', { className: 'da-ai-run-head' }, [
+                                      h('div', { className: 'da-ai-orb' }, 'AI'),
+                                      h('div', { style: { flex: 1, minWidth: 0 } }, [
+                                        h(
+                                          'div',
+                                          { className: 'da-ai-run-title' },
+                                          'AI 正在研判…',
+                                        ),
+                                        h(
+                                          'div',
+                                          { className: 'da-ai-run-sub' },
+                                          (function () {
+                                            var cur =
+                                              Math.max(
+                                                0,
+                                                Math.min(
+                                                  steps.length - 1,
+                                                  Number(pipeStep) || 0,
+                                                ),
+                                              )
+                                            return (
+                                              '当前步骤：' +
+                                              steps[cur] +
+                                              '（' +
+                                              (cur + 1) +
+                                              '/' +
+                                              steps.length +
+                                              '）· 知识库 + 相似工单双源处理中'
+                                            )
+                                          })(),
+                                        ),
                                       ]),
+                                    ]),
+                                    h(
+                                      'div',
+                                      { className: 'da-pipeline' },
+                                      steps.map(function (label, i) {
+                                        var cls = 'da-step'
+                                        if (pipeStep > i) cls += ' done'
+                                        else if (pipeStep === i) cls += ' run'
+                                        return h(
+                                          'div',
+                                          { className: cls, key: 's' + i },
+                                          [
+                                            h(
+                                              'i',
+                                              { className: 'da-step-n' },
+                                              i + 1,
+                                            ),
+                                            h(
+                                              'span',
+                                              { className: 'da-step-t' },
+                                              label,
+                                            ),
+                                          ],
+                                        )
+                                      }),
+                                    ),
+                                    h(
+                                      'div',
+                                      {
+                                        className: 'da-muted',
+                                        style: {
+                                          position: 'relative',
+                                          zIndex: 1,
+                                          fontSize: '12px',
+                                          color: 'var(--brand)',
+                                          fontWeight: 600,
+                                        },
+                                      },
+                                      '处理日志将在返回后逐行输出（仅一遍）…',
+                                    ),
+                                  ],
+                                )
+                              : pipeDone
+                                ? h(
+                                    'div',
+                                    { className: 'da-pipe-done', key: 'pipe' },
+                                    [
+                                      '流水线已完成',
+                                      h(
+                                        'span',
+                                        null,
+                                        '知识库诊断 → 相似工单 → 交叉印证 → 结论与方案',
+                                      ),
                                     ],
                                   )
-                                }),
-                                !diagnose
-                                  ? h('div', { className: 'da-muted' }, '运行研判后显示根因列表')
-                                  : null,
-                              ]),
-                              h('div', null, [
-                                h(
+                                : h(
+                                    'div',
+                                    { className: 'da-pipeline', key: 'pipe' },
+                                    steps.map(function (label, i) {
+                                      return h(
+                                        'div',
+                                        { className: 'da-step', key: 's' + i },
+                                        [
+                                          h(
+                                            'i',
+                                            { className: 'da-step-n' },
+                                            i + 1,
+                                          ),
+                                          h(
+                                            'span',
+                                            { className: 'da-step-t' },
+                                            label,
+                                          ),
+                                        ],
+                                      )
+                                    }),
+                                  ),
+                            !repairBusy &&
+                            (thinkLines.length || thinkStreaming)
+                              ? h(
                                   'div',
-                                  { className: 'da-panel-title', style: { fontSize: '12.5px', marginBottom: 9 } },
-                                  '证据链',
-                                ),
-                                (diagnose && diagnose.evidence && diagnose.evidence.length
-                                  ? diagnose.evidence
-                                  : diagnose && diagnose.rootCauses
-                                    ? diagnose.rootCauses.map(function (c) {
-                                        return c.evidence
-                                      })
-                                    : []
-                                ).map(function (line, ei) {
-                                  if (!line) return null
-                                  return h('div', { className: 'da-evidence', key: 'ev' + ei }, [
-                                    h('i', { className: 'da-ev-dot' }),
-                                    h('div', null, line),
-                                  ])
-                                }),
-                                diagnose &&
-                                diagnose.pdm &&
-                                diagnose.pdm.length
-                                  ? h('div', { className: 'da-info-box', style: { marginTop: 10 } }, [
-                                      h('h5', null, '预测性维护建议'),
+                                  {
+                                    className:
+                                      'da-think' +
+                                      (pipeDone && !thinkStreaming
+                                        ? ' done'
+                                        : ''),
+                                    key: 'think',
+                                  },
+                                  [
+                                    h('div', { className: 'da-think-title' }, [
+                                      h('i'),
+                                      thinkStreaming
+                                        ? 'AI 处理过程（逐行输出中…）'
+                                        : pipeDone
+                                          ? 'AI 处理过程（可回看）'
+                                          : 'AI 思考过程',
+                                    ]),
+                                    thinkLines.map(function (line, li, arr) {
+                                      var live =
+                                        thinkStreaming && li === arr.length - 1
+                                      return h(
+                                        'div',
+                                        {
+                                          className:
+                                            'da-think-line' +
+                                            (live ? ' live' : ''),
+                                          key: 'tl-' + li + '-' + line.slice(0, 12),
+                                        },
+                                        (live ? '▸ ' : '') + line,
+                                      )
+                                    }),
+                                    thinkStreaming
+                                      ? h(
+                                          'div',
+                                          {
+                                            className: 'da-think-line live',
+                                            key: 'tl-cursor',
+                                          },
+                                          '▍',
+                                        )
+                                      : null,
+                                  ],
+                                )
+                              : null,
+                            repairBusy
+                              ? h('div', { className: 'da-skel', key: 'skel' }, [
+                                  h('div', { className: 'da-skel-line lg' }),
+                                  h('div', { className: 'da-skel-line md' }),
+                                  h('div', { className: 'da-skel-line sm' }),
+                                  h('div', {
+                                    className: 'da-skel-line lg',
+                                    style: { height: 72 },
+                                  }),
+                                ])
+                              : null,
+                            !repairBusy && !repairDiag
+                              ? h(
+                                  'div',
+                                  { className: 'da-ai-banner', key: 'ban2' },
+                                  [
+                                    h('div', { className: 'ai-mark' }, 'AI'),
+                                    h('div', null, [
                                       h(
-                                        'ul',
+                                        'h4',
                                         null,
-                                        diagnose.pdm.map(function (p, pi) {
-                                          return h(
-                                            'li',
-                                            { key: 'pdm' + pi },
-                                            urgencyLabel(p.urgency) +
-                                              '：' +
-                                              p.action +
-                                              (p.evidence ? '（' + p.evidence + '）' : ''),
-                                          )
-                                        }),
+                                        repairSel.diagnosable
+                                          ? '尚未运行研判'
+                                          : '缺少故障描述，无法研判',
                                       ),
-                                    ])
-                                  : null,
-                              ]),
-                            ]),
-                            h('div', { className: 'da-toolbar', style: { marginTop: 14 } }, [
-                              h(
-                                'button',
-                                {
-                                  type: 'button',
-                                  className: 'da-btn sm',
-                                  disabled: busy === 'rpt',
-                                  onClick: function () {
-                                    setBusy('rpt')
-                                    api('/api/report', {
-                                      method: 'POST',
-                                      headers: { 'Content-Type': 'application/json' },
-                                      body: JSON.stringify({
-                                        deviceId: detail.device.id,
-                                        windowMin: 30,
-                                      }),
-                                    })
-                                      .then(function (data) {
-                                        setReportMd(data.markdown || '')
-                                        setDiagnose(data.diagnose || diagnose)
-                                        flashToast(true, '报告已生成')
-                                        loadReports()
-                                      })
-                                      .catch(function (e) {
-                                        flashToast(false, String(e.message || e))
-                                      })
-                                      .finally(function () {
-                                        setBusy('')
-                                      })
-                                  },
-                                },
-                                busy === 'rpt' ? '生成中…' : '生成报告',
-                              ),
-                              h(
-                                'button',
-                                {
-                                  type: 'button',
-                                  className: 'da-btn sm',
-                                  onClick: function () {
-                                    var draft =
-                                      '请对设备 ' +
-                                      detail.device.id +
-                                      '（' +
-                                      detail.device.name +
-                                      '）调用 zr_device_diagnose，给出根因排序与维护建议。禁止编造金额。'
-                                    if (tryFillComposer(draft)) flashToast(true, '已填入对话')
-                                    else flashToast(false, '未找到对话输入框')
-                                  },
-                                },
-                                '带到对话',
-                              ),
-                              reportMd
-                                ? h(
-                                    'button',
-                                    {
-                                      type: 'button',
-                                      className: 'da-btn sm ghost',
-                                      onClick: function () {
-                                        setTab('reports')
-                                      },
-                                    },
-                                    '查看报告列表',
+                                      h(
+                                        'p',
+                                        null,
+                                        repairSel.diagnosable
+                                          ? '点右上角「重新研判」：知识库诊断 + 历史相似单；无命中只标缺口，不编造根因。'
+                                          : '请先在 MES 补全报修说明（CREPAIR_DESC）后再研判。',
+                                      ),
+                                    ]),
+                                  ],
+                                )
+                              : null,
+                            repairBusy
+                              ? null
+                              : h('div', { className: 'da-rca-flow', key: 'flow' }, [
+                              (function () {
+                                var causes =
+                                  (repairDiag && repairDiag.rootCauses) || []
+                                var kbHit =
+                                  repairDiag &&
+                                  repairDiag.kb &&
+                                  repairDiag.kb.hit === true
+                                var simN =
+                                  (repairDiag &&
+                                    repairDiag.similar &&
+                                    repairDiag.similar.length) ||
+                                  0
+                                var topCause =
+                                  causes[0] && causes[0].cause
+                                    ? String(causes[0].cause).trim()
+                                    : ''
+                                var summary = repairDiag
+                                  ? String(repairDiag.summary || '').trim()
+                                  : ''
+                                if (!repairDiag) {
+                                  return h(
+                                    'div',
+                                    { className: 'da-rca-block', key: 'verdict' },
+                                    [
+                                      h('div', { className: 'da-rca-sec-h' }, [
+                                        h('div', { className: 'ttl' }, '研判结论'),
+                                      ]),
+                                      h(
+                                        'div',
+                                        { className: 'da-muted' },
+                                        '运行研判后显示结论与方案',
+                                      ),
+                                    ],
                                   )
-                                : null,
+                                }
+                                return h(
+                                  'div',
+                                  { className: 'da-rca-verdict', key: 'verdict' },
+                                  [
+                                    h('div', { className: 'da-rca-verdict-head' }, [
+                                      h('div', { className: 'vh-ai' }, 'AI'),
+                                      h(
+                                        'span',
+                                        { className: 'vh-title' },
+                                        '研判结论',
+                                      ),
+                                      h('div', { className: 'ai-stats' }, [
+                                        h(
+                                          'span',
+                                          { className: 'ai-stat' },
+                                          '置信 ' + pct(repairDiag.confidence),
+                                        ),
+                                        h(
+                                          'span',
+                                          {
+                                            className:
+                                              'ai-stat' + (kbHit ? '' : ' miss'),
+                                          },
+                                          kbHit ? '知识库已命中' : '知识库未命中',
+                                        ),
+                                        h(
+                                          'span',
+                                          { className: 'ai-stat' },
+                                          '相似 ' + simN + ' 条',
+                                        ),
+                                      ]),
+                                    ]),
+                                    h('div', { className: 'da-rca-verdict-body' }, [
+                                      (function () {
+                                        // 不再展示「可能根因」排序列表；一句话结论即可，细节看证据链
+                                        var oneLine = summary || topCause || ''
+                                        if (oneLine) {
+                                          return h(
+                                            'div',
+                                            {
+                                              style: {
+                                                marginBottom: 12,
+                                                fontSize: '13.5px',
+                                                color: 'var(--ink)',
+                                                fontWeight: 700,
+                                                lineHeight: 1.55,
+                                              },
+                                            },
+                                            oneLine,
+                                          )
+                                        }
+                                        if (!repairDiag.kbMissGuide) {
+                                          return h(
+                                            'div',
+                                            {
+                                              className: 'da-muted',
+                                              style: { marginBottom: 8 },
+                                            },
+                                            '暂无可用结论（知识库未命中可施工条目时不编造）',
+                                          )
+                                        }
+                                        return null
+                                      })(),
+                                      (function () {
+                                        var guide = repairDiag.kbMissGuide || null
+                                        if (!guide) return null
+                                        var sims = guide.similar || []
+                                        return h(
+                                          'div',
+                                          { className: 'da-kb-miss', key: 'kb-miss' },
+                                          [
+                                            h(
+                                              'h5',
+                                              null,
+                                              guide.title || '知识库未命中',
+                                            ),
+                                            h(
+                                              'p',
+                                              { className: 'miss-reason' },
+                                              guide.reason || '',
+                                            ),
+                                            (guide.missing || []).length
+                                              ? h('div', { className: 'miss-sec' }, [
+                                                  h('div', { className: 'lab' }, '缺什么'),
+                                                  h(
+                                                    'ul',
+                                                    null,
+                                                    guide.missing.map(function (m, mi) {
+                                                      return h(
+                                                        'li',
+                                                        { key: 'miss' + mi },
+                                                        m,
+                                                      )
+                                                    }),
+                                                  ),
+                                                ])
+                                              : null,
+                                            (guide.suggest || []).length
+                                              ? h('div', { className: 'miss-sec' }, [
+                                                  h(
+                                                    'div',
+                                                    { className: 'lab' },
+                                                    '建议补什么',
+                                                  ),
+                                                  h(
+                                                    'ul',
+                                                    null,
+                                                    guide.suggest.map(function (s, si) {
+                                                      return h(
+                                                        'li',
+                                                        { key: 'sug' + si },
+                                                        s,
+                                                      )
+                                                    }),
+                                                  ),
+                                                ])
+                                              : null,
+                                            h('div', { className: 'miss-sec' }, [
+                                              h(
+                                                'div',
+                                                { className: 'lab' },
+                                                sims.length
+                                                  ? '相似单对照（Top ' +
+                                                      sims.length +
+                                                      '）'
+                                                  : '相似单对照',
+                                              ),
+                                              sims.length
+                                                ? sims.map(function (s, si) {
+                                                    return h(
+                                                      'div',
+                                                      {
+                                                        className: 'sim-row',
+                                                        key:
+                                                          'sim' +
+                                                          (s.repairCode || si),
+                                                      },
+                                                      [
+                                                        h('div', null, [
+                                                          h(
+                                                            'b',
+                                                            null,
+                                                            (s.repairCode || '—') +
+                                                              ' · ' +
+                                                              (s.equipmentName ||
+                                                                '—'),
+                                                          ),
+                                                          ' · ' +
+                                                            (s.faultName || '未分类'),
+                                                        ]),
+                                                        h(
+                                                          'div',
+                                                          null,
+                                                          s.faultDesc
+                                                            ? s.faultDesc
+                                                            : '（无描述）',
+                                                        ),
+                                                        h(
+                                                          'div',
+                                                          { className: 'sim-meta' },
+                                                          '相关 ' +
+                                                            Math.round(
+                                                              Number(s.score || 0) *
+                                                                100,
+                                                            ) +
+                                                            '%' +
+                                                            (s.why
+                                                              ? ' · ' + s.why
+                                                              : ''),
+                                                        ),
+                                                      ],
+                                                    )
+                                                  })
+                                                : h(
+                                                    'div',
+                                                    {
+                                                      className: 'da-muted',
+                                                      style: { fontSize: '11.5px' },
+                                                    },
+                                                    '暂无达标相似单；请先按上方建议补全描述后再研判',
+                                                  ),
+                                            ]),
+                                          ],
+                                        )
+                                      })(),
+                                      (function () {
+                                        var sols = (
+                                          repairDiag.solutions || []
+                                        ).filter(function (s) {
+                                          var t = String((s && s.step) || '').trim()
+                                          return t && !/^参考工单/.test(t)
+                                        })
+                                        if (!sols.length) {
+                                          if (repairDiag.kbMissGuide) return null
+                                          return h(
+                                            'div',
+                                            {
+                                              className: 'da-muted',
+                                              style: { marginTop: 8 },
+                                            },
+                                            '无解决方案可展示（「暂无步骤 / 安全提示」不算方案）',
+                                          )
+                                        }
+                                        return h(
+                                          'div',
+                                          {
+                                            className: 'da-info-box ok',
+                                            key: 'sols',
+                                          },
+                                          [
+                                            h('h5', null, '解决方案'),
+                                            h(
+                                              'ul',
+                                              null,
+                                              sols.map(function (s, si) {
+                                                return h(
+                                                  'li',
+                                                  { key: 'sol' + si },
+                                                  s.step,
+                                                )
+                                              }),
+                                            ),
+                                          ],
+                                        )
+                                      })(),
+                                      repairDiag.gaps && repairDiag.gaps.length
+                                        ? h(
+                                            'div',
+                                            {
+                                              className: 'da-info-box',
+                                              style: {
+                                                marginTop: 10,
+                                                background: '#fff9f2',
+                                                borderColor: '#f6e3c8',
+                                              },
+                                            },
+                                            [
+                                              h(
+                                                'h5',
+                                                { style: { color: '#b5700c' } },
+                                                '证据缺口',
+                                              ),
+                                              h(
+                                                'ul',
+                                                null,
+                                                repairDiag.gaps.map(function (g, gi) {
+                                                  return h(
+                                                    'li',
+                                                    { key: 'g' + gi },
+                                                    g,
+                                                  )
+                                                }),
+                                              ),
+                                            ],
+                                          )
+                                        : null,
+                                    ]),
+                                  ],
+                                )
+                              })(),
+                              (function () {
+                                var blocks = evidenceBlocks()
+                                var kbEv = null
+                                var simEvs = []
+                                blocks.forEach(function (ev) {
+                                  if (ev.key === 'kb-raw') kbEv = ev
+                                  else simEvs.push(ev)
+                                })
+                                if (!repairDiag) {
+                                  return h(
+                                    'div',
+                                    { className: 'da-rca-block', key: 'ev-empty' },
+                                    [
+                                      h('div', { className: 'da-rca-sec-h' }, [
+                                        h('div', { className: 'ttl' }, '证据链'),
+                                      ]),
+                                      h(
+                                        'div',
+                                        { className: 'da-muted' },
+                                        '运行研判后，知识库原文与相似工单显示在此',
+                                      ),
+                                    ],
+                                  )
+                                }
+                                if (!blocks.length) {
+                                  return h(
+                                    'div',
+                                    { className: 'da-rca-block', key: 'ev-none' },
+                                    [
+                                      h('div', { className: 'da-rca-sec-h' }, [
+                                        h('div', { className: 'ttl' }, '证据链'),
+                                      ]),
+                                      h(
+                                        'div',
+                                        { className: 'da-muted' },
+                                        '双源均无命中，不展示臆测证据',
+                                      ),
+                                    ],
+                                  )
+                                }
+                                var solo = !kbEv || !simEvs.length
+                                return h(
+                                  'div',
+                                  { className: 'da-rca-block', key: 'evidence' },
+                                  [
+                                    h('div', { className: 'da-rca-sec-h' }, [
+                                      h('div', { className: 'ttl' }, '证据链'),
+                                      h(
+                                        'span',
+                                        { className: 'hint' },
+                                        '原文与相似单可核对',
+                                      ),
+                                    ]),
+                                    h(
+                                      'div',
+                                      {
+                                        className:
+                                          'da-rca-ev-grid' + (solo ? ' solo' : ''),
+                                      },
+                                      [
+                                        kbEv
+                                          ? h(
+                                              'div',
+                                              {
+                                                className: 'da-evidence kb',
+                                                key: 'kb-raw',
+                                              },
+                                              [
+                                                h(
+                                                  'div',
+                                                  { className: 'ev-cap' },
+                                                  kbEv.title,
+                                                ),
+                                                h(
+                                                  'div',
+                                                  { className: 'da-desc-box' },
+                                                  kbEv.body,
+                                                ),
+                                              ],
+                                            )
+                                          : null,
+                                        simEvs.length
+                                          ? h(
+                                              'div',
+                                              {
+                                                className: 'da-rca-sim-stack',
+                                                key: 'sims',
+                                              },
+                                              simEvs.map(function (ev) {
+                                                return h(
+                                                  'div',
+                                                  {
+                                                    className: 'da-evidence',
+                                                    key: ev.key,
+                                                  },
+                                                  [
+                                                    h('i', {
+                                                      className: 'da-ev-dot',
+                                                    }),
+                                                    h('div', null, [
+                                                      h('b', null, ev.title),
+                                                      h(
+                                                        'div',
+                                                        { className: 'da-muted' },
+                                                        ev.body,
+                                                      ),
+                                                    ]),
+                                                  ],
+                                                )
+                                              }),
+                                            )
+                                          : null,
+                                      ],
+                                    ),
+                                  ],
+                                )
+                              })(),
                             ]),
-                          ],
+                            h('div', { className: 'da-adopt-bar', key: 'adopt' }, [
+                              (function () {
+                                var adoptKey = adoptRepairKey(repairDiag, repairSel)
+                                var adopted = !!(adoptKey && repairAdopted[adoptKey])
+                                var canAdopt =
+                                  !!repairDiag &&
+                                  !repairBusy &&
+                                  !repairAdoptBusy &&
+                                  !adopted &&
+                                  ((repairDiag.rootCauses || []).length > 0 ||
+                                    (repairDiag.solutions || []).length > 0)
+                                return h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'da-btn sm ok',
+                                    disabled: !canAdopt,
+                                    onClick: adoptAiDiagnose,
+                                  },
+                                  adopted ? '已采纳' : '采纳 AI 研判',
+                                )
+                              })(),
+                              h(
+                                'span',
+                                { className: 'da-muted' },
+                                '采纳后计入驾驶舱「AI 研判命中率」· AI 仅建议，最终由设备工程师确认',
+                              ),
+                            ]),
+                          ]),
                     ]),
                   ]),
                 ])
@@ -2620,78 +4228,555 @@ window.__ModuleLoader__.load({
 
           tab === 'reports'
             ? (function () {
-                var pdmList = sortByMaint(
-                  devices.filter(function (d) {
-                    var w = Number(d.health && d.health.pdmWindowDays)
-                    return Number.isFinite(w) && w <= 7
-                  }),
-                )
-                var ganttRows = pdmList.slice(0, 6)
-                var dayLabels = ['今天', '+1', '+2', '+3', '+4', '+5', '+6']
+                var sum = pdmSummary || (mission && mission.pdm) || {}
+                var workshops = Array.from(
+                  new Set(
+                    (pdmWsOpts || [])
+                      .concat(
+                        devices.map(function (d) {
+                          return d.line
+                        }),
+                      )
+                      .concat(
+                        (pdmBadActors || []).map(function (a) {
+                          return a.workshop
+                        }),
+                      )
+                      .filter(function (w) {
+                        return isPdmWorkshopOption(w)
+                      }),
+                  ),
+                ).sort(function (a, b) {
+                  return String(a).localeCompare(String(b), 'zh')
+                })
+                function priCls(p) {
+                  return p === 'high' ? 'down' : p === 'medium' ? 'alert' : 'warn'
+                }
+                function buildCalDays() {
+                  var weekdays = ['日', '一', '二', '三', '四', '五', '六']
+                  var base = new Date()
+                  try {
+                    var parts = new Intl.DateTimeFormat('en-CA', {
+                      timeZone: 'Asia/Shanghai',
+                      year: 'numeric',
+                      month: '2-digit',
+                      day: '2-digit',
+                    })
+                      .format(base)
+                      .split('-')
+                      .map(Number)
+                    base = new Date(parts[0], parts[1] - 1, parts[2])
+                  } catch (e) {}
+                  var buckets = [[], [], [], [], [], [], []]
+                  ;(pdmCal || []).forEach(function (it) {
+                    var w = Math.max(0, Math.min(6, Number(it.windowDays) || 0))
+                    buckets[w].push(it)
+                  })
+                  return buckets.map(function (items, offset) {
+                    var d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + offset)
+                    var md =
+                      String(d.getMonth() + 1).padStart(2, '0') +
+                      '/' +
+                      String(d.getDate()).padStart(2, '0')
+                    var title =
+                      offset === 0 ? '今天' : offset === 1 ? '明天' : '周' + weekdays[d.getDay()]
+                    var counts = { maintain: 0, inspect: 0, repair_risk: 0, high: 0 }
+                    items.forEach(function (it) {
+                      if (counts[it.kind] != null) counts[it.kind] += 1
+                      if (it.priority === 'high') counts.high += 1
+                    })
+                    return {
+                      offset: offset,
+                      title: title,
+                      md: md,
+                      items: items,
+                      counts: counts,
+                    }
+                  })
+                }
+                var calDays = buildCalDays()
+                var dayMode = pdmCalDay != null && pdmCalDay >= 0 && pdmCalDay <= 6
+                var dayItems = dayMode ? (calDays[pdmCalDay] && calDays[pdmCalDay].items) || [] : null
+                var viewItems = dayMode
+                  ? dayItems.slice((pdmPage - 1) * PDM_PAGE_SIZE, pdmPage * PDM_PAGE_SIZE)
+                  : pdmList
+                var viewTotal = dayMode ? dayItems.length : pdmTotal || sum.total || 0
+                var viewPages = Math.max(1, Math.ceil(viewTotal / PDM_PAGE_SIZE) || 1)
+                var viewPage = Math.min(viewPages, Math.max(1, pdmPage || 1))
+                if (dayMode && viewPage !== pdmPage && viewItems.length === 0 && viewTotal > 0) {
+                  /* page 越界时下一轮渲染会纠正；此处用安全页切片 */
+                  viewItems = dayItems.slice((viewPage - 1) * PDM_PAGE_SIZE, viewPage * PDM_PAGE_SIZE)
+                }
+                var dayFocus = dayMode ? calDays[pdmCalDay] : null
+
+                var loopMesOpen =
+                  (pdmLoop && pdmLoop.mesOpen != null ? pdmLoop.mesOpen : sum.total) || 0
+                var actors = pdmBadActors || []
+                var actorTicketSum = actors.reduce(function (n, a) {
+                  return n + (Number(a.ticketCount) || 0)
+                }, 0)
+                var topActor = actors.length ? actors[0] : null
+                var topSharePct =
+                  topActor && actorTicketSum > 0
+                    ? Math.round((Number(topActor.ticketCount) / actorTicketSum) * 100)
+                    : 0
+                var riskPieOption =
+                  actors.length > 0
+                    ? {
+                        animationDuration: 400,
+                        color: [
+                          '#c6511c',
+                          '#e07a3a',
+                          '#1554d1',
+                          '#0d8a44',
+                          '#b57a05',
+                          '#667085',
+                          '#0e6e8f',
+                          '#7c3aed',
+                        ],
+                        tooltip: {
+                          trigger: 'item',
+                          formatter: '{b}<br/>报修 {c} 次（{d}%）',
+                        },
+                        series: [
+                          {
+                            type: 'pie',
+                            radius: ['48%', '72%'],
+                            center: ['50%', '52%'],
+                            avoidLabelOverlap: true,
+                            itemStyle: { borderColor: '#fff', borderWidth: 2 },
+                            label: {
+                              formatter: '{b}\n{d}%',
+                              fontSize: 10,
+                              color: '#475467',
+                            },
+                            labelLine: { length: 8, length2: 6 },
+                            data: actors.map(function (a) {
+                              return {
+                                name: a.equipmentName || a.equipmentCode,
+                                value: Number(a.ticketCount) || 0,
+                              }
+                            }),
+                          },
+                        ],
+                      }
+                    : null
+                var riskPieKey =
+                  'risk-pie-' +
+                  actors
+                    .map(function (a) {
+                      return a.equipmentCode + ':' + a.ticketCount
+                    })
+                    .join('|')
 
                 return h('div', { key: 'pdm-proto' }, [
-                  h('div', { className: 'da-page-head' }, [
-                    h('div', null, [
-                      h('h1', null, '预测性维护'),
+                h('div', { className: 'da-page-head' }, [
+                  h('div', null, [
+                    h('h1', null, '预测性维护'),
+                    h(
+                      'p',
+                      null,
+                      pdmView === 'risk'
+                        ? '近 30 天设备风险占比 + 维修风险行动队列（规则旁证，非寿命模型）· 只读'
+                        : 'MES 保养 / 点检日历待办 · 只读合表排程',
+                    ),
+                  ]),
+                  h('div', { className: 'da-head-actions' }, [
+                    h(
+                      'span',
+                      { className: 'da-chip' },
+                      pdmView === 'risk' ? '风险预警' : '日历排程',
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'da-btn',
+                        disabled: pdmLoading || busy === 'pdm-sum',
+                        onClick: function () {
+                          setBusy('pdm-sum')
+                          api('/api/pdm/summary', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                              kind: pdmKind === 'all' ? undefined : pdmKind,
+                              maxWindowDays: Number(pdmWin) || 7,
+                            }),
+                          })
+                            .then(function (data) {
+                              setPdmBrief({
+                                items: data.items || [],
+                                summary: data.summary || null,
+                                asOf: data.asOf || '',
+                                markdown: data.markdown || '',
+                              })
+                              flashToast(true, '已生成排程摘要')
+                            })
+                            .catch(function (e) {
+                              flashToast(false, String(e.message || e))
+                            })
+                            .finally(function () {
+                              setBusy('')
+                            })
+                        },
+                      },
+                      busy === 'pdm-sum' ? '生成中…' : '生成排程摘要',
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'da-btn primary',
+                        onClick: function () {
+                          loadPdmSchedule(pdmPage)
+                        },
+                      },
+                      pdmLoading ? '刷新中…' : '刷新',
+                    ),
+                  ]),
+                ]),
+                h(
+                  'div',
+                  { className: 'da-kpi-grid da-pdm-loop-bar', key: 'pdm-loop-bar' },
+                  [
+                    h('div', { className: 'da-kpi' }, [
+                      h('div', { className: 'da-kpi-label' }, 'MES 待办'),
+                      h('div', { className: 'da-kpi-val' }, String(loopMesOpen)),
+                      h('div', { className: 'da-kpi-delta' }, '实时库存 · 不进闭环'),
+                    ]),
+                    h('div', { className: 'da-kpi k2' }, [
+                      h('div', { className: 'da-kpi-label' }, 'AI 建议'),
                       h(
-                        'p',
-                        null,
-                        '按实际劣化状态与 MES 维护窗口安排检查（只读，不写回工单）',
+                        'div',
+                        { className: 'da-kpi-val' },
+                        String((pdmLoop && pdmLoop.suggestions) || 0),
+                      ),
+                      h('div', { className: 'da-kpi-delta' }, '逾期 / 维修风险'),
+                    ]),
+                    h('div', { className: 'da-kpi' }, [
+                      h('div', { className: 'da-kpi-label' }, '采纳率'),
+                      h(
+                        'div',
+                        { className: 'da-kpi-val' },
+                        [
+                          String((pdmLoop && pdmLoop.adoptRatePct) || 0),
+                          h('small', null, '%'),
+                        ],
+                      ),
+                      h(
+                        'div',
+                        { className: 'da-kpi-delta' },
+                        String((pdmLoop && pdmLoop.adopted) || 0) + ' 条已采纳',
                       ),
                     ]),
-                    h('div', { className: 'da-head-actions' }, [
-                      h('span', { className: 'da-chip' }, '状态驱动 CBM'),
+                    h('div', { className: 'da-kpi k3' }, [
+                      h('div', { className: 'da-kpi-label' }, '命中率'),
                       h(
-                        'button',
+                        'div',
+                        { className: 'da-kpi-val' },
+                        [
+                          String((pdmLoop && pdmLoop.hitRatePct) || 0),
+                          h('small', null, '%'),
+                        ],
+                      ),
+                      h(
+                        'div',
+                        { className: 'da-kpi-delta' },
+                        String((pdmLoop && pdmLoop.hits) || 0) + ' 命中',
+                      ),
+                    ]),
+                    h('div', { className: 'da-kpi' }, [
+                      h('div', { className: 'da-kpi-label' }, '误报'),
+                      h(
+                        'div',
+                        { className: 'da-kpi-val' },
+                        String((pdmLoop && pdmLoop.falseAlarms) || 0),
+                      ),
+                      h('div', { className: 'da-kpi-delta' }, '近 30 天闭环 · 点开侧栏回写'),
+                    ]),
+                  ],
+                ),
+                h('div', { className: 'da-pdm-views', key: 'pdm-views' }, [
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'da-pdm-view' + (pdmView === 'calendar' ? ' on' : ''),
+                      onClick: function () {
+                        switchPdmView('calendar')
+                      },
+                    },
+                    [
+                      h('div', { className: 'v1' }, '① 日历排程'),
+                      h('div', { className: 'v2' }, 'MES 待保 / 待检，按窗口排队'),
+                    ],
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'da-pdm-view' + (pdmView === 'risk' ? ' on' : ''),
+                      onClick: function () {
+                        switchPdmView('risk')
+                      },
+                    },
+                    [
+                      h('div', { className: 'v1' }, '② 风险预警'),
+                      h('div', { className: 'v2' }, '设备风险占比 · 行动队列另列'),
+                    ],
+                  ),
+                ]),
+                pdmView === 'risk'
+                  ? h(
+                      'div',
+                      { className: 'da-pdm-hint', key: 'pdm-hint-risk' },
+                      [
+                        h('b', null, '怎么用：'),
+                        '占比图看全厂近 30 天、不随下方车间变；行动队列才按车间筛。日历请切「①」。闭环在顶栏。',
+                      ],
+                    )
+                  : h(
+                      'div',
+                      { className: 'da-pdm-hint', key: 'pdm-hint-cal' },
+                      [
+                        h('b', null, '怎么用：'),
+                        '只看 MES 保养/点检。复发停机与占比图在「②」；顶栏是近 30 天闭环，不跟队列混排。',
+                      ],
+                    ),
+                pdmView === 'risk'
+                  ? h('div', { className: 'da-panel', key: 'pdm-risk-map' }, [
+                      h('div', { className: 'da-panel-head' }, [
+                        h('div', { className: 'da-panel-title' }, [
+                          h('span', { className: 'bar' }),
+                          '近 30 天设备风险占比',
+                        ]),
+                        h(
+                          'span',
+                          { className: 'da-panel-sub' },
+                          '全厂近 30 天 · 不随下方车间筛选',
+                        ),
+                      ]),
+                      actors.length
+                        ? h('div', { className: 'da-risk-map' }, [
+                            h('div', { className: 'chart-col' }, [
+                              h(EChartBox, {
+                                option: riskPieOption,
+                                optionKey: riskPieKey,
+                                className: 'da-echart',
+                              }),
+                            ]),
+                            h('div', { className: 'side-col' }, [
+                              topActor
+                                ? h('div', { className: 'da-risk-insight' }, [
+                                    h('div', { className: 'ri-k' }, '它山之石 · 最大风险'),
+                                    h(
+                                      'div',
+                                      { className: 'ri-t' },
+                                      (topActor.equipmentName || topActor.equipmentCode) +
+                                        ' · 占坏演员池 ' +
+                                        topSharePct +
+                                        '%',
+                                    ),
+                                    h(
+                                      'p',
+                                      { className: 'ri-b' },
+                                      [
+                                        '近 30 天报修 ',
+                                        h('b', null, String(topActor.ticketCount)),
+                                        ' 次，最高发「',
+                                        h('b', null, topActor.topFault || '—'),
+                                        '」',
+                                        h('b', null, String(topActor.topFaultCount)),
+                                        ' 次',
+                                        topActor.workshop ? ' · ' + topActor.workshop : '',
+                                        '。提前备该类备件 / 工艺点检，并对照下方行动队列是否已入队（',
+                                        topActor.inRiskQueue ? '已在队' : '暂未入队，仅旁证',
+                                        '）。',
+                                      ],
+                                    ),
+                                  ])
+                                : null,
+                              h(
+                                'div',
+                                { className: 'da-bad-list' },
+                                actors.slice(0, 5).map(function (a, idx) {
+                                  var pct =
+                                    actorTicketSum > 0
+                                      ? Math.round(
+                                          ((Number(a.ticketCount) || 0) / actorTicketSum) * 100,
+                                        )
+                                      : 0
+                                  return h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      key: a.equipmentCode + '-' + idx,
+                                      className: 'da-bad-row',
+                                      title: '在行动队列中查找该机',
+                                      onClick: function () {
+                                        flashToast(
+                                          true,
+                                          '请在下方行动队列找「' +
+                                            (a.equipmentName || a.equipmentCode) +
+                                            '」',
+                                        )
+                                      },
+                                    },
+                                    [
+                                      h('div', { className: 'rk' }, String(idx + 1)),
+                                      h('div', { className: 'bd' }, [
+                                        h(
+                                          'div',
+                                          { className: 'bn' },
+                                          a.equipmentName || a.equipmentCode,
+                                        ),
+                                        h(
+                                          'div',
+                                          { className: 'bm' },
+                                          pct +
+                                            '% · 报修 ' +
+                                            a.ticketCount +
+                                            ' · 「' +
+                                            (a.topFault || '—') +
+                                            '」×' +
+                                            a.topFaultCount +
+                                            (a.inRiskQueue ? ' · 已在队' : ''),
+                                        ),
+                                      ]),
+                                      h('div', { className: 'bt' }, a.inRiskQueue ? '在队' : '旁证'),
+                                    ],
+                                  )
+                                }),
+                              ),
+                            ]),
+                          ])
+                        : h(
+                            'div',
+                            { className: 'da-empty' },
+                            '近 30 天暂无达复发门槛的坏演员；行动队列仍可单独查看。',
+                          ),
+                    ])
+                  : null,
+                pdmView === 'calendar'
+                  ? h('div', { className: 'da-panel', key: 'pdm-queue-cal' }, [
+                    h('div', { className: 'da-panel-head' }, [
+                      h('div', { className: 'da-panel-title' }, [
+                        h('span', { className: 'bar' }),
+                        '日历待办队列',
+                      ]),
+                      h(
+                        'span',
+                        { className: 'da-panel-sub' },
+                        dayMode
+                          ? dayFocus.title + ' ' + dayFocus.md + ' · ' + viewTotal + ' 条'
+                          : '仅保养/点检 · 共 ' + viewTotal + ' 条',
+                      ),
+                    ]),
+                    h(
+                      'div',
+                      { className: 'da-weekstrip' },
+                      [
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            key: 'chip-all',
+                            className: 'da-weekchip' + (!dayMode ? ' on' : ''),
+                            onClick: function () {
+                              setPdmCalDay(null)
+                              setPdmPage(1)
+                              loadPdmSchedule(1)
+                            },
+                          },
+                          [
+                            h('div', { className: 'd1' }, '全部'),
+                            h('div', { className: 'd2' }, '近 7 日'),
+                            h('div', { className: 'd3' }, [
+                              String(pdmCal.length || viewTotal || 0),
+                              h('small', null, '条'),
+                            ]),
+                            h('div', { className: 'd4' }, '不按日筛'),
+                          ],
+                        ),
+                      ].concat(
+                        calDays.map(function (day) {
+                          return h(
+                            'button',
+                            {
+                              type: 'button',
+                              key: 'chip-' + day.offset,
+                              className:
+                                'da-weekchip' + (dayMode && pdmCalDay === day.offset ? ' on' : ''),
+                              onClick: function () {
+                                setPdmCalDay(day.offset)
+                                setPdmPage(1)
+                              },
+                            },
+                            [
+                              h('div', { className: 'd1' }, day.title),
+                              h('div', { className: 'd2' }, day.md),
+                              h('div', { className: 'd3' }, [
+                                String(day.items.length),
+                                h('small', null, '条'),
+                              ]),
+                              h(
+                                'div',
+                                { className: 'd4' },
+                                day.items.length
+                                  ? [
+                                      day.counts.high
+                                        ? h(
+                                            'span',
+                                            { className: 'hi' },
+                                            '高' + day.counts.high + ' ',
+                                          )
+                                        : null,
+                                      '保' +
+                                        day.counts.maintain +
+                                        ' 检' +
+                                        day.counts.inspect,
+                                    ]
+                                  : '暂无',
+                              ),
+                            ],
+                          )
+                        }),
+                      ),
+                    ),
+                    h('div', { className: 'da-pdm-filters' }, [
+                      h(
+                        'select',
                         {
-                          type: 'button',
-                          className: 'da-btn primary',
-                          onClick: function () {
-                            setTab('plan')
+                          className: 'da-select',
+                          value: pdmKind === 'repair_risk' ? 'all' : pdmKind,
+                          onChange: function (e) {
+                            setPdmKind(e.target.value)
                           },
                         },
-                        '查看高危研判',
+                        [
+                          h('option', { value: 'all' }, '保养+点检'),
+                          h('option', { value: 'maintain' }, '仅保养'),
+                          h('option', { value: 'inspect' }, '仅点检'),
+                        ],
                       ),
-                    ]),
-                  ]),
-                  h('div', { className: 'da-panel' }, [
-                    h('div', { className: 'da-panel-head' }, [
-                      h('div', { className: 'da-panel-title' }, [
-                        h('span', { className: 'bar' }),
-                        '维护窗口统计',
-                      ]),
-                      h('span', { className: 'da-panel-sub' }, '来自 mission.pdm 汇总'),
-                    ]),
-                    h('div', { className: 'da-stat-row' }, [
-                      h('div', { className: 'da-stat' }, [
-                        h('div', { className: 's-v' }, String((mission && mission.pdm && mission.pdm.immediate) || 0)),
-                        h('div', { className: 's-l' }, '立即'),
-                      ]),
-                      h('div', { className: 'da-stat' }, [
-                        h(
-                          'div',
-                          { className: 's-v', style: { color: 'var(--brand)' } },
-                          String((mission && mission.pdm && mission.pdm.within3d) || 0),
-                        ),
-                        h('div', { className: 's-l' }, '三天内'),
-                      ]),
-                      h('div', { className: 'da-stat' }, [
-                        h(
-                          'div',
-                          { className: 's-v', style: { color: 'var(--ok)' } },
-                          String((mission && mission.pdm && mission.pdm.within7d) || 0),
-                        ),
-                        h('div', { className: 's-l' }, '七天内'),
-                      ]),
-                    ]),
-                  ]),
-                  h('div', { className: 'da-panel' }, [
-                    h('div', { className: 'da-panel-head' }, [
-                      h('div', { className: 'da-panel-title' }, [
-                        h('span', { className: 'bar' }),
-                        '七日内维护优先级',
-                      ]),
-                      h('span', { className: 'da-panel-sub' }, '点击行查看研判'),
+                      workshops.length
+                        ? h(
+                            'select',
+                            {
+                              className: 'da-select',
+                              value: pdmWorkshop,
+                              onChange: function (e) {
+                                setPdmWorkshop(e.target.value)
+                              },
+                            },
+                            [h('option', { value: 'all' }, '全部车间')].concat(
+                              workshops.map(function (w) {
+                                return h('option', { key: w, value: w }, w)
+                              }),
+                            ),
+                          )
+                        : null,
+                      h('span', { className: 'da-muted' }, '本页不含维修风险；请切「②」'),
                     ]),
                     h(
                       'div',
@@ -2700,107 +4785,475 @@ window.__ModuleLoader__.load({
                         h('thead', null, [
                           h('tr', null, [
                             h('th', null, '设备'),
-                            h('th', null, '关键指标'),
-                            h('th', null, '健康度'),
+                            h('th', null, '类型'),
                             h('th', null, '窗口'),
                             h('th', null, '优先级'),
-                            h('th', null, '操作'),
+                            h('th', null, '依据摘要'),
+                            h('th', null, '建议动作'),
+                            h('th', null, '置信'),
                           ]),
                         ]),
                         h(
                           'tbody',
                           null,
-                          pdmList.length
-                            ? pdmList.map(function (d) {
-                                var ht = d.health || {}
-                                var pri =
-                                  ht.pdmWindowDays === 0
-                                    ? { cls: 'down', text: '高' }
-                                    : ht.pdmWindowDays <= 3
-                                      ? { cls: 'alert', text: '中' }
-                                      : { cls: 'warn', text: '低' }
-                                return h(
-                                  'tr',
-                                  {
-                                    key: d.id,
-                                    onClick: function () {
-                                      openDevice(d.id, 'plan')
+                          pdmLoading && !viewItems.length
+                            ? h('tr', null, h('td', { colSpan: 7 }, '排程加载中…'))
+                            : viewItems.length
+                              ? viewItems.map(function (it) {
+                                  return h(
+                                    'tr',
+                                    {
+                                      key: it.id,
+                                      className:
+                                        'da-pdm-row' + (pdmSel && pdmSel.id === it.id ? ' on' : ''),
+                                      onClick: function () {
+                                        openPdmDetail(it)
+                                      },
                                     },
-                                  },
-                                  [
-                                    h('td', null, [h('b', null, d.name), ' ', d.id]),
-                                    h('td', null, ht.leaderHint || '—'),
-                                    h('td', null, barMiniEl(ht.score)),
-                                    h(
-                                      'td',
-                                      null,
-                                      ht.pdmWindowDays === 0 ? '立即' : ht.pdmWindowDays + ' 天',
-                                    ),
-                                    h('td', null, h('span', { className: 'da-tag ' + pri.cls }, pri.text)),
-                                    h('td', null, [
+                                    [
+                                      h('td', null, [
+                                        h('b', null, it.equipmentName),
+                                        h(
+                                          'div',
+                                          { className: 'da-muted', style: { fontSize: 11 } },
+                                          it.equipmentCode,
+                                        ),
+                                      ]),
                                       h(
-                                        'button',
-                                        {
-                                          type: 'button',
-                                          className: 'da-btn sm',
-                                          onClick: function (e) {
-                                            e.stopPropagation()
-                                            openDevice(d.id, 'plan')
-                                          },
-                                        },
-                                        '查看研判',
+                                        'td',
+                                        null,
+                                        h(
+                                          'span',
+                                          { className: 'da-tag ' + it.kind },
+                                          pdmKindLabel(it.kind),
+                                        ),
                                       ),
-                                    ]),
-                                  ],
-                                )
-                              })
-                            : h('tr', null, h('td', { colSpan: 6 }, '暂无 7 日内窗口设备')),
+                                      h('td', null, pdmWinLabel(it.windowDays)),
+                                      h(
+                                        'td',
+                                        null,
+                                        h(
+                                          'span',
+                                          {
+                                            className: 'da-tag ' + priCls(it.priority),
+                                          },
+                                          pdmPriLabel(it.priority),
+                                        ),
+                                      ),
+                                      h('td', null, it.reasonSummary || '—'),
+                                      h('td', null, it.actionHint || '—'),
+                                      h(
+                                        'td',
+                                        null,
+                                        h(
+                                          'span',
+                                          { className: 'da-conf' },
+                                          Math.round((it.confidence || 0) * 100) + '%',
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                })
+                              : h(
+                                  'tr',
+                                  null,
+                                  h(
+                                    'td',
+                                    { colSpan: 7 },
+                                    dayMode
+                                      ? dayFocus.title + ' 暂无条目'
+                                      : '近窗无保养/点检待办',
+                                  ),
+                                ),
                         ),
                       ]),
                     ),
-                  ]),
-                  ganttRows.length && overview
-                    ? h('div', { className: 'da-panel' }, [
+                    h('div', { className: 'da-pager-bar' }, [
+                      h(
+                        'span',
+                        { className: 'muted' },
+                        '第 ' +
+                          viewPage +
+                          '/' +
+                          viewPages +
+                          ' 页 · 共 ' +
+                          viewTotal +
+                          ' 条 · 每页 ' +
+                          PDM_PAGE_SIZE +
+                          ' 条',
+                      ),
+                      h('div', { style: { display: 'flex', gap: 6 } }, [
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'da-btn sm',
+                            disabled: viewPage <= 1 || pdmLoading,
+                            onClick: function () {
+                              if (dayMode) setPdmPage(viewPage - 1)
+                              else loadPdmSchedule(viewPage - 1)
+                            },
+                          },
+                          '上一页',
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'da-btn sm',
+                            disabled: viewPage >= viewPages || pdmLoading,
+                            onClick: function () {
+                              if (dayMode) setPdmPage(viewPage + 1)
+                              else loadPdmSchedule(viewPage + 1)
+                            },
+                          },
+                          '下一页',
+                        ),
+                      ]),
+                    ]),
+                  ])
+                  : pdmView === 'risk'
+                    ? h('div', { className: 'da-panel', key: 'pdm-queue-risk' }, [
                         h('div', { className: 'da-panel-head' }, [
                           h('div', { className: 'da-panel-title' }, [
                             h('span', { className: 'bar' }),
-                            '未来 7 天窗口示意',
+                            '维修风险 · 行动队列',
                           ]),
-                          h('span', { className: 'da-panel-sub' }, '按 pdmWindowDays 只读映射'),
+                          h(
+                            'span',
+                            { className: 'da-panel-sub' },
+                            '仅达门槛的维修风险旁证 · 共 ' + viewTotal + ' 条 · 与占比图分栏',
+                          ),
+                        ]),
+                        h('div', { className: 'da-pdm-filters' }, [
+                          h('span', { className: 'da-chip' }, '类型：维修风险'),
+                          workshops.length
+                            ? h(
+                                'select',
+                                {
+                                  className: 'da-select',
+                                  value: pdmWorkshop,
+                                  onChange: function (e) {
+                                    setPdmWorkshop(e.target.value)
+                                  },
+                                },
+                                [h('option', { value: 'all' }, '全部车间')].concat(
+                                  workshops.map(function (w) {
+                                    return h('option', { key: w, value: w }, w)
+                                  }),
+                                ),
+                              )
+                            : null,
+                          h(
+                            'span',
+                            { className: 'da-muted' },
+                            '车间只筛本表；上方占比始终全厂',
+                          ),
                         ]),
                         h(
                           'div',
-                          { className: 'da-gantt' },
-                          [h('div', { className: 'gh' })].concat(
-                            dayLabels.map(function (lb) {
-                              return h('div', { className: 'gh', key: lb }, lb)
-                            }),
-                          ).concat(
-                            ganttRows.flatMap(function (d) {
-                              var w = Math.max(0, Math.min(6, Number(d.health && d.health.pdmWindowDays) || 0))
-                              var barCls =
-                                w === 0 ? 'gbar danger' : w <= 3 ? 'gbar warn' : 'gbar'
-                              return [
-                                h('div', { className: 'gl', key: 'l' + d.id }, d.name),
-                              ].concat(
-                                dayLabels.map(function (_lb, col) {
-                                  return h(
-                                    'div',
-                                    { className: 'gc', key: d.id + 'c' + col },
-                                    col === w
-                                      ? h(
-                                          'div',
-                                          { className: barCls },
-                                          w === 0 ? '立即' : 'D+' + w,
-                                        )
-                                      : null,
-                                  )
-                                }),
-                              )
-                            }),
-                          ),
+                          { className: 'da-scroll-x' },
+                          h('table', { className: 'da-table' }, [
+                            h('thead', null, [
+                              h('tr', null, [
+                                h('th', null, '设备'),
+                                h('th', null, '类型'),
+                                h('th', null, '窗口'),
+                                h('th', null, '优先级'),
+                                h('th', null, '依据摘要'),
+                                h('th', null, '建议动作'),
+                                h('th', null, '置信'),
+                              ]),
+                            ]),
+                            h(
+                              'tbody',
+                              null,
+                              pdmLoading && !viewItems.length
+                                ? h('tr', null, h('td', { colSpan: 7 }, '风险加载中…'))
+                                : viewItems.length
+                                  ? viewItems.map(function (it) {
+                                      return h(
+                                        'tr',
+                                        {
+                                          key: it.id,
+                                          className:
+                                            'da-pdm-row' +
+                                            (pdmSel && pdmSel.id === it.id ? ' on' : ''),
+                                          onClick: function () {
+                                            openPdmDetail(it)
+                                          },
+                                        },
+                                        [
+                                          h('td', null, [
+                                            h('b', null, it.equipmentName),
+                                            h(
+                                              'div',
+                                              { className: 'da-muted', style: { fontSize: 11 } },
+                                              it.equipmentCode,
+                                            ),
+                                          ]),
+                                          h(
+                                            'td',
+                                            null,
+                                            h(
+                                              'span',
+                                              { className: 'da-tag ' + it.kind },
+                                              pdmKindLabel(it.kind),
+                                            ),
+                                          ),
+                                          h('td', null, pdmWinLabel(it.windowDays)),
+                                          h(
+                                            'td',
+                                            null,
+                                            h(
+                                              'span',
+                                              {
+                                                className: 'da-tag ' + priCls(it.priority),
+                                              },
+                                              pdmPriLabel(it.priority),
+                                            ),
+                                          ),
+                                          h('td', null, it.reasonSummary || '—'),
+                                          h('td', null, it.actionHint || '—'),
+                                          h(
+                                            'td',
+                                            null,
+                                            h(
+                                              'span',
+                                              { className: 'da-conf' },
+                                              Math.round((it.confidence || 0) * 100) + '%',
+                                            ),
+                                          ),
+                                        ],
+                                      )
+                                    })
+                                  : h(
+                                      'tr',
+                                      null,
+                                      h('td', { colSpan: 7 }, '近窗无达门槛的维修风险旁证'),
+                                    ),
+                            ),
+                          ]),
                         ),
+                        h('div', { className: 'da-pager-bar' }, [
+                          h(
+                            'span',
+                            { className: 'muted' },
+                            '第 ' +
+                              viewPage +
+                              '/' +
+                              viewPages +
+                              ' 页 · 共 ' +
+                              viewTotal +
+                              ' 条 · 每页 ' +
+                              PDM_PAGE_SIZE +
+                              ' 条',
+                          ),
+                          h('div', { style: { display: 'flex', gap: 6 } }, [
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'da-btn sm',
+                                disabled: viewPage <= 1 || pdmLoading,
+                                onClick: function () {
+                                  loadPdmSchedule(viewPage - 1)
+                                },
+                              },
+                              '上一页',
+                            ),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'da-btn sm',
+                                disabled: viewPage >= viewPages || pdmLoading,
+                                onClick: function () {
+                                  loadPdmSchedule(viewPage + 1)
+                                },
+                              },
+                              '下一页',
+                            ),
+                          ]),
+                        ]),
                       ])
+                    : null,
+                  pdmBrief
+                    ? (function () {
+                        var bs = pdmBrief.summary || {}
+                        var bk = bs.byKind || { maintain: 0, inspect: 0, repair_risk: 0 }
+                        var rows = pdmBrief.items || []
+                        function priClsSum(p) {
+                          return p === 'high' ? 'down' : p === 'medium' ? 'alert' : 'warn'
+                        }
+                        return h('div', { className: 'da-panel', key: 'pdm-brief' }, [
+                          h('div', { className: 'da-panel-head' }, [
+                            h('div', { className: 'da-panel-title' }, [
+                              h('span', { className: 'bar' }),
+                              '排程摘要',
+                            ]),
+                            h('div', { style: { display: 'flex', gap: 8, alignItems: 'center' } }, [
+                              h(
+                                'span',
+                                { className: 'da-panel-sub' },
+                                (pdmBrief.asOf ? '生成 ' + pdmBrief.asOf + ' · ' : '') +
+                                  '共 ' +
+                                  rows.length +
+                                  ' 条',
+                              ),
+                              pdmBrief.markdown
+                                ? h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'da-btn sm',
+                                      onClick: function () {
+                                        var text = pdmBrief.markdown
+                                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                                          navigator.clipboard.writeText(text).then(
+                                            function () {
+                                              flashToast(true, '已复制 Markdown')
+                                            },
+                                            function () {
+                                              flashToast(false, '复制失败')
+                                            },
+                                          )
+                                        } else {
+                                          flashToast(false, '当前环境不支持复制')
+                                        }
+                                      },
+                                    },
+                                    '复制 Markdown',
+                                  )
+                                : null,
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'da-btn sm',
+                                  onClick: function () {
+                                    setPdmBrief(null)
+                                  },
+                                },
+                                '关闭',
+                              ),
+                            ]),
+                          ]),
+                          h('div', { className: 'da-stat-row', style: { marginBottom: 12 } }, [
+                            h('div', { className: 'da-stat' }, [
+                              h('div', { className: 's-v' }, String(bs.immediate || 0)),
+                              h('div', { className: 's-l' }, '立即'),
+                            ]),
+                            h('div', { className: 'da-stat' }, [
+                              h(
+                                'div',
+                                { className: 's-v', style: { color: 'var(--brand)' } },
+                                String(bs.within3d || 0),
+                              ),
+                              h('div', { className: 's-l' }, '3 日内'),
+                            ]),
+                            h('div', { className: 'da-stat' }, [
+                              h(
+                                'div',
+                                { className: 's-v', style: { color: 'var(--ok)' } },
+                                String(bs.within7d || 0),
+                              ),
+                              h('div', { className: 's-l' }, '7 日内'),
+                            ]),
+                            h('div', { className: 'da-stat' }, [
+                              h('div', { className: 's-v' }, String(bk.maintain || 0)),
+                              h('div', { className: 's-l' }, '保养'),
+                            ]),
+                            h('div', { className: 'da-stat' }, [
+                              h('div', { className: 's-v' }, String(bk.inspect || 0)),
+                              h('div', { className: 's-l' }, '点检'),
+                            ]),
+                            h('div', { className: 'da-stat' }, [
+                              h(
+                                'div',
+                                { className: 's-v', style: { color: 'var(--alert)' } },
+                                String(bk.repair_risk || 0),
+                              ),
+                              h('div', { className: 's-l' }, '维修风险'),
+                            ]),
+                          ]),
+                          h(
+                            'div',
+                            { className: 'da-scroll-x', style: { maxHeight: 420, overflow: 'auto' } },
+                            h('table', { className: 'da-table' }, [
+                              h('thead', null, [
+                                h('tr', null, [
+                                  h('th', null, '设备'),
+                                  h('th', null, '类型'),
+                                  h('th', null, '窗口'),
+                                  h('th', null, '优先级'),
+                                  h('th', null, '依据'),
+                                  h('th', null, '建议'),
+                                ]),
+                              ]),
+                              h(
+                                'tbody',
+                                null,
+                                rows.length
+                                  ? rows.map(function (it, idx) {
+                                      return h(
+                                        'tr',
+                                        {
+                                          key: it.id || 'brief-' + idx,
+                                          className: 'da-pdm-row',
+                                          onClick: function () {
+                                            openPdmDetail(it)
+                                          },
+                                        },
+                                        [
+                                          h('td', null, [
+                                            h('b', null, it.equipmentName || '—'),
+                                            h(
+                                              'div',
+                                              {
+                                                className: 'da-muted',
+                                                style: { fontSize: 11 },
+                                              },
+                                              it.equipmentCode || '',
+                                            ),
+                                          ]),
+                                          h(
+                                            'td',
+                                            null,
+                                            h(
+                                              'span',
+                                              { className: 'da-tag ' + (it.kind || '') },
+                                              pdmKindLabel(it.kind),
+                                            ),
+                                          ),
+                                          h('td', null, pdmWinLabel(it.windowDays)),
+                                          h(
+                                            'td',
+                                            null,
+                                            h(
+                                              'span',
+                                              {
+                                                className:
+                                                  'da-tag ' + priClsSum(it.priority),
+                                              },
+                                              pdmPriLabel(it.priority),
+                                            ),
+                                          ),
+                                          h('td', null, it.reasonSummary || '—'),
+                                          h('td', null, it.actionHint || '—'),
+                                        ],
+                                      )
+                                    })
+                                  : h(
+                                      'tr',
+                                      null,
+                                      h('td', { colSpan: 6 }, '摘要暂无条目'),
+                                    ),
+                              ),
+                            ]),
+                          ),
+                        ])
+                      })()
                     : null,
                   reports.length
                     ? h('div', { className: 'da-panel' }, [
@@ -2845,129 +5298,6 @@ window.__ModuleLoader__.load({
               })()
             : null,
 
-          tab === 'settings' && settings
-            ? h('div', { key: 'settings-proto' }, [
-                h('div', { className: 'da-page-head' }, [
-                  h('div', null, [
-                    h('h1', null, '设置'),
-                    h('p', null, '数据源与本机调度（业务凭证在系统设置 → 设备MES）'),
-                  ]),
-                ]),
-                h('div', { className: 'da-panel' }, [
-                  h('div', { className: 'da-panel-title' }, [
-                    h('span', { className: 'bar' }),
-                    '数据源（系统设置 → 设备MES）',
-                  ]),
-                  h(
-                    'div',
-                    { className: 'd', style: { color: 'var(--da-text2)', marginBottom: 10 } },
-                    settings.hint,
-                  ),
-                  h(
-                    'div',
-                    { style: { display: 'grid', gap: 8 } },
-                    [
-                      '当前解析：' +
-                        (settings.resolve || (settings.source && settings.source.mode) || '—'),
-                      '数据源：' +
-                        ((settings.source && settings.source.mode) || '—') +
-                        ' · ' +
-                        ((settings.source && settings.source.note) || ''),
-                      'MES base_url：' +
-                        ((settings.mes && settings.mes.baseUrl) || '未配置') +
-                        (settings.mes && settings.mes.hasUser ? ' · 已配账号' : '') +
-                        (settings.mes && settings.mes.hasToken ? ' · 已配 token' : ''),
-                      '采集 API：' +
-                        String(settings.api && settings.api.collectConfigured) +
-                        ((settings.api && settings.api.baseUrl && settings.api.collectConfigured
-                          ? ' · ' + settings.api.baseUrl
-                          : '') || ''),
-                      'LLM 已配：' + String(settings.llmConfigured),
-                    ].map(function (lineText, i) {
-                      return h('div', { key: i }, lineText)
-                    }),
-                  ),
-                ]),
-                h('div', { className: 'da-panel' }, [
-                  h('div', { className: 'da-panel-title' }, [
-                    h('span', { className: 'bar' }),
-                    '本机调度',
-                  ]),
-                  h(
-                    'div',
-                    { style: { display: 'grid', gap: 8 } },
-                    [
-                      '端口：' + ((settings.view && settings.view.port) || port()),
-                      '轮询：' + ((settings.view && settings.view.pollSec) || 20) + 's',
-                      'forceMock：' + String(settings.view && settings.view.forceMock),
-                      '数据目录：' + ((settings.view && settings.view.dataRoot) || ''),
-                    ].map(function (lineText, i) {
-                      return h('div', { key: 's' + i }, lineText)
-                    }),
-                  ),
-                  h('div', { className: 'da-toolbar', style: { marginTop: 12 } }, [
-                    h(
-                      'button',
-                      {
-                        className: 'da-btn primary',
-                        type: 'button',
-                        disabled: busy === 'probe',
-                        onClick: function () {
-                          setBusy('probe')
-                          api('/api/probe')
-                            .then(function (data) {
-                              var p = data.probe || {}
-                              flashToast(
-                                !!p.ok,
-                                (p.ok ? '探测成功' : '探测失败') +
-                                  ' · ' +
-                                  (p.kind || '') +
-                                  ' · ' +
-                                  (p.detail || ''),
-                              )
-                              loadSettings()
-                            })
-                            .catch(function (e) {
-                              flashToast(false, String(e.message || e))
-                            })
-                            .finally(function () {
-                              setBusy('')
-                            })
-                        },
-                      },
-                      busy === 'probe' ? '探测中…' : '探测 MES/采集',
-                    ),
-                    h(
-                      'button',
-                      {
-                        className: 'da-btn',
-                        type: 'button',
-                        onClick: function () {
-                          api('/api/settings', {
-                            method: 'PATCH',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              forceMock: !(settings.view && settings.view.forceMock),
-                            }),
-                          })
-                            .then(function () {
-                              flashToast(true, '已切换 forceMock')
-                              loadSettings()
-                              loadOverview()
-                            })
-                            .catch(function (e) {
-                              flashToast(false, String(e.message || e))
-                            })
-                        },
-                      },
-                      settings.view && settings.view.forceMock
-                        ? '关闭 forceMock（启用真源）'
-                        : '打开 forceMock（回 Mock）',
-                    ),
-                  ]),
-                ]),
-              ])
-            : null,
         ),
         h('div', {
           className: 'da-mask' + (drawerOpen ? ' show' : ''),
@@ -2981,7 +5311,313 @@ window.__ModuleLoader__.load({
           },
           (function () {
             // 抽屉壳始终挂载，只靠 transform 开关；关闭时保留最后一帧内容避免主界面跟着抖
-            if (!drawerOpen && !(detail && detail.device)) return null
+            if (!drawerOpen && !(detail && detail.device) && !pdmSel) return null
+
+            // 预测性维护：点行 → 侧栏排程详情
+            if (pdmSel) {
+              var priClsDrawer =
+                pdmSel.priority === 'high'
+                  ? 'down'
+                  : pdmSel.priority === 'medium'
+                    ? 'alert'
+                    : 'warn'
+              return [
+                h('div', { className: 'da-drawer-head', key: 'pdm-dh' }, [
+                  h('div', null, [
+                    h('div', { className: 'da-drawer-title' }, pdmSel.equipmentName || '排程详情'),
+                    h(
+                      'div',
+                      { className: 'da-drawer-sub' },
+                      (pdmSel.equipmentCode || '') +
+                        (pdmSel.workshop ? ' · ' + pdmSel.workshop : ''),
+                    ),
+                  ]),
+                  h(
+                    'button',
+                    { type: 'button', className: 'da-x-btn', onClick: closeDrawer, title: '关闭' },
+                    '×',
+                  ),
+                ]),
+                h('div', { className: 'da-drawer-tags', key: 'pdm-tags' }, [
+                  h('div', { className: 'da-tag-pack' }, [
+                    h('span', { className: 'da-tag ' + pdmSel.kind }, pdmKindLabel(pdmSel.kind)),
+                    h(
+                      'span',
+                      { className: 'da-tag ' + priClsDrawer },
+                      '优先级 ' + pdmPriLabel(pdmSel.priority),
+                    ),
+                    h('span', { className: 'da-tag blue' }, pdmWinLabel(pdmSel.windowDays)),
+                    h(
+                      'span',
+                      { className: 'da-tag grey' },
+                      '置信 ' + Math.round((pdmSel.confidence || 0) * 100) + '%',
+                    ),
+                  ]),
+                ]),
+                h(
+                  'div',
+                  { className: 'da-ai-banner', key: 'pdm-ai', style: { marginBottom: 12 } },
+                  [
+                    h('div', { className: 'ai-mark' }, 'AI'),
+                    h('div', null, [
+                      h(
+                        'h4',
+                        null,
+                        pdmSel.kind === 'repair_risk'
+                          ? '有据风险研判'
+                          : pdmSel.kind === 'inspect'
+                            ? '点检提前排程'
+                            : '保养提前排程',
+                      ),
+                      h(
+                        'p',
+                        null,
+                        pdmSel.narrative ||
+                          pdmSel.actionHint ||
+                          '规则引擎根据 MES 证据给出建议，不写回、不编造零件。',
+                      ),
+                    ]),
+                  ],
+                ),
+                (function () {
+                  var dueMetric =
+                    pdmSel.dueAt
+                      ? String(pdmSel.dueAt).slice(0, 16).replace('T', ' ') +
+                        (pdmSel.overdueDays != null && pdmSel.overdueDays > 0
+                          ? ' · 逾期' + pdmSel.overdueDays + '天'
+                          : '')
+                      : pdmSel.kind === 'repair_risk'
+                        ? '旁证介入'
+                        : '日期待补'
+                  var priVCls =
+                    pdmSel.priority === 'high' ? 'hi' : pdmSel.priority === 'medium' ? 'mid' : ''
+                  function evIc(src) {
+                    if (src === 'stop') return '停机'
+                    if (src === 'repair_history') return '复发'
+                    if (src === 'monitor') return '联机'
+                    if (src === 'maintain') return '保养'
+                    if (src === 'inspect') return '点检'
+                    return '证据'
+                  }
+                  return h('div', { className: 'da-pdm-sheet', key: 'pdm-sheet' }, [
+                    h('div', { className: 'da-pdm-metrics' }, [
+                      h('div', { className: 'da-pdm-metric' }, [
+                        h('div', { className: 'k' }, '介入窗口'),
+                        h('div', { className: 'v' }, pdmWinLabel(pdmSel.windowDays)),
+                      ]),
+                      h('div', { className: 'da-pdm-metric' }, [
+                        h('div', { className: 'k' }, '优先级'),
+                        h(
+                          'div',
+                          { className: 'v' + (priVCls ? ' ' + priVCls : '') },
+                          pdmPriLabel(pdmSel.priority),
+                        ),
+                      ]),
+                      h('div', { className: 'da-pdm-metric' }, [
+                        h('div', { className: 'k' }, '计划 / 置信'),
+                        h(
+                          'div',
+                          { className: 'v' },
+                          dueMetric +
+                            ' · ' +
+                            Math.round((pdmSel.confidence || 0) * 100) +
+                            '%',
+                        ),
+                      ]),
+                    ]),
+                    h('div', { className: 'da-pdm-block' }, [
+                      h('div', { className: 'lbl' }, '依据摘要'),
+                      h('p', { className: 'body' }, pdmSel.reasonSummary || '—'),
+                    ]),
+                    h('div', { className: 'da-pdm-block action' }, [
+                      h('div', { className: 'lbl' }, '建议动作'),
+                      h('p', { className: 'body' }, pdmSel.actionHint || '—'),
+                    ]),
+                    pdmSel.scheduleWindowHint
+                      ? h('div', { className: 'da-pdm-block' }, [
+                          h('div', { className: 'lbl' }, '可排窗'),
+                          h('p', { className: 'body' }, pdmSel.scheduleWindowHint),
+                        ])
+                      : null,
+                    pdmSel.calibrationNote
+                      ? h(
+                          'div',
+                          {
+                            className: 'da-pdm-block',
+                            style: { background: '#fff8f3', borderColor: '#f0d9c8' },
+                          },
+                          [
+                            h('div', { className: 'lbl' }, '闭环回灌'),
+                            h('p', { className: 'body' }, pdmSel.calibrationNote),
+                          ],
+                        )
+                      : null,
+                    h('div', { className: 'da-pdm-sec-h' }, [
+                      h('span', { className: 'bar' }),
+                      h('span', { className: 'tt' }, '证据链'),
+                      h('span', { className: 'sub' }, '可对 MES 核对'),
+                    ]),
+                    h(
+                      'p',
+                      { className: 'da-pdm-ev-note' },
+                      pdmSel.kind === 'repair_risk'
+                        ? '旁证来自报修历史与联机停机，非 AI 编造零件方案。'
+                        : '可在 MES 待检/待保养页按任务号核对，非 AI 编造。',
+                    ),
+                    (pdmSel.evidence || []).length
+                      ? h(
+                          'div',
+                          { className: 'da-pdm-ev-list' },
+                          (pdmSel.evidence || []).map(function (ev, i) {
+                            var src = String(ev.source || '')
+                            return h(
+                              'div',
+                              { className: 'da-pdm-ev', key: 'pdm-ev-' + i },
+                              [
+                                h(
+                                  'div',
+                                  { className: 'ic' + (src ? ' ' + src : '') },
+                                  evIc(src),
+                                ),
+                                h('div', { className: 'bd' }, [
+                                  h('div', { className: 't' }, ev.title || src || '证据'),
+                                  h(
+                                    'div',
+                                    { className: 's' },
+                                    ev.snippet || ev.ref || '—',
+                                  ),
+                                ]),
+                              ],
+                            )
+                          }),
+                        )
+                      : h('div', { className: 'da-muted' }, '暂无证据片段'),
+                    (pdmSel.gaps || []).length
+                      ? h(
+                          'div',
+                          {
+                            className: 'da-info-box',
+                            style: { background: '#fff8f0', borderColor: '#f0d2b0' },
+                          },
+                          [
+                            h('h5', { style: { color: 'var(--warn)' } }, '证据缺口'),
+                            h('p', null, (pdmSel.gaps || []).join('；')),
+                          ],
+                        )
+                      : null,
+                  ])
+                })(),
+                pdmSel.kind === 'repair_risk'
+                  ? h(
+                      'div',
+                      {
+                        className: 'da-info-box',
+                        key: 'pdm-risk',
+                        style: { marginTop: 12 },
+                      },
+                      [
+                        h('h5', null, '风险旁证说明'),
+                        h(
+                          'p',
+                          null,
+                          '本条仅为复发/停机/联机旁证达门槛后的提前介入提示，' +
+                            '不调用知识库编造换件方案。开修单并补充描述后，再走故障根因研判。',
+                        ),
+                      ],
+                    )
+                  : null,
+                (function () {
+                  var fb = (pdmFeedbackMap && pdmFeedbackMap[pdmSel.id]) || {}
+                  var adopted = !!fb.adopted
+                  var outcome = fb.outcome || null
+                  var closed = outcome === 'hit' || outcome === 'false_alarm'
+                  return h(
+                    'div',
+                    { className: 'da-drawer-sec', key: 'pdm-fb', style: { marginTop: 14 } },
+                    [
+                      h('div', { className: 'da-panel-title' }, [
+                        h('span', { className: 'bar' }),
+                        '闭环反馈',
+                      ]),
+                      h(
+                        'div',
+                        { className: 'da-muted', style: { marginBottom: 10, lineHeight: 1.55 } },
+                        closed
+                          ? outcome === 'hit'
+                            ? '本条已确认命中，计入近 30 天闭环。'
+                            : '本条已标为误报，计入近 30 天闭环。'
+                          : adopted
+                            ? '已采纳。事后请标「确认命中」或「误报」。'
+                            : '闭环只计 AI 档（逾期/维修风险）。先采纳，再标命中或误报；不写 MES。',
+                      ),
+                      h('div', { className: 'da-drawer-actions', style: { marginTop: 0 } }, [
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'da-btn primary',
+                            disabled: adopted || closed || !!pdmFbBusy,
+                            onClick: function () {
+                              submitPdmFeedback('adopt')
+                            },
+                          },
+                          pdmFbBusy === 'adopt' ? '提交中…' : adopted ? '已采纳' : '采纳建议',
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'da-btn',
+                            disabled: !adopted || closed || !!pdmFbBusy,
+                            onClick: function () {
+                              submitPdmFeedback('hit')
+                            },
+                          },
+                          pdmFbBusy === 'hit'
+                            ? '提交中…'
+                            : outcome === 'hit'
+                              ? '已命中'
+                              : '确认命中',
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'da-btn',
+                            disabled: !adopted || closed || !!pdmFbBusy,
+                            onClick: function () {
+                              submitPdmFeedback('false_alarm')
+                            },
+                          },
+                          pdmFbBusy === 'false_alarm'
+                            ? '提交中…'
+                            : outcome === 'false_alarm'
+                              ? '已误报'
+                              : '标记误报',
+                        ),
+                      ]),
+                    ],
+                  )
+                })(),
+                // 根因只服务已开修的确定性故障；维修风险旁证不进研判
+                pdmSel.openRepairTicketId
+                  ? h('div', { className: 'da-drawer-actions', key: 'pdm-act' }, [
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'da-btn primary',
+                          onClick: function () {
+                            goPdmToRca(pdmSel)
+                          },
+                        },
+                        '已有开修单 · 去故障根因研判',
+                      ),
+                    ])
+                  : null,
+              ]
+            }
+
             var loadingDrawer = busy === 'detail' && !(detail && detail.device)
             if (loadingDrawer) {
               return h('div', { className: 'da-loading-only', style: { minHeight: 200 } }, [
@@ -3088,21 +5724,15 @@ window.__ModuleLoader__.load({
                     ? h('span', { className: 'da-tag grey' }, '风险 ' + ht.downtimeRisk)
                     : null,
                 ]),
-                needsDrawerRca({
-                  device: d,
-                  health: ht,
-                  statusTag: st,
-                  mesKind: mesKind,
-                })
+                canDrawerRca(ht)
                   ? h(
                       'button',
                       {
                         type: 'button',
                         className: 'da-btn primary sm',
-                        title: '进入故障根因研判',
+                        title: '该机有可研判开修单，进入故障根因研判',
                         onClick: function () {
-                          closeDrawer()
-                          openDevice(d.id, 'plan')
+                          goDrawerToRca(d, ht)
                         },
                       },
                       'AI根因研判',

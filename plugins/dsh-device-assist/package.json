@@ -1,6 +1,6 @@
 {
   "name": "@zhongruan/dsh-device-assist",
-  "version": "0.2.38",
+  "version": "0.2.79",
   "description": "AI 设备分析助手：总览驾驶舱 / 根因研判 / 预测维护（健康画像在矩阵侧栏；MES 只读）",
   "dshMarket": {
     "zh": "AI 设备分析：总览驾驶舱、根因研判、预测维护——矩阵侧栏含健康画像，MES 证据减非计划停机",

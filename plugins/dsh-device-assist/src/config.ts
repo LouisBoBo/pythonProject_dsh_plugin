@@ -14,7 +14,8 @@ function emptyConfig(): DeviceAssistConfig {
     port: DEFAULT_PORT,
     dataRoot: defaultDataRoot(),
     pollSec: 20,
-    forceMock: true,
+    // 默认走真源；仅联调/自测显式打开 forceMock 才用演示厂（禁止静默假数据）
+    forceMock: false,
   }
 }
 
