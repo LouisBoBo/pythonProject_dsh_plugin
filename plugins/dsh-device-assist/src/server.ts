@@ -587,6 +587,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const next = saveConfig({
         pollSec: body.pollSec != null ? Number(body.pollSec) : undefined,
         forceMock: body.forceMock != null ? Boolean(body.forceMock) : undefined,
+        mcpChart: body.mcpChart != null ? Boolean(body.mcpChart) : undefined,
         port: body.port != null ? Number(body.port) : undefined,
       })
       send(res, 200, { ok: true, view: publicConfigView(next) }, req)

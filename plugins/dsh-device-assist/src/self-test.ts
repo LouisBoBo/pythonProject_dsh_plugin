@@ -1828,6 +1828,7 @@ async function testAskExecuteInjected(): Promise<void> {
     throw new Error(`device_count by workshop mismatch: ${JSON.stringify(dcwMap)}`)
   }
   if (!dcw.chart || dcw.chart.type !== 'bar') throw new Error('grouped device_count chart should be bar')
+  if (dcw.chart.horizontal) throw new Error('short workshop labels should stay vertical bar')
 
   // 2) 当前状态：MONITOR 联机覆盖口径 + 覆盖缺口
   const st = await runAskPlan({ metric: 'device_status_current' }, '', src)
@@ -1951,6 +1952,16 @@ async function testAskExecuteInjected(): Promise<void> {
     throw new Error(`pdm kind display mismatch: ${JSON.stringify(pdm.rows)}`)
   }
   if (!pdm.gaps.some((g) => g.includes('排程条目共 5 条'))) throw new Error('pdm truncation gap missing')
+  if (
+    !pdm.chart ||
+    pdm.chart.type !== 'bar' ||
+    !pdm.chart.stacked ||
+    pdm.chart.x.length !== 3 ||
+    pdm.chart.series.length !== 3
+  ) {
+    throw new Error(`pdm 2-dim chart should pivot stacked: ${JSON.stringify(pdm.chart)}`)
+  }
+  if (!mt.chart || mt.chart.type !== 'pie') throw new Error('maintain window distribution should use pie')
 
   // 8) 空结果与非法计划
   const empty = await runAskPlan({ metric: 'device_status_current', filters: { workshop: ['不存在车间'] } }, '', src)
@@ -1998,6 +2009,282 @@ async function testAskExecuteInjected(): Promise<void> {
   console.log(JSON.stringify({ ok: true, path: 'ask-execute-injected' }, null, 2))
 }
 
+async function testAskChartMcp(): Promise<void> {
+  const {
+    buildAskMcpChart,
+    buildAskChartMarkdown,
+    parseVisBody,
+    sanitizeMdImageUrl,
+    sanitizeMdCaption,
+    resolveVisEndpoint,
+  } = await import('./ask_chart_mcp.js')
+  const { formatAskAnswerMarkdown } = await import('./ask_narrate.js')
+  type AskAnswerT = import('./types.js').AskAnswer
+
+  const mkAnswer = (
+    chart: AskAnswerT['chart'],
+    understood = '我理解为：当前各车间设备状态分布',
+  ): AskAnswerT => ({
+    ok: true,
+    question: '测试问题',
+    plan: null,
+    understood,
+    conclusion: '测试结论',
+    asOf: '2026-12-17T12:00:00+08:00',
+    freshness: { cached: false, ageSec: 0 },
+    source: { label: '测试源', endpoints: ['/api/read'] },
+    calibre: '口径',
+    columns: [],
+    rows: [],
+    chart,
+    evidence: [],
+    gaps: [],
+    followups: [],
+  })
+
+  if (buildAskMcpChart(mkAnswer({ type: 'kpi', value: 3, label: '设备总数', unit: '台' }))) {
+    throw new Error('kpi must not call mcp chart')
+  }
+  const groupBar = buildAskMcpChart(
+    mkAnswer({
+      type: 'bar',
+      x: ['成型车间', '钻孔车间'],
+      series: [
+        { name: '运行中', data: [2, 3] },
+        { name: '停机', data: [1, 0] },
+      ],
+      unit: '台',
+    }),
+  )
+  if (
+    !groupBar ||
+    groupBar.type !== 'column' ||
+    groupBar.data.length !== 3 ||
+    groupBar.data[0].group !== '运行中' ||
+    groupBar.data[0].category !== '成型车间' ||
+    groupBar.axisXTitle !== ''
+  ) {
+    throw new Error(`grouped column payload mismatch: ${JSON.stringify(groupBar)}`)
+  }
+  const groupLine = buildAskMcpChart(
+    mkAnswer({
+      type: 'line',
+      x: ['2026-12-15', '2026-12-16'],
+      series: [
+        { name: '成型车间', data: [3, 4] },
+        { name: '钻孔车间', data: [2, null] },
+      ],
+      unit: '张',
+    }),
+  )
+  if (
+    !groupLine ||
+    groupLine.type !== 'line' ||
+    groupLine.data.length !== 3 ||
+    groupLine.data[0].time !== '2026-12-15' ||
+    groupLine.data[0].group !== '成型车间'
+  ) {
+    throw new Error(`grouped line payload mismatch: ${JSON.stringify(groupLine)}`)
+  }
+  const multiPie = buildAskMcpChart(
+    mkAnswer({
+      type: 'pie',
+      x: ['A', 'B'],
+      series: [
+        { name: 's1', data: [1, 2] },
+        { name: 's2', data: [3, 4] },
+      ],
+    }),
+  )
+  if (multiPie !== null) throw new Error('multi-series pie must be skipped')
+  const pieAnswer = mkAnswer({
+    type: 'pie',
+    x: ['运行中', '停机'],
+    series: [{ name: '台数', data: [2, 1] }],
+    unit: '台',
+  })
+  const piePayload = buildAskMcpChart(pieAnswer)
+  if (
+    !piePayload ||
+    piePayload.type !== 'pie' ||
+    !piePayload.title.includes('台') ||
+    piePayload.data.length !== 2 ||
+    piePayload.data[0].category !== '运行中' ||
+    piePayload.data[0].value !== 2
+  ) {
+    throw new Error(`pie mcp payload mismatch: ${JSON.stringify(piePayload)}`)
+  }
+  const horizontalPayload = buildAskMcpChart(
+    mkAnswer({
+      type: 'bar',
+      horizontal: true,
+      x: ['A', 'B'],
+      series: [{ name: 's', data: [3, 1] }],
+    }),
+  )
+  if (!horizontalPayload || horizontalPayload.type !== 'bar') throw new Error('horizontal bar should map to bar')
+  const verticalPayload = buildAskMcpChart(
+    mkAnswer({
+      type: 'bar',
+      x: ['A', 'B'],
+      series: [{ name: 's', data: [3, 1] }],
+    }),
+  )
+  if (!verticalPayload || verticalPayload.type !== 'column') throw new Error('vertical bar should map to column')
+  const linePayload = buildAskMcpChart(
+    mkAnswer({
+      type: 'line',
+      x: ['2026-12-15', '2026-12-16', '2026-12-17'],
+      series: [{ name: 's', data: [1, 2, 3] }],
+    }),
+  )
+  if (!linePayload || linePayload.type !== 'line' || linePayload.data[0].time !== '2026-12-15') {
+    throw new Error(`line mcp payload mismatch: ${JSON.stringify(linePayload)}`)
+  }
+  const manyPayload = buildAskMcpChart(
+    mkAnswer({
+      type: 'bar',
+      x: Array.from({ length: 15 }, (_, i) => `设备${i + 1}`),
+      series: [{ name: 's', data: Array.from({ length: 15 }, (_, i) => i + 1) }],
+    }),
+  )
+  if (!manyPayload || manyPayload.data.length !== 12 || !manyPayload.title.includes('前 12 项')) {
+    throw new Error(`max points truncation mismatch: ${JSON.stringify(manyPayload)}`)
+  }
+  if (manyPayload.data[0].category !== '设备1' || manyPayload.data[11].category !== '设备12') {
+    throw new Error(`bar truncation should keep first points: ${JSON.stringify(manyPayload.data)}`)
+  }
+  const manyLine = buildAskMcpChart(
+    mkAnswer({
+      type: 'line',
+      x: Array.from({ length: 15 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`),
+      series: [{ name: 's', data: Array.from({ length: 15 }, (_, i) => i + 1) }],
+    }),
+  )
+  if (
+    !manyLine ||
+    manyLine.data.length !== 12 ||
+    !manyLine.title.includes('近 12 项') ||
+    manyLine.data[0].time !== '2026-12-04' ||
+    manyLine.data[11].time !== '2026-12-15'
+  ) {
+    throw new Error(`line truncation should keep latest points: ${JSON.stringify(manyLine)}`)
+  }
+  const manyPie = buildAskMcpChart(
+    mkAnswer({
+      type: 'pie',
+      x: Array.from({ length: 13 }, (_, i) => `类${i + 1}`),
+      series: [{ name: 's', data: Array.from({ length: 13 }, () => 1) }],
+    }),
+  )
+  if (manyPie !== null) throw new Error('pie over 12 points must be skipped')
+  const dirtyPayload = buildAskMcpChart(
+    mkAnswer({
+      type: 'bar',
+      x: ['A', '', 'B'],
+      series: [{ name: 's', data: [1, 2, Number.NaN] }],
+    }),
+  )
+  if (dirtyPayload !== null) throw new Error('less than 2 valid points must be skipped')
+
+  if (sanitizeMdImageUrl('http://cdn.example.com/a.png') !== '') throw new Error('http image url must be rejected')
+  if (sanitizeMdImageUrl('https://127.0.0.1/a.png') !== '') throw new Error('private image url must be rejected')
+  if (sanitizeMdImageUrl('https://127.0.0.1./a.png') !== '') throw new Error('trailing-dot private url must be rejected')
+  if (sanitizeMdImageUrl('https://[::ffff:127.0.0.1]/a.png') !== '') {
+    throw new Error('ipv4-mapped private url must be rejected')
+  }
+  if (sanitizeMdImageUrl('https://u:p@cdn.example.com/a.png') !== '') throw new Error('credential image url must be rejected')
+  if (sanitizeMdImageUrl('https://cdn.example.com/a.png)evil') !== '') throw new Error('paren image url must be rejected')
+  if (
+    parseVisBody({ success: true, resultObj: 'https://cdn.example.com/chart.png?x=1#frag' }) !==
+    'https://cdn.example.com/chart.png?x=1'
+  ) {
+    throw new Error('parseVisBody valid url mismatch')
+  }
+  if (parseVisBody({ success: false, url: 'https://cdn.example.com/a.png' }) !== null) {
+    throw new Error('parseVisBody failure flag must return null')
+  }
+  if (parseVisBody({ success: true, url: 'https://10.0.0.5/a.png' }) !== null) {
+    throw new Error('parseVisBody private url must return null')
+  }
+  if (resolveVisEndpoint('http://antv.example.com/api') !== null) throw new Error('http endpoint must be rejected')
+  if (resolveVisEndpoint('https://192.168.1.2/api') !== null) throw new Error('private endpoint must be rejected')
+  if (resolveVisEndpoint('https://[::ffff:10.0.0.1]/api') !== null) {
+    throw new Error('ipv4-mapped endpoint must be rejected')
+  }
+  if (resolveVisEndpoint('') !== 'https://antv-studio.alipay.com/api/gpt-vis') {
+    throw new Error('default endpoint mismatch')
+  }
+  if (sanitizeMdCaption('含[括号]\n换行') !== '含 括号 换行') throw new Error('caption sanitize mismatch')
+
+  const calls: Array<{ url: string; body: string; redirect?: RequestRedirect }> = []
+  const okFetch = (async (url: string, init?: RequestInit) => {
+    calls.push({
+      url: String(url),
+      body: String(init?.body || ''),
+      redirect: init?.redirect,
+    })
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ success: true, resultObj: 'https://cdn.example.com/chart.png' }),
+    } as unknown as Response
+  }) as unknown as typeof fetch
+  const md = await buildAskChartMarkdown(pieAnswer, { enabled: true, fetchImpl: okFetch })
+  if (!md.startsWith('![当前各车间设备状态分布](https://cdn.example.com/chart.png)')) {
+    throw new Error(`chart markdown mismatch: ${md}`)
+  }
+  if (!md.includes('AntV GPT-Vis')) throw new Error('chart markdown missing attribution')
+  if (calls.length !== 1) throw new Error(`expected 1 chart fetch, got ${calls.length}`)
+  if (calls[0].redirect !== 'error') throw new Error('chart fetch must set redirect=error against SSRF')
+  const sent = JSON.parse(calls[0].body) as Record<string, unknown>
+  if (
+    sent.type !== 'pie' ||
+    'password' in sent ||
+    'apiKey' in sent ||
+    JSON.stringify(sent).includes('测试问题')
+  ) {
+    throw new Error(`unexpected mcp chart payload: ${calls[0].body}`)
+  }
+  const disabled = await buildAskChartMarkdown(pieAnswer, {
+    enabled: false,
+    fetchImpl: (async () => {
+      throw new Error('should not fetch when disabled')
+    }) as unknown as typeof fetch,
+  })
+  if (disabled !== '') throw new Error('disabled chart must return empty markdown')
+  const failed = await buildAskChartMarkdown(pieAnswer, {
+    enabled: true,
+    fetchImpl: (async () => {
+      throw new Error('network down')
+    }) as unknown as typeof fetch,
+  })
+  if (failed !== '') throw new Error('failed chart must fail-open to empty markdown')
+  const badUrl = await buildAskChartMarkdown(pieAnswer, {
+    enabled: true,
+    endpoint: 'http://antv.example.com/api',
+    fetchImpl: okFetch,
+  })
+  if (badUrl !== '') throw new Error('non-https endpoint must fail-open')
+  const clarify = await buildAskChartMarkdown(
+    { ok: true, needClarify: '确认口径', question: 'q', options: [] },
+    { enabled: true, fetchImpl: okFetch },
+  )
+  if (clarify !== '') throw new Error('clarify must not render chart')
+
+  const formatted = formatAskAnswerMarkdown(pieAnswer, md)
+  const iConclusion = formatted.indexOf('测试结论')
+  const iChart = formatted.indexOf('![当前各车间设备状态分布]')
+  const iMeta = formatted.indexOf('数据时间：')
+  if (!(iConclusion >= 0 && iChart > iConclusion && iMeta > iChart)) {
+    throw new Error('chart markdown must sit between conclusion and metadata')
+  }
+  const plain = formatAskAnswerMarkdown(pieAnswer)
+  if (plain.includes('![')) throw new Error('empty chart markdown must not add image')
+
+  console.log(JSON.stringify({ ok: true, path: 'ask-chart-mcp' }, null, 2))
+}
+
 async function main(): Promise<void> {
   await testMockPath()
   await testMesMappingStub()
@@ -2013,6 +2300,7 @@ async function main(): Promise<void> {
   await testRepairHitGate()
   await testAskPlanValidation()
   await testAskExecuteInjected()
+  await testAskChartMcp()
 }
 
 main().catch((e) => {

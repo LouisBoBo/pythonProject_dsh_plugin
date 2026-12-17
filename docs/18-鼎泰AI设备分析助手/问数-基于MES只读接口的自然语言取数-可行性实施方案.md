@@ -1,6 +1,6 @@
 # 问数：基于 MES 只读接口的自然语言取数 — 可行性实施方案
 
-> **状态**：P0 已实现（2026-12-17，`@zhongruan/dsh-device-assist` 0.3.0；P1 指标与存为报告未实现）  
+> **状态**：P0 已实现（2026-12-17，`@zhongruan/dsh-device-assist` 0.4.0；含问数回复内嵌图表增强；P1 指标与存为报表未实现）  
 > **验证范围**：`npm run build` + `node lib/self-test.js` 通过（计划校验/注入拒绝/确定性澄清/10 指标注入源执行/stub MES 联调/只读门禁）；尚未对现场 MES 做真实联调、未打包上传  
 > **产品落点**：`@zhongruan/dsh-device-assist` 侧栏「问数」页签 + 宿主对话工具 `zr_device_ask`  
 > **需求主轴（写死）**：用已配置的鼎泰 MES 登录账号与已抓包/已接通的**只读接口**做自然语言问数——用户问一句，系统出「数字 + 图表 + 口径 + 证据」，**不做 Text2SQL、不写回 MES**。  
@@ -172,7 +172,8 @@ flowchart LR
 | `src/ask_catalog.ts` | 指标/维度/过滤/时间预设注册表、口径说明、快捷问题 chips、限制常量 | P0 |
 | `src/ask_plan.ts` | 调 `llm.ts` 生成 `AskQueryPlan`；提示词拼装；`validatePlan()`；关键词规则兜底（仅 chips/固定问法）；歧义澄清 | P0 |
 | `src/ask_execute.ts` | 每个指标一个执行器：取数（复用缓存/适配）→ 过滤 → 分组聚合 → 排序截断 → 证据与 gaps | P0 |
-| `src/ask_narrate.ts` | 模板生成一句话结论、`understood`、`calibre`、表格列定义、chart spec；P1 可选 LLM 润色（锁数字） | P0 |
+| `src/ask_narrate.ts` | 模板生成一句话结论、`understood`、`calibre`、表格列定义、chart spec（2 维透视/横向排行/截断说明）；P1 可选 LLM 润色（锁数字） | P0 |
+| `src/ask_chart_mcp.ts` | 把聚合后的 `AskChart` 交给 AntV GPT-Vis（MCP 图表服务）生成 https 图表图片，嵌入 `zr_device_ask` 回复输出区域；只发标题/分类/数值，失败 fail-open | 0.4.0 |
 | `src/types.ts` | 扩展 `AskQueryPlan` / `AskAnswer` / `AskErrorCode` 等契约 | P0 |
 | `src/adapters/mes_erp.ts` | 暴露问数所需的快照/按时间窗修单查询；不破坏现有缓存与总览 | P0 |
 | `src/server.ts` | 注册 `/api/ask-data*` 路由；沿用写保护头与 CORS | P0 |
@@ -370,7 +371,7 @@ type AskAnswer = {
 ```
 
 - 结论文本 P0 用模板（`ask_narrate.ts buildConclusion`）：无分组→`「{understood}：{value}{unit}」`；分组汇总→`「{understood}：共 {total}{unit}（共 N 组），最多的是 {top1}（{v1}{unit}）」`；OEE 均值→`「整体平均 {avg}{unit}，最高/最低的是 …」`；升序用「最少/最低」；空结果→`「…：当前无匹配数据」`；P1 可选 LLM 润色但本次未实现，UI 与 Markdown 直接使用 `conclusion`。
-- `chart` 选择规则（实现）：无分组单值→kpi；单维为 reason/status/kind/priority/window/urgent 且展示组数 ≤6→pie；按 date 分组→line；其余分组→bar；无行→`chart=null`。
+- `chart` 选择规则（实现，0.4.0 增强）：无分组单值→kpi；无行→`chart=null`；日期维度→line（第 2 维拆多系列折线）；两维非日期→透视成多系列 bar（首维为 x、次维为系列；计数/求和 `stacked=true`，OEE 均值不堆叠且缺失留白）；单维为 reason/status/kind/priority/window/urgent 且展示组数 ≤6→pie；其余单维→bar（项数 >6 或标签 >6 字转横向排行 `horizontal=true`）；超过 24 个点或 8 个系列时截断并写 `note`。宿主回复另由 §8.1 的 `buildAskMcpChart` 转成单图（多系列用 `group` 分组系列）。
 - 错误时 `ok=false`，`error.message` 用中文说明与可行动提示；`rows=[]`。`runAskPlan` 校验失败时 `plan=null`，执行出错时保留已校验 `plan`；澄清态直接返回 `{ ok:true, needClarify, question, options }`（不返回 AskAnswer）。
 
 ---
@@ -394,12 +395,13 @@ type AskAnswer = {
 
 | 工具名 | 参数 | 行为 |
 |--------|------|------|
-| `zr_device_ask` | `{ question: string }` | 走与 HTTP 相同的 plan→validate→execute→narrate 内部函数；输出 Markdown 文本（结论、表格、口径、来源、gaps、错误提示）。`PROMPT` 增加一条：数据类问题（多少/最多/分布/趋势/明细）优先调 `zr_device_ask`，不要用 `zr_device_list` 等自行拼算 |
+| `zr_device_ask` | `{ question: string }` | 走与 HTTP 相同的 plan→validate→execute→narrate 内部函数；输出 Markdown 文本（结论、图表图片、表格、口径、来源、gaps、错误提示）。数据可支撑（≥2 个有效点）时由 `buildAskChartMarkdown` 调 AntV GPT-Vis 生成 https 图片，以 `![说明](https://...)` + 一行来源透明度说明插在结论之后、表格之前（详见 §8.1）；出图禁用/失败/超时自动降级为仅文字与表格。`PROMPT` 要求模型原样保留返回的图表 Markdown 与表格，不得改写数字或删除图片；数据类问题（多少/最多/分布/趋势/明细）优先调 `zr_device_ask`，不要用 `zr_device_list` 等自行拼算 |
 
 ### 7.3 配置
 
 - 不新增密钥配置：MES 凭证继续由「系统设置 → 设备MES」写 `~/.dsh/workbuddy-mes.yaml`；LLM 继续读 WorkBuddy deepseek 配置。
 - 限制常量写死在 `src/ask_catalog.ts ASK_LIMITS = { maxRows: 50, repairRowCap: 300, pendingRowCap: 200, historyMaxDays: 31 }`（`pendingRowCap` 用于保养/点检原始行截断提示，`repairRowCap` 为 3×100 行维修单上限）；问数不新增任何密钥配置，不把账号/密码放进插件 `config.json`。
+- 图表出图开关（0.4.0）：`config.mcpChart` 默认 `true`；环境变量 `DSH_DEVICE_ASSIST_MCP_CHART=0/false` 可关闭（也可通过 `PATCH /api/settings {"mcpChart":false}` 或 `config.json` 关闭）；`DSH_DEVICE_ASSIST_MCP_CHART_URL` 仅允许公网 `https://` 且禁止凭证/内网主机，非法值按关闭处理。关闭后宿主回复只保留文字与表格；侧栏答案卡图表始终由本地 ECharts 渲染，不依赖该开关与外网。
 
 ---
 
@@ -409,13 +411,59 @@ type AskAnswer = {
 2. **输入区**：单行输入框 + 查询/清空按钮 + 9 个 chips 来自 `/api/ask-data/catalog`（状态/车间/OEE/停机 Top10/停机原因/近7天维修/待派工/待保养/待点检/排程）；chips 预置 plan 直走 `/api/ask-data/execute`，不依赖 LLM；目录未配置 MES/LLM 时在表单下方给出配置提示。
 3. **答案卡**：
    - 顶部：`question` + 新鲜度标签（缓存约 Ns 前/实时查询/停机汇总补全中）+ `understood` + `conclusion` + `asOf` + 来源（只读）；
-   - 主体：KPI 大数字 / ECharts 图（复用 `EChartBox`，`askChartOption` 支持 bar/line/pie）/ 表格（`da-ask-table`）；
+   - 主体：KPI 大数字 / ECharts 图（复用 `EChartBox`，`askChartOption` 支持多系列 bar/line/pie、横向排行、堆叠、环形合计、统一配色、图例、单位 tooltip、截断说明 `chart.note`，横向多项自适应高度 `tall/xtall`）/ 表格（`da-ask-table`）；
    - 折叠区：「口径说明」（含只读接口清单）、「证据（≤5 条）」、「数据缺口」（默认展开）；
    - 底部：建议追问按钮（前 3 个；命中 chip 走 `/api/ask-data/execute`，否则带 `lastPlan` 走 `/api/ask-data`）。**「存为报告」P1 未实现**。
 4. **澄清态**：展示 `needClarify` 文案 + 选项按钮，点击走 `/api/ask-data/execute`。
 5. **错误/空态**：错误显示 code 中文消息 + `下一步：hint`，不展示空图表；空结果（`ok:true, rows:[]`）显示「当前条件下没有匹配数据」+ gaps。
 6. **跳转**：答案表设备编码列渲染为可点击链接，复用现有右侧设备抽屉 `peekDevice`（先查已加载 overview，必要时懒加载 `/api/overview` 后打开；不切页签、不新造详情页）。
-7. **对话入口**：不新增 UI，由宿主会话通过 `zr_device_ask` 工具自然呈现。
+7. **对话入口**：不新增 UI，由宿主会话通过 `zr_device_ask` 工具自然呈现；工具返回的 Markdown 内含图表图片（见 §8.1），直接显示在回复输出区域。
+
+### 8.1 输出区域图表增强（0.4.0）
+
+> 目标：问数回复不再只有生硬的文字/表格——侧栏答案卡用本地 ECharts 出交互图，宿主对话输出区域用 `zr_device_ask` 返回的 Markdown 图片直接出专业图表；无数据/出图失败时不阻塞文字结论。
+
+**链路**
+
+```mermaid
+flowchart TD
+  A["AskAnswer（确定性 rows/totals）"] --> B["ask_narrate.buildChart<br/>2维透视 / 横向排行 / 环形 / 趋势 / note"]
+  B --> C["侧栏答案卡<br/>本地 ECharts askChartOption 渲染（不访问外网）"]
+  B --> D["zr_device_ask<br/>buildAskChartMarkdown"]
+  D --> E{"mcpChart 开启 且<br/>单图数据≥2个有效点?"}
+  E -- 否 --> F["仅输出结论/表格（fail-open）"]
+  E -- 是 --> G["buildAskMcpChart<br/>仅标题/分类/数值（多系列用 group）"]
+  G --> H["POST AntV GPT-Vis<br/>theme=academy，超时 8s"]
+  H --> I{"返回公网 https 图链<br/>且无凭证/内网/括号?"}
+  I -- 否 --> F
+  I -- 是 --> J["Markdown: ![说明](https://...)<br/>+ 一行来源透明度说明"]
+  J --> K["formatAskAnswerMarkdown<br/>插入结论之后、表格之前 → 宿主回复输出区域"]
+```
+
+**外发与安全边界**
+
+| 项目 | 约束 |
+|------|------|
+| 发送内容 | 仅图表标题（由 `understood` 去除“我理解为：”后截断 ≤80 字）、分类/时间标签（≤24 字）、数值、系列名（≤16 字）；**不发** MES 账号/密码/Token、原始明细行、证据、口径、设备台账全量 |
+| 单图规模 | 单系列最多 12 点（柱/饼超出截断标 `·前 12 项`；折线取最近并标 `·近 12 项`）；多系列最多 16 个分类 × 8 个系列（超出截断并在标题标注）；饼图 >12 类直接不出图 |
+| 出图服务 | 复用 `@antvis/mcp-server-chart` 默认 GPT-Vis HTTP：`https://antv-studio.alipay.com/api/gpt-vis`；**不**另起 MCP 子进程、不占端口、不跨插件 import；请求 `redirect=error` 防 30x 跳进内网 |
+| 返回校验 | 只接受公网 `https://` 图链，拒绝 http、内网/回环/链路本地/IPv4 映射 IPv6/字面量 IPv6/尾点主机名、带用户名密码、空白/括号/反斜杠；Markdown caption 去除换行与 `[]()` |
+| 失败策略 | 未开启、无足够数据、HTTP 非 2xx、非 JSON、返回非法 URL、超时（8s）一律返回空串，保留原文字/表格回复（fail-open） |
+| 可关闭 | `DSH_DEVICE_ASSIST_MCP_CHART=0` 或 `PATCH /api/settings {"mcpChart":false}` / `config.json`；侧栏本地 ECharts 不受影响 |
+| XSS | 侧栏 tooltip 对分类/系列名做 HTML 转义；不拼接未转义的 MES 文本 |
+
+**图表呈现规则（侧栏 ECharts）**
+
+| 数据形态 | 呈现 | 交互/可读性 |
+|----------|------|-------------|
+| 无分组单值 | KPI 大数字卡 | 单位后缀 |
+| 日期单维 / 日期×第2维 | 平滑折线（单条带渐变面积；多车间多条折线+图例） | 轴 tooltip 带单位，缺失点留空（不补 0） |
+| 两维非日期（如车间×状态） | 透视成多系列柱状/堆叠柱（均值指标不堆叠，缺失留白） | 图例滚动，tooltip 显示各系列值 |
+| 单维分类占比（原因/状态/窗口等 ≤6 组） | 环形图 + 中心合计 | 图例+百分比标签（>6 组隐藏标签改滚动图例） |
+| 单维排行（>6 项或标签 >6 字） | 横向条形排行，柱数 >6/14 分别加高 `tall/xtall` | 顶部开始降序、值标签在右侧、tooltip 格式化 |
+| 截断 | `chart.note` 在图表下方小字说明（如「仅展示前 24 项（共 35 项）」） | 不静默丢数据 |
+
+**渲染验证与限制**：本机网络已实测 GPT-Vis 返回 1800×1200 PNG，端到端合成答案经 `buildAskChartMarkdown` 生成 `![...](https://...)` 并插入结论后；宿主桌面端对远程 Markdown 图片的实际点击级显示尚未在本次执行浏览器走查（与 ESC 图表同一 Markdown 图片机制）。真实 MES 当前上游超时/LLM 401 阻塞，真实数据下的出图对账待复测。
 
 ---
 
@@ -433,8 +481,9 @@ type AskAnswer = {
 | 8 | 自测与一致性 | `self-test.ts`、`scripts/verify-ask-metrics.mjs` | 计划校验/注入拒绝/只读守卫/执行器用例通过；停机总量、待保养/点检条数、排程条数与总览/预测页一致 |
 | 9 | （P1）扩展数据源 | `mes_alarm_report.ts`、`mes_oee_report.ts`、字典适配 | `alarm_count`、`oee_daily` 等按 §4.2 可问；时间跨度与行数受控 |
 | 10 | 文档与口径表更新 | 本文件状态、`AI设备分析助手.md` | 状态改为已实现时更新版本与日期；联调字段确认结果回填 §4.2/§7 |
+| 11 | 输出区域图表增强（0.4.0） | `ask_narrate.ts`、`types.ts`、`config.ts`、`ask_chart_mcp.ts`、`index.ts`、`client.js`、`self-test.ts` | 侧栏多系列/横向/环形/截断说明；宿主回复结论后嵌入 AntV 图表图片，安全校验+fail-open+可关闭；自测 `ask-chart-mcp` 通过 |
 
-**实现状态（2026-12-17，0.3.0）**：任务 1–8、10 已完成（`ask_catalog.ts` / `ask_plan.ts` / `ask_execute.ts` / `ask_narrate.ts` / `assets/prompts/ask-data.md` / `mes_erp.ts` / `repair_tickets.ts` / `server.ts` / `index.ts` / `client.js` / `self-test.ts`）；任务 9（P1 报表数据源与指标）未开始；`scripts/verify-ask-metrics.mjs` 未新增，口径一致性改由 `self-test.ts` 的注入源与 stub MES 用例覆盖（停机 1.02h 与 EAP 积分一致、切片和=设备总时长、未闭环维修/保养/点检/状态计数）。真实现场 MES 联调与打包上传尚未执行。
+**实现状态（2026-12-17，0.4.0）**：任务 1–8、10–11 已完成（`ask_catalog.ts` / `ask_plan.ts` / `ask_execute.ts` / `ask_narrate.ts` / `ask_chart_mcp.ts` / `assets/prompts/ask-data.md` / `mes_erp.ts` / `repair_tickets.ts` / `server.ts` / `index.ts` / `client.js` / `self-test.ts`）；任务 9（P1 报表数据源与指标）未开始；`scripts/verify-ask-metrics.mjs` 未新增，口径一致性改由 `self-test.ts` 的注入源与 stub MES 用例覆盖（停机 1.02h 与 EAP 积分一致、切片和=设备总时长、未闭环维修/保养/点检/状态计数）。0.4.0 新增：`AskChart` 支持多系列/横向/堆叠/`note`；侧栏 ECharts 视觉与交互增强；`zr_device_ask` 回复输出区域通过 AntV GPT-Vis 嵌入图表图片（仅发标题/分类/数值、https 校验、8s 超时、fail-open、`mcpChart` 可关）；自测新增 `ask-chart-mcp`（mock fetch，不访问外网）并扩展 `ask-execute-injected` 图表断言。真实现场 MES 联调与打包上传尚未执行。
 
 ---
 
@@ -474,6 +523,7 @@ type AskAnswer = {
 5. LLM 未配置时 chips 可用；MES 不可用时明确报错与提示、无假数字。
 6. 疑问句（如「今天停机多少」）会触发澄清而不是静默猜口径。
 7. 对话工具 `zr_device_ask` 与面板回答同源、数字一致。
+8. 数据可支撑时，宿主回复输出区域（`zr_device_ask` 返回的 Markdown 图片）与侧栏答案卡（本地 ECharts）均包含可读图表；出图失败/禁用时自动降级为文字与表格，不回退或编造数字。
 
 ---
 
@@ -515,6 +565,10 @@ type AskAnswer = {
 | POST `/api/ask-data` 返回 403「拒绝跨站写请求」 | 缺插件请求头 | Network 看请求头 | 前端/脚本补 `X-DSH-Device-Assist: 1` |
 | 答非所问 / 指标识别错 | 问句多意图或目录未覆盖该说法 | 看 `answer.plan` 与 `understood` | 拆成单指标问；补充 chips 或目录关键词；必要时用澄清选项 |
 | 停机数值偏小且标「补全中」 | 当日 EAP 轨迹积分异步进行中 | `freshness.pending` | 等待 10 分钟刷新窗口后重问（数值只升不降） |
+| 宿主回复里没有图表图片，只有结论/表格 | 数据不足（单值 KPI、<2 个有效点、多系列饼图）；`mcpChart` 被关闭；GPT-Vis 超时/返回非法图链；问题只走了 clarify 或错误态 | 看 `config.mcpChart`/环境变量；看回复是否已含 KPI 数字；重试一次；`node lib/self-test.js` 验证 `ask-chart-mcp` | 默认 fail-open 属预期；确认不是 KPI 单值；需要强制关闭时设 `DSH_DEVICE_ASSIST_MCP_CHART=0`；若需换图表服务，仅可配公网 `https://` 的 `DSH_DEVICE_ASSIST_MCP_CHART_URL` |
+| 宿主回复有图片语法但不显示 | 宿主 Markdown 渲染器未加载远程图片 / 网络访问受限 | 复制图片 URL 在浏览器打开验证；对比 ESC 图表是否可显示 | 检查网络/图床可访问性；侧栏「问数」页签本地 ECharts 图不受影响 |
+| 图片标题显示「前 12 项 / 前 N 项」或侧栏下方有截断说明 | 图表可读性上限截断（单系列 12 点；侧栏 24 点/8 系列） | 看 `chart.note` 与标题 | 属预期；缩小筛选范围或提高分组过滤后重问，完整明细仍在表格与 `rows` |
+| 侧栏图表标签被截断/柱太挤 | 标签过长或分类过多触发横向排行与高度自适应 | 看 `horizontal` 与 `tall/xtall` class | 缩小分组维度；tooltip 可看完整值；最高/最低仍由结论与表格给出 |
 
 ---
 
@@ -524,3 +578,4 @@ type AskAnswer = {
 |------|------|
 | 2026-12-17 | 首版：基于已接通 MES 只读接口（台账/CNC 状态/停机账本/维修/保养/点检/排程）规划问数方案；明确指标语义层、查询计划契约、防注入与只读门禁、P0/P1 分期 |
 | 2026-12-17 | P0 落地（`@zhongruan/dsh-device-assist` 0.3.0）：实现 10 指标注册表/9 chips、`validatePlan` 白名单与注入拦截、确定性歧义澄清（3 选项）、注入源执行器、模板结论与 ECharts 图、3 个 HTTP 路由、宿主工具 `zr_device_ask`、侧栏第 4 页签「问数」与设备抽屉联动；新增 self-test 三组用例（`ask-plan-validate` / `ask-execute-injected` / stub MES 问数）并全部通过。落地偏差：`workshop_oee_current` 复用 MONITOR COEE 按车间平均（未新增 `type=WHOLE`）；停机小时按 2 位小数且切片末段吸收舍入差；待点检复用现有缓存 `inspRaw` 不新增点检请求；`AskAnswer` 增加 `conclusion` 字段；P1 `/api/ask-data/report`、`scripts/verify-ask-metrics.mjs` 与真实 MES 联调未做；关联文档 `AI设备分析助手.md` 已补实现状态 |
+| 2026-12-17 | 输出区域图表增强（`@zhongruan/dsh-device-assist` 0.4.0）：`AskChart` 扩展多系列/横向/堆叠/截断说明，`buildChart` 支持日期多系列折线、两维透视堆叠柱、横向排行；侧栏 ECharts 升级配色/图例/单位 tooltip/环形合计/自适应高度/note 与 HTML 转义；新增 `src/ask_chart_mcp.ts` 对接 AntV GPT-Vis（MCP 图表服务 HTTP，不自起进程/端口，只发聚合标题/分类/数值，https 公网校验、8s 超时、fail-open、`mcpChart` 可关），`zr_device_ask` 回复在结论后嵌入 Markdown 图表图片并更新 PROMPT 要求原样保留；自测新增 `ask-chart-mcp` 并扩展 `ask-execute-injected` 图表断言；版本四处同步 0.4.0 / `device-assist-0.4.0-ask`。未打包/未同步/未提交 |

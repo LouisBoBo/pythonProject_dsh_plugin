@@ -16,6 +16,8 @@ function emptyConfig(): DeviceAssistConfig {
     pollSec: 20,
     // 默认走真源；仅联调/自测显式打开 forceMock 才用演示厂（禁止静默假数据）
     forceMock: false,
+    // 问数回复内嵌图表图片（仅发送聚合后的标题/分类/数值；可关）
+    mcpChart: true,
   }
 }
 
@@ -54,6 +56,7 @@ export function loadConfig(overrideRoot?: string): DeviceAssistConfig {
     dataRoot,
     pollSec: clampPoll(asNumber(env.DSH_DEVICE_ASSIST_POLL_SEC || disk.pollSec, base.pollSec)),
     forceMock: asBool(env.DSH_DEVICE_ASSIST_FORCE_MOCK ?? disk.forceMock, base.forceMock),
+    mcpChart: asBool(env.DSH_DEVICE_ASSIST_MCP_CHART ?? disk.mcpChart, base.mcpChart),
   }
   tightenDataRoot(cfg.dataRoot)
   return cfg
@@ -82,6 +85,7 @@ export function saveConfig(partial: Partial<DeviceAssistConfig>, overrideRoot?: 
         dataRoot: next.dataRoot,
         pollSec: next.pollSec,
         forceMock: next.forceMock,
+        mcpChart: next.mcpChart,
       },
       null,
       2,
@@ -104,5 +108,6 @@ export function publicConfigView(cfg: DeviceAssistConfig) {
     dataRoot: cfg.dataRoot,
     pollSec: cfg.pollSec,
     forceMock: cfg.forceMock,
+    mcpChart: cfg.mcpChart,
   }
 }

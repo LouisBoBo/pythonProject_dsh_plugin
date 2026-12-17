@@ -1,6 +1,6 @@
 /**
  * 左侧栏「AI 设备分析助手」：紧扣实时采集 / 健康诊断 / 根因研判 / 预测维护 / 停机损失
- * BUILD_MARK: device-assist-0.3.0-ask
+ * BUILD_MARK: device-assist-0.4.0-ask
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-device-assist',
@@ -751,7 +751,10 @@ window.__ModuleLoader__.load({
         '.da-ask-kpi-box{padding:14px 16px;border:1px solid var(--line2);border-radius:10px;background:linear-gradient(135deg,#f8fafc,#fff);margin-bottom:12px}',
         '.da-ask-kpi-val{font-size:30px;font-weight:800;letter-spacing:-.6px;font-variant-numeric:tabular-nums;color:var(--ink);line-height:1.25;margin-top:2px}',
         '.da-ask-kpi-val small{font-size:13px;font-weight:600;color:var(--ink2);margin-left:4px}',
-        'div.da-ask-chart{height:230px;min-height:200px}',
+        'div.da-ask-chart{height:250px;min-height:210px}',
+        'div.da-ask-chart.tall{height:340px;min-height:320px}',
+        'div.da-ask-chart.xtall{height:460px;min-height:440px}',
+        '.da-ask-chart-note{font-size:11px;color:var(--ink3);margin:-6px 0 10px;line-height:1.45}',
         '.da-ask-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:9px;margin-bottom:12px}',
         'table.da-ask-table tbody tr{cursor:default}',
         '.da-ask-link{border:0;background:none;padding:0;font:inherit;font-size:12px;color:var(--brand);font-weight:600;cursor:pointer;text-decoration:underline}',
@@ -6084,80 +6087,283 @@ window.__ModuleLoader__.load({
       )
     }
 
+    var ASK_CHART_COLORS = [
+      '#1554d1',
+      '#0d9488',
+      '#f59e0b',
+      '#7c3aed',
+      '#dc2626',
+      '#2563eb',
+      '#ea580c',
+      '#64748b',
+      '#db2777',
+      '#0891b2',
+    ]
+
+    function askChartEsc(v) {
+      return String(v === null || v === undefined ? '' : v)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+    }
+
+    function askChartNum(v) {
+      if (v === null || v === undefined || v === '') return null
+      var n = Number(v)
+      return isFinite(n) ? n : null
+    }
+
+    function askFmtValue(v, unit) {
+      if (v === null || v === undefined || v === '') return '—'
+      var n = Number(v)
+      if (!isFinite(n)) return '—'
+      var s = String(Math.round(n * 100) / 100)
+      return unit ? s + ' ' + unit : s
+    }
+
+    function askHexAlpha(hex, alpha) {
+      var h = String(hex || '').replace('#', '')
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2]
+      var n = parseInt(h, 16)
+      if (!isFinite(n)) return 'rgba(21,84,209,' + alpha + ')'
+      return (
+        'rgba(' +
+        ((n >> 16) & 255) +
+        ',' +
+        ((n >> 8) & 255) +
+        ',' +
+        (n & 255) +
+        ',' +
+        alpha +
+        ')'
+      )
+    }
+
+    function askAxisTooltip(unit) {
+      return function (params) {
+        var list = params || []
+        if (!list.length) return ''
+        var head = list[0].axisValue != null ? list[0].axisValue : list[0].name
+        var rows = ['<div style="font-weight:600;margin-bottom:3px">' + askChartEsc(head) + '</div>']
+        for (var i = 0; i < list.length; i++) {
+          var p = list[i]
+          var val = p.value
+          if (val && typeof val === 'object') val = val.value
+          rows.push(
+            '<div style="display:flex;align-items:center;gap:6px;line-height:1.6">' +
+              '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' +
+              ASK_CHART_COLORS[i % ASK_CHART_COLORS.length] +
+              '"></span>' +
+              '<span style="color:#475467">' +
+              askChartEsc(p.seriesName) +
+              '</span>' +
+              '<b style="margin-left:auto;color:#101828">' +
+              askChartEsc(askFmtValue(val, unit)) +
+              '</b></div>',
+          )
+        }
+        return rows.join('')
+      }
+    }
+
     function askChartOption(chart) {
       if (!chart) return null
       var type = chart.type
+      var unit = chart.unit ? String(chart.unit) : ''
       if (type === 'bar' || type === 'line') {
-        var x = chart.x || []
+        var x = (chart.x || []).map(function (v) {
+          return String(v)
+        })
+        var list = chart.series || []
+        var isLine = type === 'line'
+        var horizontal = !!chart.horizontal && !isLine
+        var stacked = !!chart.stacked && !isLine
+        var hasLegend = list.length > 1
         var longX = x.some(function (v) {
-          return String(v).length > 6
+          return v.length > 6
+        })
+        var catAxis = {
+          type: 'category',
+          data: x,
+          axisTick: { show: false },
+          axisLine: { lineStyle: { color: '#e6e9ef' } },
+          axisLabel: {
+            color: '#667085',
+            fontSize: 10,
+            interval: 0,
+            rotate: horizontal ? 0 : longX ? (x.length > 8 ? 38 : 28) : 0,
+            width: horizontal ? 96 : 72,
+            overflow: 'truncate',
+          },
+        }
+        var valAxis = {
+          type: 'value',
+          axisLabel: { color: '#98a2b3', fontSize: 10 },
+          splitLine: { lineStyle: { color: '#f0f2f5', type: 'dashed' } },
+          axisLine: { show: false },
+          axisTick: { show: false },
+        }
+        var showLabels = !isLine && !stacked && x.length <= 12 && list.length === 1
+        var series = list.map(function (s, si) {
+          var color = ASK_CHART_COLORS[si % ASK_CHART_COLORS.length]
+          var raw = (s && s.data) || []
+          var data = raw.map(askChartNum)
+          return {
+            name: (s && s.name) || '数值',
+            type: type,
+            data: data,
+            stack: stacked ? 'total' : undefined,
+            smooth: isLine,
+            symbol: isLine ? 'circle' : 'none',
+            symbolSize: isLine ? 5 : 0,
+            connectNulls: isLine && list.length === 1,
+            barMaxWidth: horizontal ? 16 : 32,
+            barGap: '15%',
+            itemStyle: {
+              color: color,
+              borderRadius: stacked
+                ? horizontal
+                  ? [0, 3, 3, 0]
+                  : [0, 0, 0, 0]
+                : horizontal
+                  ? [0, 4, 4, 0]
+                  : [4, 4, 0, 0],
+            },
+            lineStyle: { width: 2.2, color: color },
+            areaStyle: isLine
+              ? {
+                  color: {
+                    type: 'linear',
+                    x: 0,
+                    y: 0,
+                    x2: 0,
+                    y2: 1,
+                    colorStops: [
+                      { offset: 0, color: askHexAlpha(color, 0.18) },
+                      { offset: 1, color: askHexAlpha(color, 0.01) },
+                    ],
+                  },
+                }
+              : undefined,
+            label: {
+              show: showLabels,
+              position: horizontal ? 'right' : 'top',
+              fontSize: 10,
+              color: '#475467',
+              formatter: function (p) {
+                return askFmtValue(p.value, '')
+              },
+            },
+            emphasis: { focus: 'series' },
+          }
         })
         return {
-          grid: { left: 12, right: 16, top: 28, bottom: longX ? 58 : 28, containLabel: true },
-          tooltip: { trigger: 'axis' },
-          xAxis: {
-            type: 'category',
-            data: x,
-            axisTick: { show: false },
-            axisLine: { lineStyle: { color: '#e6e9ef' } },
-            axisLabel: {
-              color: '#667085',
-              fontSize: 10,
-              interval: 0,
-              rotate: longX ? 28 : 0,
+          animationDuration: 360,
+          grid: {
+            left: horizontal ? 8 : 10,
+            right: horizontal ? 34 : 16,
+            top: hasLegend ? 34 : 22,
+            bottom: horizontal ? 10 : longX ? 46 : 14,
+            containLabel: true,
+          },
+          legend: hasLegend
+            ? {
+                show: true,
+                top: 0,
+                right: 0,
+                type: 'scroll',
+                itemWidth: 10,
+                itemHeight: 8,
+                itemGap: 10,
+                textStyle: { color: '#475467', fontSize: 10 },
+              }
+            : { show: false },
+          tooltip: {
+            trigger: 'axis',
+            confine: true,
+            axisPointer: {
+              type: isLine ? 'line' : 'shadow',
+              shadowStyle: { color: 'rgba(21,84,209,.05)' },
             },
+            formatter: askAxisTooltip(unit),
           },
-          yAxis: {
-            type: 'value',
-            axisLabel: { color: '#98a2b3', fontSize: 10 },
-            splitLine: { lineStyle: { color: '#f3f4f6' } },
-          },
-          series: (chart.series || []).map(function (s) {
-            return {
-              name: s.name || '数值',
-              type: type,
-              data: s.data || [],
-              smooth: type === 'line',
-              barMaxWidth: 26,
-              itemStyle: {
-                color: '#1554d1',
-                borderRadius: type === 'bar' ? [5, 5, 0, 0] : 0,
-              },
-              lineStyle: { width: 2, color: '#1554d1' },
-              areaStyle: type === 'line' ? { color: 'rgba(21,84,209,.10)' } : undefined,
-              label: {
-                show: type === 'bar',
-                position: 'top',
-                fontSize: 10,
-                color: '#475467',
-              },
-            }
-          }),
+          xAxis: horizontal ? valAxis : catAxis,
+          yAxis: horizontal ? Object.assign({}, catAxis, { inverse: true }) : valAxis,
+          series: series,
         }
       }
       if (type === 'pie') {
-        var names = chart.x || []
-        var first = (chart.series && chart.series[0]) || { name: '数值', data: [] }
-        var data = names.map(function (name, i) {
-          return { name: name, value: Number((first.data || [])[i]) || 0 }
+        var names = (chart.x || []).map(function (v) {
+          return String(v)
         })
+        var first = (chart.series && chart.series[0]) || { name: '数值', data: [] }
+        var rawPie = first.data || []
+        var data = names.map(function (name, i) {
+          var v = askChartNum(rawPie[i])
+          return {
+            name: name,
+            value: v === null ? 0 : v,
+            itemStyle: { color: ASK_CHART_COLORS[i % ASK_CHART_COLORS.length] },
+          }
+        })
+        var total = data.reduce(function (a, b) {
+          return a + (Number(b.value) || 0)
+        }, 0)
+        var many = data.length > 6
         return {
-          tooltip: { trigger: 'item' },
-          legend: { bottom: 0, textStyle: { color: '#475467', fontSize: 10 } },
+          animationDuration: 360,
+          tooltip: {
+            trigger: 'item',
+            confine: true,
+            formatter: function (p) {
+              return (
+                '<div style="font-weight:600;margin-bottom:2px">' +
+                askChartEsc(p.name) +
+                '</div><div>' +
+                askChartEsc(askFmtValue(p.value, unit)) +
+                '（' +
+                askChartEsc(p.percent) +
+                '%）</div>'
+              )
+            },
+          },
+          title: {
+            text: askFmtValue(total, unit),
+            subtext: '合计',
+            left: 'center',
+            top: '34%',
+            textStyle: { fontSize: 14, fontWeight: 700, color: '#101828' },
+            subtextStyle: { fontSize: 10, color: '#98a2b3' },
+          },
+          legend: {
+            bottom: 0,
+            type: many ? 'scroll' : 'plain',
+            itemWidth: 10,
+            itemHeight: 8,
+            itemGap: 10,
+            textStyle: { color: '#475467', fontSize: 10 },
+            formatter: function (name) {
+              var s = String(name)
+              return s.length > 10 ? s.slice(0, 9) + '…' : s
+            },
+          },
           series: [
             {
               name: first.name || '数值',
               type: 'pie',
-              radius: ['40%', '66%'],
-              center: ['50%', '43%'],
+              radius: ['46%', '68%'],
+              center: ['50%', '44%'],
+              minAngle: 2,
               avoidLabelOverlap: true,
-              itemStyle: { borderColor: '#fff', borderWidth: 2 },
+              itemStyle: { borderColor: '#fff', borderWidth: 2, borderRadius: 3 },
               label: {
-                show: data.length <= 6,
+                show: !many,
                 fontSize: 10,
                 color: '#475467',
                 formatter: '{b}\n{d}%',
               },
+              labelLine: { show: !many, length: 8, length2: 6, lineStyle: { color: '#cbd5e1' } },
               data: data,
             },
           ],
@@ -6502,6 +6708,12 @@ window.__ModuleLoader__.load({
         var chart = result.chart || null
         var chartOpt =
           chart && chart.type !== 'kpi' && chart.type !== 'table' ? askChartOption(chart) : null
+        var chartClass = 'da-echart da-ask-chart'
+        if (chartOpt && chart && chart.horizontal) {
+          var catCount = (chart.x || []).length
+          if (catCount > 14) chartClass += ' xtall'
+          else if (catCount > 6) chartClass += ' tall'
+        }
         var nodes = [
           h('div', { className: 'da-panel-head', key: 'ask-head' }, [
             h('div', { className: 'da-panel-title' }, [
@@ -6544,9 +6756,14 @@ window.__ModuleLoader__.load({
                 key: 'ask-chart-' + seq,
                 option: chartOpt,
                 optionKey: 'ask-' + seq + '-' + ((result.plan && result.plan.metric) || ''),
-                className: 'da-echart da-ask-chart',
+                className: chartClass,
               }),
             )
+            if (chart && chart.note) {
+              nodes.push(
+                h('div', { className: 'da-ask-chart-note', key: 'ask-chart-note' }, String(chart.note)),
+              )
+            }
           }
           if (cols.length) {
             nodes.push(

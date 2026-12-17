@@ -7,6 +7,7 @@ import {
   getTelemetry,
   listAlarms,
 } from './adapters/device_api.js'
+import { buildAskChartMarkdown } from './ask_chart_mcp.js'
 import { formatAskAnswerMarkdown, runAskQuestion } from './ask_narrate.js'
 import { loadConfig, publicConfigView } from './config.js'
 import { buildLeadershipBrief } from './brief.js'
@@ -63,6 +64,7 @@ const PROMPT =
   '领导要「今日结论/三句话/该拍什么」时优先 zr_device_brief；单机原因用 zr_device_diagnose；出报告用 zr_device_report。' +
   '禁止编造未返回的数值、告警与金额；无单价时不要硬报元损失。' +
   '回复突出决策点、根因置信度、若不处理的风险，并引用工具证据。' +
+  '问数工具返回的 Markdown 若含图表图片（![说明](https://...)）与表格，原样保留在回复输出区域，不得改写数字或删除图片。' +
   'deviceId 必须用工具返回的 id（MES 真源多为 eq-数字）。'
 
 export function apply(ctx: Context): void {
@@ -338,7 +340,8 @@ export function apply(ctx: Context): void {
       name: 'zr_device_ask',
       description:
         '设备数据问数（鼎泰 MES 只读）：把自然语言问题（设备台数/当前状态/OEE/今日非计划停机/维修单/待保养点检/提前排程）' +
-        '转成白名单查询计划并确定性取数，返回结论、表格、口径、来源与数据缺口。' +
+        '转成白名单查询计划并确定性取数，返回结论、图表图片、表格、口径、来源与数据缺口。' +
+        '数据可支撑时自动附带 Markdown 图表图片（输出区域直接可见），失败则仅文字/表格。' +
         '用户问多少/最多/分布/明细/排行/待保养等数据类问题时优先调用，不要自行拼算。',
       parameters: {
         question: {
@@ -358,7 +361,8 @@ export function apply(ctx: Context): void {
       async execute(args) {
         try {
           const out = await runAskQuestion(String(args.question || ''))
-          return { summary: formatAskAnswerMarkdown(out) }
+          const chartMd = await buildAskChartMarkdown(out)
+          return { summary: formatAskAnswerMarkdown(out, chartMd) }
         } catch (e) {
           return { summary: toolFail(e) }
         }

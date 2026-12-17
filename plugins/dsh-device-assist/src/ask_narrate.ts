@@ -26,6 +26,7 @@ import type {
   AskAnswer,
   AskCatalogPayload,
   AskChart,
+  AskChartPlot,
   AskClarifyResponse,
   AskColumn,
   AskErrorCode,
@@ -127,6 +128,21 @@ function mapExecError(e: unknown): { code: AskErrorCode; message: string; hint?:
   return { code: 'mes_api_error', message: msg }
 }
 
+const ASK_CHART_MAX_POINTS = 24
+const ASK_CHART_MAX_SERIES = 8
+const AVG_METRICS = new Set(['device_oee_current', 'workshop_oee_current'])
+
+function chartNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
+}
+
+function withNote(chart: AskChartPlot, notes: string[]): AskChartPlot {
+  if (notes.length) chart.note = notes.join('；')
+  return chart
+}
+
 function buildChart(plan: AskQueryPlan, exec: AskExecResult): AskChart | null {
   if (!exec.rows.length) return null
   const metric = getAskMetric(plan.metric)
@@ -137,20 +153,181 @@ function buildChart(plan: AskQueryPlan, exec: AskExecResult): AskChart | null {
   }
   if (!groupBy.length) return null
   const dimCols = exec.columns.filter((c) => c.key !== 'value')
-  const sample = exec.rows.slice(0, 24)
-  const x = sample.map((r) => dimCols.map((c) => String(r[c.key] ?? '')).join(' / '))
-  const data = sample.map((r) => {
-    const v = Number(r.value)
-    return Number.isFinite(v) ? v : 0
-  })
+  if (!dimCols.length) return null
   const seriesName = metric?.valueLabel || exec.valueLabel || '数值'
-  if (dimCols.some((c) => c.key === 'date')) {
-    return { type: 'line', x, series: [{ name: seriesName, data }], unit }
+  const isAvg = AVG_METRICS.has(plan.metric)
+  const rowsAll = exec.rows
+  const dateCol = dimCols.find((c) => c.key === 'date')
+
+  // 日期维度：按日期拉齐 x 轴；第二维（如车间）拆成多系列折线
+  if (dateCol) {
+    const dateKeys: string[] = []
+    const seenDates = new Set<string>()
+    for (const r of rowsAll) {
+      const d = String(r.date ?? '')
+      if (!seenDates.has(d)) {
+        seenDates.add(d)
+        dateKeys.push(d)
+      }
+    }
+    dateKeys.sort((a, b) => a.localeCompare(b))
+    // 时间轴保留最近 N 点，避免截断丢掉最新日期
+    const x =
+      dateKeys.length > ASK_CHART_MAX_POINTS
+        ? dateKeys.slice(dateKeys.length - ASK_CHART_MAX_POINTS)
+        : dateKeys
+    const dateIndex = new Map(x.map((d, i) => [d, i] as const))
+    const notes: string[] = []
+    if (dateKeys.length > x.length) {
+      notes.push(`仅展示最近 ${x.length} 个时间点（共 ${dateKeys.length} 个）`)
+    }
+    const otherDims = dimCols.filter((c) => c.key !== 'date')
+    if (!otherDims.length) {
+      const byDate = new Map<string, number | null>()
+      for (const r of rowsAll) byDate.set(String(r.date ?? ''), chartNum(r.value))
+      const data = x.map((d) => (byDate.has(d) ? (byDate.get(d) as number | null) : null))
+      return withNote({ type: 'line', x, series: [{ name: seriesName, data }], unit }, notes)
+    }
+    const other = otherDims[0]
+    const seriesNames: string[] = []
+    const seenSeries = new Set<string>()
+    for (const r of rowsAll) {
+      const s = String(r[other.key] ?? '未分类')
+      if (!seenSeries.has(s)) {
+        seenSeries.add(s)
+        seriesNames.push(s)
+      }
+    }
+    const cappedSeries = seriesNames.slice(0, ASK_CHART_MAX_SERIES)
+    if (seriesNames.length > cappedSeries.length) {
+      notes.push(`按系列仅展示前 ${cappedSeries.length} 个（共 ${seriesNames.length} 个）`)
+    }
+    const matrix = new Map<string, Array<number | null>>()
+    for (const s of cappedSeries) matrix.set(s, new Array(x.length).fill(null))
+    for (const r of rowsAll) {
+      const s = String(r[other.key] ?? '未分类')
+      const idx = dateIndex.get(String(r.date ?? ''))
+      const bucket = matrix.get(s)
+      if (!bucket || idx === undefined) continue
+      bucket[idx] = chartNum(r.value)
+    }
+    const series = cappedSeries.map((s) => ({ name: s, data: matrix.get(s) as Array<number | null> }))
+    return withNote({ type: 'line', x, series, unit }, notes)
   }
+
+  // 两维非日期：首维作 x、次维作系列；计数/求和多系列堆叠，均值不堆叠（缺失留白）
+  if (dimCols.length >= 2) {
+    const xDim = dimCols[0]
+    const sDim = dimCols[1]
+    const xKeys: string[] = []
+    const xTotals = new Map<string, number>()
+    for (const r of rowsAll) {
+      const k = String(r[xDim.key] ?? '未分类')
+      if (!xTotals.has(k)) {
+        xTotals.set(k, 0)
+        xKeys.push(k)
+      }
+      const v = chartNum(r.value)
+      if (v !== null) xTotals.set(k, (xTotals.get(k) || 0) + v)
+    }
+    xKeys.sort(
+      (a, b) => (xTotals.get(b) || 0) - (xTotals.get(a) || 0) || a.localeCompare(b, 'zh-Hans-CN'),
+    )
+    const cappedX = xKeys.slice(0, ASK_CHART_MAX_POINTS)
+    const notes: string[] = []
+    if (xKeys.length > cappedX.length) {
+      notes.push(`仅展示前 ${cappedX.length} 项（共 ${xKeys.length} 项）`)
+    }
+    const seriesNames: string[] = []
+    const sTotals = new Map<string, number>()
+    for (const r of rowsAll) {
+      const k = String(r[sDim.key] ?? '未分类')
+      if (!sTotals.has(k)) {
+        sTotals.set(k, 0)
+        seriesNames.push(k)
+      }
+      const v = chartNum(r.value)
+      if (v !== null) sTotals.set(k, (sTotals.get(k) || 0) + v)
+    }
+    seriesNames.sort(
+      (a, b) => (sTotals.get(b) || 0) - (sTotals.get(a) || 0) || a.localeCompare(b, 'zh-Hans-CN'),
+    )
+    const cappedSeries = seriesNames.slice(0, ASK_CHART_MAX_SERIES)
+    if (seriesNames.length > cappedSeries.length) {
+      notes.push(`按系列仅展示前 ${cappedSeries.length} 个（共 ${seriesNames.length} 个）`)
+    }
+    const matrix = new Map<string, Array<number | null>>()
+    for (const s of cappedSeries) {
+      matrix.set(s, cappedX.map(() => (isAvg ? null : 0)))
+    }
+    const xIndex = new Map(cappedX.map((k, i) => [k, i] as const))
+    for (const r of rowsAll) {
+      const xk = String(r[xDim.key] ?? '未分类')
+      const sk = String(r[sDim.key] ?? '未分类')
+      const idx = xIndex.get(xk)
+      const bucket = matrix.get(sk)
+      if (!bucket || idx === undefined) continue
+      const v = chartNum(r.value)
+      bucket[idx] = isAvg ? v : (v ?? 0)
+    }
+    const series = cappedSeries.map((s) => ({
+      name: s,
+      data: matrix.get(s) as Array<number | null>,
+    }))
+    const labelsLong = cappedX.some((k) => k.length > 6)
+    const horizontal = cappedX.length > 6 || labelsLong
+    return withNote(
+      {
+        type: 'bar',
+        x: cappedX,
+        series,
+        unit,
+        horizontal,
+        stacked: !isAvg && cappedSeries.length > 1,
+      },
+      notes,
+    )
+  }
+
+  // 单维：日期折线 / 分类占比环形 / 条形（多项或长标签转横向排行）
+  const xKey = dimCols[0].key
+  let points = rowsAll.map((r) => ({
+    label: String(r[xKey] ?? ''),
+    value: chartNum(r.value),
+  }))
+  const isLine = exec.chartHint === 'line' || xKey === 'date'
+  if (isLine) {
+    points = [...points].sort((a, b) => a.label.localeCompare(b.label))
+  }
+  const totalPoints = points.length
+  const truncated = points.length > ASK_CHART_MAX_POINTS
+  if (truncated) {
+    // 折线取最近 N；分类/排行仍取前 N（执行层通常已按值排序）
+    points = isLine
+      ? points.slice(points.length - ASK_CHART_MAX_POINTS)
+      : points.slice(0, ASK_CHART_MAX_POINTS)
+  }
+  const x = points.map((p) => p.label)
+  const data = points.map((p) => p.value ?? 0)
+  const notes = truncated
+    ? [
+        isLine
+          ? `仅展示最近 ${ASK_CHART_MAX_POINTS} 项（共 ${totalPoints} 项）`
+          : `仅展示前 ${ASK_CHART_MAX_POINTS} 项（共 ${totalPoints} 项）`,
+      ]
+    : []
   if (exec.chartHint === 'pie') {
-    return { type: 'pie', x, series: [{ name: seriesName, data }], unit }
+    return withNote({ type: 'pie', x, series: [{ name: seriesName, data }], unit }, notes)
   }
-  return { type: 'bar', x, series: [{ name: seriesName, data }], unit }
+  if (isLine) {
+    return withNote({ type: 'line', x, series: [{ name: seriesName, data }], unit }, notes)
+  }
+  const labelsLong = x.some((v) => v.length > 6)
+  const horizontal = x.length > 6 || labelsLong
+  return withNote(
+    { type: 'bar', x, series: [{ name: seriesName, data }], unit, horizontal },
+    notes,
+  )
 }
 
 function buildConclusion(
@@ -305,7 +482,10 @@ export function formatAskTableMarkdown(columns: AskColumn[], rows: AskAnswer['ro
 }
 
 /** 供宿主工具 zr_device_ask 输出 Markdown（数字只来自 AskAnswer，不做任何 LLM 润色） */
-export function formatAskAnswerMarkdown(payload: AskAnswer | AskClarifyResponse): string {
+export function formatAskAnswerMarkdown(
+  payload: AskAnswer | AskClarifyResponse,
+  chartMarkdown = '',
+): string {
   if ('needClarify' in payload) {
     const lines = [`需要澄清：${payload.needClarify}`]
     payload.options.forEach((o, i) => lines.push(`${i + 1}. ${o.label}`))
@@ -349,11 +529,15 @@ export function formatAskAnswerMarkdown(payload: AskAnswer | AskClarifyResponse)
   const lines: string[] = [
     `问题：${answer.question}`,
     conclusion,
+  ]
+  const chartBlock = String(chartMarkdown || '').trim()
+  if (chartBlock) lines.push('', chartBlock)
+  lines.push(
     '',
     `数据时间：${answer.asOf}（${answer.freshness.pending ? '停机汇总补全中' : answer.freshness.cached ? `缓存约 ${answer.freshness.ageSec}s 前` : '实时查询'}）`,
     `来源：${answer.source.label || '—'}`,
     ...(answer.source.endpoints.length ? [`接口（只读）：${answer.source.endpoints.join('；')}`] : []),
-  ]
+  )
   const tableLines = formatAskTableMarkdown(answer.columns, answer.rows, 20)
   if (tableLines.length) lines.push('', ...tableLines)
   lines.push('', `口径：${answer.calibre || '—'}`)

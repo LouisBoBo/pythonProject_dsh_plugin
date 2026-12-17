@@ -11,6 +11,8 @@ export type DeviceAssistConfig = {
   pollSec: number
   /** 仅显式 true 时走演示厂；默认 false，三模块只读 MES/采集真源 */
   forceMock: boolean
+  /** 宿主对话问数输出区域嵌入图表图片（AntV GPT-Vis，仅发送图表标题/分类/数值） */
+  mcpChart: boolean
 }
 
 /** MES 联机/台账运行状态（界面只展示中文 label） */
@@ -666,10 +668,24 @@ export type AskErrorCode =
   | 'empty'
   | 'cancelled'
 
+export type AskChartSeries = { name: string; data: Array<number | null> }
+
+export type AskChartPlot = {
+  type: 'bar' | 'pie' | 'line'
+  x: string[]
+  series: AskChartSeries[]
+  unit?: string
+  /** 横向条形（排行/长标签/多项） */
+  horizontal?: boolean
+  /** 堆叠多系列（计数/求和；均值不堆叠） */
+  stacked?: boolean
+  /** 图表截断/抽样说明 */
+  note?: string
+}
+
 export type AskChart =
   | { type: 'kpi'; value: number; label: string; unit?: string }
-  | { type: 'bar' | 'pie'; x: string[]; series: Array<{ name: string; data: number[] }>; unit?: string }
-  | { type: 'line'; x: string[]; series: Array<{ name: string; data: number[] }>; unit?: string }
+  | AskChartPlot
   | { type: 'table' }
 
 export type AskColumn = {
