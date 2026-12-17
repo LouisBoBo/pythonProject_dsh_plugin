@@ -125,11 +125,25 @@ function endpointFromEnv(): string | null {
   return resolveVisEndpoint(raw)
 }
 
-function cleanLabel(raw: unknown, max = 24): string {
-  return String(raw ?? '')
-    .replace(/[\r\n\t]+/g, ' ')
+/**
+ * 图表分类标签清洗。
+ * 鼎泰设备码形如 `88.397.000006/1-DT-NC-001`（约 25 字）：旧默认 max=24 会砍掉末位，
+ * 使 DT-NC-001/002/003 撞成同一类 → Top10 表 10 行、图只剩 8 条且首条叠影。
+ * 超长时优先保留尾段（可区分的机台后缀），中间省略。
+ */
+export function cleanLabel(raw: unknown, max = 64): string {
+  const limit = Number.isFinite(max) && max > 0 ? Math.min(Math.floor(max), 128) : 64
+  const text = String(raw ?? '')
+    // 出图只送分类名：去掉控制符，避免脏标签进外部 Vis
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, max)
+  if (!text) return ''
+  if (text.length <= limit) return text
+  const keepTail = Math.min(28, Math.max(12, Math.floor(limit * 0.45)))
+  const keepHead = limit - keepTail - 1
+  if (keepHead < 8) return text.slice(0, limit)
+  return `${text.slice(0, keepHead)}…${text.slice(-keepTail)}`
 }
 
 function toFinite(v: unknown): number | null {
@@ -183,12 +197,21 @@ export function buildAskMcpChart(answer: AskAnswer): AskMcpChartPayload | null {
   type Point = { label: string; value: number; group?: string }
   const points: Point[] = []
   const seriesList = chart.series.slice(0, usedSeries)
+  /** 截断后若仍撞类，附加序号，避免出图服务把多行合成一条 */
+  const taken = new Map<string, number>()
+  const uniqueCategory = (raw: unknown): string => {
+    const base = cleanLabel(raw)
+    if (!base) return ''
+    const n = (taken.get(base) || 0) + 1
+    taken.set(base, n)
+    return n === 1 ? base : `${base}·${n}`
+  }
   if (!multi) {
     const ys = Array.isArray(seriesList[0]?.data) ? seriesList[0].data : []
     for (let i = 0; i < xsView.length; i += 1) {
       const srcIdx = xStart + i
       if (srcIdx >= ys.length) continue
-      const label = cleanLabel(xsView[i])
+      const label = uniqueCategory(xsView[i])
       const value = toFinite(ys[srcIdx])
       if (!label || value === null) continue
       points.push({ label, value })
@@ -196,10 +219,10 @@ export function buildAskMcpChart(answer: AskAnswer): AskMcpChartPayload | null {
   } else {
     for (let i = 0; i < xsView.length; i += 1) {
       const srcIdx = xStart + i
-      const label = cleanLabel(xsView[i])
+      const label = uniqueCategory(xsView[i])
       if (!label) continue
       for (const s of seriesList) {
-        const gname = cleanLabel(s?.name || '数值', 16)
+        const gname = cleanLabel(s?.name || '数值', 32)
         const ys = Array.isArray(s?.data) ? s.data : []
         if (srcIdx >= ys.length) continue
         const value = toFinite(ys[srcIdx])

@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url'
 
 const PLUGIN_ID = '@zhongruan/dsh-device-assist'
 const SHORT = 'dsh-device-assist'
-const EXPECT_MARK = 'device-assist-0.4.0-ask'
+const EXPECT_MARK = 'device-assist-0.4.1-chart-label'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const pluginRoot = join(__dirname, '..')
 const localAppData = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')

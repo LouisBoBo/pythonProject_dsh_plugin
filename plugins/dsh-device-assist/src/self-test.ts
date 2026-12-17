@@ -2013,6 +2013,7 @@ async function testAskChartMcp(): Promise<void> {
   const {
     buildAskMcpChart,
     buildAskChartMarkdown,
+    cleanLabel,
     parseVisBody,
     sanitizeMdImageUrl,
     sanitizeMdCaption,
@@ -2041,6 +2042,54 @@ async function testAskChartMcp(): Promise<void> {
     gaps: [],
     followups: [],
   })
+
+  // 鼎泰长设备码：旧 max=24 会砍末位导致 Top10 撞类（表 10 行 / 图 8 条）
+  const codeA = '88.397.000006/1-DT-NC-001'
+  const codeB = '88.397.000006/1-DT-NC-002'
+  const codeC = '88.397.000006/1-DT-NC-010'
+  if (cleanLabel(codeA) !== codeA || cleanLabel(codeB) !== codeB || cleanLabel(codeC) !== codeC) {
+    throw new Error(`cleanLabel must keep full MES equipment codes: ${cleanLabel(codeA)}`)
+  }
+  // 即便收紧到 24，也应保留尾段区分末位（旧实现 slice(0,24) 会撞类）
+  if (cleanLabel(codeA, 24) === cleanLabel(codeB, 24)) {
+    throw new Error('cleanLabel(max=24) must still distinguish DT-NC-001 vs DT-NC-002 by tail')
+  }
+  if (codeA.slice(0, 24) !== '88.397.000006/1-DT-NC-00' || codeA.slice(0, 24) === codeB.slice(0, 24)) {
+    throw new Error('fixture assumption broken: naive prefix slice should collide')
+  }
+  const equipPayload = buildAskMcpChart(
+    mkAnswer(
+      {
+        type: 'bar',
+        x: [
+          codeA,
+          codeC,
+          '88.397.000006/1-RBIT03',
+          '88.397.000006/1-DT-CT-004',
+          '88.397.000006/1-DT-PZ-003',
+          '88.397.000006/1-DT-YH-018',
+          codeB,
+          '88.397.000006/1-DT-NC-003',
+          '88.397.000006/1-DT-YH-025',
+          '88.397.000006/1-DRL035',
+        ],
+        series: [{ name: '维修单量', data: [8, 6, 6, 5, 5, 5, 4, 4, 4, 3] }],
+        unit: '单',
+        horizontal: true,
+      },
+      '我理解为：近 30 天，维修单量，按设备分组，降序 Top10',
+    ),
+  )
+  if (!equipPayload || equipPayload.type !== 'bar' || equipPayload.data.length !== 10) {
+    throw new Error(`equipment top10 chart must keep 10 distinct bars: ${JSON.stringify(equipPayload)}`)
+  }
+  const cats = equipPayload.data.map((r) => String(r.category || ''))
+  if (new Set(cats).size !== 10) {
+    throw new Error(`equipment categories must stay unique after cleanLabel: ${cats.join(' | ')}`)
+  }
+  if (!cats.includes(codeA) || !cats.includes(codeB) || !cats.includes(codeC)) {
+    throw new Error(`equipment labels truncated: ${cats.join(' | ')}`)
+  }
 
   if (buildAskMcpChart(mkAnswer({ type: 'kpi', value: 3, label: '设备总数', unit: '台' }))) {
     throw new Error('kpi must not call mcp chart')
