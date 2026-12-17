@@ -1,9 +1,10 @@
-/** 第 10 步：部署上线。命令与健康检查都来自配置，不内置任何业务地址。 */
+/** 第 10 步：部署上线。优先配置，其次从工程脚本探测；不得空跳过。 */
 
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { isAbsolute, normalize, relative, resolve, sep } from 'node:path'
 
 import { captureStepCheckpoint, type StepCheckpoint } from '../checkpoint.js'
+import { detectDeployConfig, readWorkbuddyDeploy } from '../deployDetect.js'
 import { runCommand } from '../exec.js'
 import { authorize, POLICY_WRITE_PHASE_FORBIDDEN, safeCommand } from '../policy.js'
 import { redactSecrets } from '../workspace.js'
@@ -17,7 +18,55 @@ import type {
 } from '../types.js'
 import { fail, pass, skip } from './helpers.js'
 
+export const DEPLOY_NOT_CONFIGURED = 'DEPLOY_NOT_CONFIGURED'
+
 const HEALTH_POLL_MS = 60_000
+
+/** Windows 下 CRLF 的 .sh 会让 bash 报 `set: pipefail\r`；部署前就地改成 LF。 */
+export function normalizeBashScriptCrlf(workspace: string, command: string): string | null {
+  const m = String(command || '')
+    .trim()
+    .match(/^(?:bash|sh)(?:\.exe)?(?:\s+-[a-zA-Z0-9]+)*\s+((?:\.\/)?(?:[\w./\\-]+)\.sh)(?:\s|$)/i)
+  if (!m) return null
+  const rel = m[1].replace(/\\/g, '/')
+  const abs = insideWorkspace(workspace, rel)
+  if (!abs) return null
+  const full = resolve(workspace, abs)
+  try {
+    const st = lstatSync(full)
+    if (st.isSymbolicLink()) return null
+    const real = realpathSync(full)
+    const rootReal = realpathSync(resolve(workspace))
+    const relReal = relative(rootReal, real)
+    if (!relReal || relReal.startsWith('..') || isAbsolute(relReal)) return null
+  } catch {
+    return null
+  }
+  let raw: Buffer
+  try {
+    raw = readFileSync(full)
+  } catch {
+    return null
+  }
+  if (!raw.includes(0x0d)) return null
+  const lf = Buffer.from(raw.toString('utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n'), 'utf8')
+  writeFileSync(full, lf)
+  return abs
+}
+
+function deployFailHint(output: string): string {
+  const text = String(output || '').replace(/\r/g, '').trim()
+  if (!text) return ''
+  const line =
+    text
+      .split('\n')
+      .map((s) => s.trim())
+      .find((s) => s && !/^\+/.test(s)) || text.slice(0, 160)
+  if (/pipefail\\?r|invalid option name/i.test(text)) {
+    return '脚本含 CRLF（bash 无法解析 pipefail），已应改为 LF'
+  }
+  return line.slice(0, 160)
+}
 
 async function healthOnce(url: string, signal: AbortSignal): Promise<boolean> {
   const controller = new AbortController()
@@ -100,21 +149,43 @@ export async function runStep10(sc: StepContext): Promise<StepResult> {
     })
   }
 
-  const rawCommand = String(sc.cfg.deploy.command || '').trim()
+  let rawCommand = String(sc.cfg.deploy.command || '').trim()
+  let healthUrl = String(sc.cfg.deploy.healthUrl || '').trim()
+  let detectedSource = ''
+  const wb = readWorkbuddyDeploy(sc.epic.workspace)
+  if (!healthUrl && wb?.healthUrl) {
+    healthUrl = wb.healthUrl
+    sc.log(`健康检查取自 .workbuddy/deploy.yaml：${healthUrl}`)
+  }
+  if (!rawCommand) {
+    const detected = detectDeployConfig(sc.epic.workspace)
+    if (detected?.command) {
+      rawCommand = detected.command
+      detectedSource = detected.source
+      if (!healthUrl && detected.healthUrl) healthUrl = detected.healthUrl
+      sc.log(`未配 deploy.command，已从工程脚本探测：${detected.source} → ${redactSecrets(detected.command)}`)
+      if (healthUrl) sc.log(`探测到健康检查：${healthUrl}`)
+    }
+  }
   if (!rawCommand) {
     const state: DeployState = {
       attempts: 0,
       command: '',
       exit_code: null,
       health_ok: null,
-      status: 'skipped',
-      summary: '未配置 deploy.command，跳过部署',
+      status: 'fail',
+      summary: '未配置且未探测到部署命令，部署不能跳过',
     }
     sc.epic.artifacts.deploy = state
     sc.save()
-    return skip(
-      '跳过部署：未配置部署命令',
-      '在 ~/.dsh/dev-pipeline/config.json 或工程 .dsh/dev-pipeline.json 里配置 deploy.command（可选 healthUrl）',
+    return fail(
+      '部署失败：未配置部署命令',
+      '请在工程 .dsh/dev-pipeline.json 或宿主 config.json 配置 deploy.command（可选 healthUrl）；' +
+        '或在工程放置 scripts/deploy.sh / scripts/safe-deploy.sh / scripts/dev-start.sh 供自动探测。',
+      {
+        fatal: true,
+        evidence: { reason_code: DEPLOY_NOT_CONFIGURED },
+      },
     )
   }
 
@@ -136,9 +207,12 @@ export async function runStep10(sc: StepContext): Promise<StepResult> {
     })
   }
   const command = decision.command
+  const crlfFixed = normalizeBashScriptCrlf(sc.epic.workspace, command)
+  if (crlfFixed) {
+    sc.log(`部署脚本 ${crlfFixed} 含 CRLF，已改为 LF（否则 bash 会报 pipefail 无效）`)
+  }
 
   const maxAttempts = Math.max(1, sc.cfg.maxDeployAttempts)
-  const healthUrl = String(sc.cfg.deploy.healthUrl || '').trim()
   if (healthUrl) {
     try {
       const parsed = new URL(healthUrl)
@@ -205,7 +279,9 @@ export async function runStep10(sc: StepContext): Promise<StepResult> {
       exit_code: out.exit_code,
       health_ok: healthOk,
       status: 'pass',
-      summary: healthUrl ? `部署完成，健康检查通过（第 ${attempt} 次）` : `部署命令成功（第 ${attempt} 次）`,
+      summary:
+        (detectedSource ? `（探测自 ${detectedSource}）` : '') +
+        (healthUrl ? `部署完成，健康检查通过（第 ${attempt} 次）` : `部署命令成功（第 ${attempt} 次）`),
       snapshot_id: snapshotId || undefined,
     }
     sc.epic.artifacts.deploy = state
@@ -217,13 +293,16 @@ export async function runStep10(sc: StepContext): Promise<StepResult> {
     })
   }
 
+  const hint = deployFailHint(lastOutput)
   const state: DeployState = {
     attempts: maxAttempts,
     command: redactSecrets(command),
     exit_code: lastExit,
     health_ok: healthOk,
     status: 'fail',
-    summary: `部署失败（已尝试 ${maxAttempts} 次）`,
+    summary: hint
+      ? `部署失败（已尝试 ${maxAttempts} 次）：${hint}`
+      : `部署失败（已尝试 ${maxAttempts} 次）`,
     snapshot_id: snapshotId || undefined,
   }
   sc.epic.artifacts.deploy = state

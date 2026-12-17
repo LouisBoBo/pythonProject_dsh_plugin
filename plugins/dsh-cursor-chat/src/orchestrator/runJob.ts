@@ -53,9 +53,11 @@ import {
   type ProjectStack,
 } from '../detect.js'
 import {
+  isVerifyTimeout,
   verifyInSandbox,
   buildVerifyHints,
   shouldSkipVerify,
+  decideLightVerify,
   type VerifyResult,
 } from '../verify.js'
 import { runQualityGate, type QualityReport } from '../qualityGate.js'
@@ -81,6 +83,7 @@ import {
   formatEmptyRunDetail,
   type EmptyRunDiagnosis,
 } from '../emptyRun.js'
+import { formatUnknownError } from '../formatError.js'
 import { verifyPageSizeContractOnTarget } from '../paramContractVerify.js'
 import { verifySchemaDriftOnTarget } from '../schemaDriftVerify.js'
 import { verifyApiMountedOnTarget } from '../apiVerify.js'
@@ -705,10 +708,14 @@ async function enterReviewFromDiff(
     !deletedScoped.deferred.length
   ) {
     if (!cre.ok) {
-      const detail = cre.error || 'Cursor 执行失败'
-      setStatus(loadJob(jobId)!, 'failed', detail)
+      const detail =
+        formatUnknownError(cre.error, 400) ||
+        String(cre.error || '').trim() ||
+        'Cursor 执行失败'
+      const safeDetail = detail === '[object Object]' ? 'Cursor 执行失败' : detail
+      setStatus(loadJob(jobId)!, 'failed', safeDetail)
       patchJob(jobId, { last_synced_files: [] })
-      appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
+      appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: safeDetail })
       return
     }
     // 空闲超时 / 只读探索打断且无 diff：不得直接甩失败（会跳过空跑续修，白跑几分钟后毫无补救）。
@@ -2045,20 +2052,90 @@ async function executeJob(jobId: string): Promise<void> {
       }
 
       // ② 编译验证闭环 + 失败续修一轮（失败写入 verify_ok=false，阻断自动同步）
+      // 删除/删改主导：跳过全量 test；超时禁止扩范围续修（避免为删几个文件去改测试基建）。
       let verifyOk = false
+      /** 轻量验证（跳过全量 test）标记，仅影响文案与超时扩修策略。 */
+      let lightVerify = false
       if (!mockMode && !shouldSkipVerify(ps) && cre.agent_id) {
         if (!process.env.CURSOR_CHAT_SKIP_VERIFY) {
+          const light = decideLightVerify({
+            requirement: job.requirement,
+            changed,
+            deleted,
+            isDeleteIntent: isDeleteIntent(job.requirement),
+          })
+          lightVerify = light.light
+          const verifyOpts = {
+            isCancel: () => Boolean(loadJob(jobId)?.cancelled),
+            skipKinds: light.skipKinds,
+            onProgress: (p: {
+              kind: string
+              cmd: string
+              elapsedMs: number
+              phase: string
+              ok?: boolean
+              exit?: number
+            }) => {
+              if (loadJob(jobId)?.cancelled) return
+              const sec = Math.max(0, Math.round(p.elapsedMs / 1000))
+              const shortCmd = String(p.cmd || '').slice(0, 72)
+              let message = ''
+              if (p.phase === 'start') {
+                message = `编译验证进行中：${p.kind} · ${shortCmd}`
+              } else if (p.phase === 'tick') {
+                message = `编译验证仍在跑：${p.kind} · 已 ${sec}s · ${shortCmd}`
+              } else if (p.phase === 'done') {
+                message = p.ok
+                  ? `编译验证段完成：${p.kind} · ${sec}s`
+                  : `编译验证段失败：${p.kind} · exit=${p.exit ?? '?'} · ${sec}s`
+              }
+              if (!message) return
+              patchJob(jobId, { detail: message })
+              emit({ type: 'status', message })
+            },
+          }
+          if (light.light) {
+            emit({ type: 'status', message: light.reason })
+            patchJob(jobId, { detail: light.reason })
+          }
           emit({ type: 'status', message: `编译验证：${describeProject(ps)}` })
-          let vr = await verifyInSandbox(meta.sandbox, ps)
+          patchJob(jobId, { detail: `编译验证：${describeProject(ps)}` })
+          let vr = await verifyInSandbox(meta.sandbox, ps, verifyOpts)
           verifyOk = vr.ok
           // 记录失败到偏好，下次自动规避
           if (!vr.ok) recordFailures(cfg.dataRoot, job.workspace, vr.parsedErrors, 'verify')
-          // 续修一轮：失败则把结构化错误喂回 Cursor 续修
-          if (!vr.ok && vr.firstFailureSummary && changed.length > 0) {
-            emit({ type: 'status', message: '编译失败，Cursor 续修一轮…' })
+          const timedOut = !vr.ok && isVerifyTimeout(vr)
+          // 超时 + 删除/删改：禁止拉 Cursor 去改测试基建扩大改动面
+          const skipTimeoutExpand =
+            timedOut && (light.light || isDeleteIntent(job.requirement))
+          if (skipTimeoutExpand) {
+            emit({
+              type: 'status',
+              message: '验证超时且为删除/删改主导：跳过扩范围续修，保留已有改动进入审阅 ⚠️',
+            })
+            patchJob(jobId, { detail: '删除/删改：已跳过超时扩修，请人工抽测后同步' })
+            verifyOk = false
+          } else if (!vr.ok && vr.firstFailureSummary && changed.length > 0) {
+            // 续修一轮：build/断言失败可修；超时仍禁止二次全量 test
+            // 删除类续修：只修编译/引用，禁止动 conftest/种子
+            emit({
+              type: 'status',
+              message: timedOut
+                ? '验证超时，Cursor 续修一轮（禁止再跑全量慢测）…'
+                : light.light
+                  ? '轻量验证未过，Cursor 最小续修（禁止改测试基建）…'
+                  : '编译失败，Cursor 续修一轮…',
+            })
             const impactHint = buildImpactHintForChangedFiles(changed)
+            const deleteRepairGuard =
+              light.light || isDeleteIntent(job.requirement)
+                ? `\n【硬性·删除/删改】只修与本次删除直接相关的编译/引用错误；禁止改 conftest、种子、TestClient、全局测试基建；禁止扩大删除范围。\n`
+                : ''
             const retryPrompt =
-              `编译验证失败，请修复后重新输出完整代码。\n\n` +
+              (timedOut
+                ? `编译验证超时（套件过慢被中止），请按下列约束续修，避免再次卡死。\n\n`
+                : `编译验证失败，请修复后重新输出完整代码。\n\n`) +
+              deleteRepairGuard +
               buildVerifyHints(vr) +
               impactHint +
               `\n【原始诉求】\n${job.requirement}`
@@ -2074,14 +2151,62 @@ async function executeJob(jobId: string): Promise<void> {
               isCancel: () => Boolean(loadJob(jobId)?.cancelled),
             })
             if (retryCre.ok) {
-              vr = await verifyInSandbox(meta.sandbox, ps)
-              verifyOk = vr.ok
-              if (!vr.ok) recordFailures(cfg.dataRoot, job.workspace, vr.parsedErrors, 'verify')
               cre.text = retryCre.text || cre.text
-              emit({ type: 'status', message: vr.ok ? '续修后验证通过 ✅' : '续修后仍未通过，保持原状 ⚠️' })
+              if (timedOut || light.light) {
+                emit({
+                  type: 'status',
+                  message: timedOut
+                    ? '超时续修后：跳过二次全量测试，仅复验 build/typecheck…'
+                    : '删除/删改续修后：仍跳过全量测试，仅复验 build/typecheck…',
+                })
+                vr = await verifyInSandbox(meta.sandbox, ps, {
+                  ...verifyOpts,
+                  skipKinds: ['test'],
+                })
+                if (!vr.ok) recordFailures(cfg.dataRoot, job.workspace, vr.parsedErrors, 'verify')
+                if (timedOut) {
+                  verifyOk = false
+                  emit({
+                    type: 'status',
+                    message: vr.ok
+                      ? '超时续修后 build/typecheck 通过；全量测试已跳过以免卡死，请人工抽测 ⚠️'
+                      : '续修后 build/typecheck 仍未通过，保持原状 ⚠️',
+                  })
+                  patchJob(jobId, {
+                    detail: '验证超时自愈：已续修并跳过二次全量测试',
+                  })
+                } else {
+                  verifyOk = vr.ok
+                  emit({
+                    type: 'status',
+                    message: vr.ok
+                      ? '轻量续修后验证通过（已跳过全量测试）✅'
+                      : '轻量续修后仍未通过，保持原状 ⚠️',
+                  })
+                }
+              } else {
+                vr = await verifyInSandbox(meta.sandbox, ps, verifyOpts)
+                verifyOk = vr.ok
+                if (!vr.ok) recordFailures(cfg.dataRoot, job.workspace, vr.parsedErrors, 'verify')
+                emit({
+                  type: 'status',
+                  message: vr.ok ? '续修后验证通过 ✅' : '续修后仍未通过，保持原状 ⚠️',
+                })
+              }
+            } else if (timedOut) {
+              emit({
+                type: 'status',
+                message: '验证超时且续修未完成；已跳过二次全量测试以免卡死 ⚠️',
+              })
+              patchJob(jobId, { detail: '验证超时：续修未完成，已跳过二次全量测试' })
             }
           } else if (vr.ok) {
-            emit({ type: 'status', message: '编译验证通过 ✅' })
+            emit({
+              type: 'status',
+              message: light.light
+                ? '轻量验证通过（已跳过全量测试）✅'
+                : '编译验证通过 ✅',
+            })
           }
           patchJob(jobId, { verify_ok: verifyOk })
           // 更新 diff（续修后 sandbox 可能变了）
@@ -2091,7 +2216,8 @@ async function executeJob(jobId: string): Promise<void> {
         }
       }
 
-      // ②b 沙箱交付预检（分页契约等）失败则先续修，避免把 422 同步进真工程再甩给用户
+      // ②b 沙箱交付预检：默认只扫、不拉 Cursor 续修（写码节点禁止延伸改码）。
+      // 显式 CURSOR_CHAT_ENABLE_AUDIT_REPAIR=1 才自动续修。
       if (!mockMode && cre.agent_id && changed.length > 0 && !process.env.CURSOR_CHAT_SKIP_AUDIT_REPAIR) {
         const pageSize = verifyPageSizeContractOnTarget(meta.sandbox, {
           synced_files: changed,
@@ -2110,49 +2236,58 @@ async function executeJob(jobId: string): Promise<void> {
         if (!api.ok && api.detail) preFails.push({ name: 'api_mount', detail: api.detail })
         if (!schema.ok) preFails.push({ name: 'schema_drift', detail: schema.detail })
         if (preFails.length) {
-          emit({ type: 'status', message: '沙箱审计未过，自动续修…' })
-          const repairCre = await runCursorLocal({
-            sandbox: meta.sandbox,
-            apiKey: cfg.cursorApiKey,
-            prompt: buildAuditRepairPrompt(job.requirement, preFails),
-            resumeAgentId: cre.agent_id,
-            model: cfg.model,
-            userPreface: job.requirement,
-            ledgerJobId: `${jobId}-pre-audit-repair`,
-            onEvent: emit,
-            isCancel: () => Boolean(loadJob(jobId)?.cancelled),
-          })
-          if (repairCre.ok) {
-            cre.text = repairCre.text || cre.text
-            const afterPre = snapshotSandbox(meta.sandbox)
-            diff = diffSnapshots(before, afterPre)
-            changed = diff.changed
-            // 续修后必须再验一遍，避免带着原问题进入同步
-            const pageSize2 = verifyPageSizeContractOnTarget(meta.sandbox, {
-              synced_files: changed,
-              backendRoot: job.workspace,
-            })
-            const api2 = verifyApiMountedOnTarget(meta.sandbox, job.requirement, {
-              synced_files: changed,
-            })
-            const schema2 = verifySchemaDriftOnTarget(job.workspace, {
-              synced_files: changed,
-              modelRoot: meta.sandbox,
-              dbRoot: job.workspace,
-            })
-            const stillBad =
-              (!pageSize2.ok ? 1 : 0) + (!api2.ok && api2.detail ? 1 : 0) + (!schema2.ok ? 1 : 0)
+          const allowRepair = process.env.CURSOR_CHAT_ENABLE_AUDIT_REPAIR === '1'
+          if (!allowRepair) {
             emit({
               type: 'status',
-              message: stillBad
-                ? '沙箱审计续修后仍有问题，将在同步后再次审计续修'
-                : '沙箱审计续修完成，继续后续检查…',
+              message: `沙箱审计有提醒（${preFails.map((f) => f.name).join('、')}），写码节点不延伸续修`,
             })
+            patchJob(jobId, { detail: '审计提醒已记录，跳过延伸续修' })
+          } else {
+            emit({ type: 'status', message: '沙箱审计未过，自动续修…' })
+            patchJob(jobId, { detail: '沙箱审计续修中…' })
+            const repairCre = await runCursorLocal({
+              sandbox: meta.sandbox,
+              apiKey: cfg.cursorApiKey,
+              prompt: buildAuditRepairPrompt(job.requirement, preFails),
+              resumeAgentId: cre.agent_id,
+              model: cfg.model,
+              userPreface: job.requirement,
+              ledgerJobId: `${jobId}-pre-audit-repair`,
+              onEvent: emit,
+              isCancel: () => Boolean(loadJob(jobId)?.cancelled),
+            })
+            if (repairCre.ok) {
+              cre.text = repairCre.text || cre.text
+              const afterPre = snapshotSandbox(meta.sandbox)
+              diff = diffSnapshots(before, afterPre)
+              changed = diff.changed
+              const pageSize2 = verifyPageSizeContractOnTarget(meta.sandbox, {
+                synced_files: changed,
+                backendRoot: job.workspace,
+              })
+              const api2 = verifyApiMountedOnTarget(meta.sandbox, job.requirement, {
+                synced_files: changed,
+              })
+              const schema2 = verifySchemaDriftOnTarget(job.workspace, {
+                synced_files: changed,
+                modelRoot: meta.sandbox,
+                dbRoot: job.workspace,
+              })
+              const stillBad =
+                (!pageSize2.ok ? 1 : 0) + (!api2.ok && api2.detail ? 1 : 0) + (!schema2.ok ? 1 : 0)
+              emit({
+                type: 'status',
+                message: stillBad
+                  ? '沙箱审计续修后仍有问题，将在同步后再次审计续修'
+                  : '沙箱审计续修完成，继续后续检查…',
+              })
+            }
           }
         }
       }
 
-      // ③ 自动格式化（prettier/ruff/gofmt）
+      // ③ 自动格式化（prettier/ruff/gofmt）— 本地命令，不拉 Cursor
       if (!mockMode && !process.env.CURSOR_CHAT_SKIP_FMT) {
         try {
           const fmtCmd = ps.fmtCmds[0]
@@ -2166,10 +2301,15 @@ async function executeJob(jobId: string): Promise<void> {
         } catch { /* 格式化失败不致命 */ }
       }
 
-      // ④ 自动写测试（仅验证通过 + ≤5 文件 + 有 test 命令）
-      if (!mockMode && !process.env.CURSOR_CHAT_SKIP_AUTO_TEST) {
+      // ④⑤ 自动写测 / 自我评估：默认关闭（须 ENABLE_*=1）。写码节点只改码+宿主验证，不延伸二轮 SDK。
+      if (
+        !mockMode &&
+        process.env.CURSOR_CHAT_ENABLE_AUTO_TEST === '1' &&
+        !process.env.CURSOR_CHAT_SKIP_AUTO_TEST
+      ) {
         if (verifyOk && ps.testCmds.length > 0 && changed.length > 0 && changed.length <= 5 && cre.agent_id) {
           emit({ type: 'status', message: '自动写测试：让 Cursor 补 2-3 个用例…' })
+          patchJob(jobId, { detail: '自动写测试中…' })
           const testPrompt =
             `请为本次改动补 2-3 个单元测试用例（放在仓库已有 test 目录，沿用现有测试框架风格）。\n` +
             `写完后请自己跑一次 ${ps.testCmds[0]} 确认通过。\n\n` +
@@ -2192,10 +2332,14 @@ async function executeJob(jobId: string): Promise<void> {
         }
       }
 
-      // ⑤ 自我评估（最多 2 轮，验证通过后让 Cursor 自检）
-      if (!mockMode && !process.env.CURSOR_CHAT_SKIP_SELF_EVAL) {
+      if (
+        !mockMode &&
+        process.env.CURSOR_CHAT_ENABLE_SELF_EVAL === '1' &&
+        !process.env.CURSOR_CHAT_SKIP_SELF_EVAL
+      ) {
         if (verifyOk && ps.testCmds.length > 0 && changed.length > 0 && changed.length <= 10 && cre.agent_id) {
           emit({ type: 'status', message: '自我评估：Cursor 自检边界/异常/测试…' })
+          patchJob(jobId, { detail: '自我评估进行中…' })
           const impactHint = buildImpactHintForChangedFiles(changed)
           const evalPrompt =
             `请自检本次改动：\n` +
@@ -2219,15 +2363,22 @@ async function executeJob(jobId: string): Promise<void> {
               isCancel: () => Boolean(loadJob(jobId)?.cancelled),
             })
             if (!evalCre.ok) break
-            // 跑一次验证确认没引入问题
-            const vr = await verifyInSandbox(meta.sandbox, ps)
+            const vr = await verifyInSandbox(meta.sandbox, ps, {
+              isCancel: () => Boolean(loadJob(jobId)?.cancelled),
+            })
             if (!vr.ok) {
               emit({ type: 'status', message: `自评后验证失败，放弃本轮（${round + 1}/2）` })
               break
             }
             emit({ type: 'status', message: `自评第 ${round + 1} 轮通过 ✅` })
+            patchJob(jobId, { detail: `自评第 ${round + 1} 轮通过` })
           }
         }
+      } else if (verifyOk) {
+        emit({ type: 'status', message: '写码节点收口：跳过自动写测与自我评估' })
+        patchJob(jobId, {
+          detail: lightVerify ? '轻量验证通过，进入审阅' : '验证通过，进入审阅',
+        })
       }
 
       // ⑥ 质量报告追加到 assistant_text

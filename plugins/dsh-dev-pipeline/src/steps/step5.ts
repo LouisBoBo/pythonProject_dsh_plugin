@@ -6,10 +6,12 @@ import { join } from 'node:path'
 import {
   CursorHttpError,
   TERMINAL,
+  cancelJob,
   confirmStart,
   createPending,
   describeCursorItem,
   liveWrittenPaths,
+  progressPhaseHint,
   issueNonce,
   latestPending,
   probe,
@@ -33,10 +35,22 @@ function buildRequirement(sc: StepContext): string {
   const prd = sc.epic.prd
   const plan = sc.epic.plan
   const mustFix = getMustFix(sc.epic)
+  const mandate = sc.epic.artifacts.implement_fix_mandate
   const lines: string[] = []
 
   lines.push('【任务】按下面的需求与计划改动工程代码。只改工程目录内文件；不要提交、推送、开 PR 或部署。')
+  lines.push(
+    '【写码节点】只改盘落盘，功能满足即可收工；不要跑全仓测试，不要延伸自检/补测/重构。机器验证由流水线后续步骤与写码宿主负责。',
+  )
   lines.push('')
+  // 打回项置顶：避免长 PRD/计划把修复上下文挤出截断窗口。
+  if (mustFix.length) {
+    const round = mandate?.round || sc.run.fix_round || 0
+    const source = mandate?.source ? `（来源第 ${mandate.source} 步）` : ''
+    lines.push(`【硬性·第 ${round} 轮打回写码${source}】必须先按下列项改盘，禁止只核对说明不落盘。`)
+    mustFix.forEach((m, i) => lines.push(`${i + 1}. ${m}`))
+    lines.push('')
+  }
   if (prd) {
     lines.push(`【要做什么】${prd.what}`)
     lines.push(`【怎么干】${prd.how}`)
@@ -52,12 +66,16 @@ function buildRequirement(sc: StepContext): string {
     lines.push(`【实现计划 v${plan.rev}】`)
     plan.changes.forEach((c, i) => lines.push(`${i + 1}. ${c}`))
     if (plan.paths.length) lines.push(`【预计触及】${plan.paths.join('、')}`)
-    if (plan.validations.length) lines.push(`【机器验证命令】${plan.validations.join('；')}`)
-  }
-  if (mustFix.length) {
-    lines.push('')
-    lines.push('【上一轮被打回，本轮必须修复】')
-    mustFix.forEach((m, i) => lines.push(`${i + 1}. ${m}`))
+    // 不把全仓/慢测命令塞进写码诉求，否则 Cursor SDK 会在写码轮自己跑满套件拖死
+    const deleteLike = /删除.{0,20}(?:功能|页面|菜单|模块|子项|入口|接口|路由|视图|组件|报表)/.test(
+      `${prd?.what || ''} ${sc.run.message || ''}`,
+    )
+    const slowTest = /pytest|jest|vitest|npm\s+test|pnpm\s+test|yarn\s+test/i
+    const validations = (plan.validations || []).filter((v) => !slowTest.test(v))
+    if (validations.length) lines.push(`【参考检查（勿在写码轮执行）】${validations.join('；')}`)
+    else if (plan.validations.length || deleteLike) {
+      lines.push('【机器验证】由宿主/后续步骤执行；写码轮不要跑测试套件。')
+    }
   }
   return lines.join('\n').slice(0, REQUIREMENT_MAX)
 }
@@ -70,6 +88,9 @@ function asList(value: unknown, max = 500): string[] {
 const TRANSCRIPT_BACKLOG = 6
 const TRANSCRIPT_NOTE_CAP = 60
 const FLUSH_PER_SYNC = 2
+/** 账本/阶段长时间无刷新 → 告警；再久则取消写码 Job，避免卡死在第 5 步 */
+const STALL_WARN_MS = 90_000
+const STALL_CANCEL_MS = 5 * 60_000
 
 /** 取 assistant_text 最后一行压成单行，避免滑窗截断出现半句。 */
 function lastLine(text: string, max: number): string {
@@ -386,6 +407,95 @@ function schemaFailure(err: unknown): StepResult {
   })
 }
 
+/**
+ * 写码全程监控：刷新阶段文案（含编译验证心跳）+ 无进展看门狗。
+ * 无 updated_at/阶段变化超过 STALL_CANCEL_MS → 取消 Job，防止卡死在第 5 步。
+ */
+function codingProgressWatcher(
+  sc: StepContext,
+  opts: { base: string; codingStarted: string; jobId: string },
+): (job: CursorJob) => void {
+  const track = transcriptTracker(sc)
+  let lastStatusKey = ''
+  let lastContentKey = ''
+  let lastLogAt = 0
+  let lastProgressAt = Date.now()
+  let lastProgressFp = ''
+  let stallWarned = false
+  let stallCancelling = false
+
+  const markSummary = (text: string) => {
+    const step = sc.run.steps.find((item) => item.step_id === sc.run.current_step)
+    if (step) step.summary = text.slice(0, 180)
+  }
+  const noteLive = (text: string) => {
+    markSummary(text)
+    sc.log(text)
+  }
+
+  return (j: CursorJob) => {
+    track(j)
+    const live = liveWrittenPaths(j)
+    const changed = live.changed
+    const deleted = live.deleted
+    const newest = changed[changed.length - 1] || deleted[deleted.length - 1] || ''
+    const phase = progressPhaseHint(j)
+    const progressFp = `${j.updated_at || ''}|${j.status}|${phase}|${changed.length}|${deleted.length}|${newest}`
+    const now = Date.now()
+    if (progressFp !== lastProgressFp) {
+      lastProgressFp = progressFp
+      lastProgressAt = now
+      stallWarned = false
+    } else {
+      const idleMs = now - lastProgressAt
+      if (!stallWarned && idleMs >= STALL_WARN_MS) {
+        stallWarned = true
+        noteLive(`写码疑似停滞：已 ${Math.round(idleMs / 1000)}s 无阶段刷新，继续监控…`)
+      }
+      if (!stallCancelling && idleMs >= STALL_CANCEL_MS) {
+        stallCancelling = true
+        noteLive(
+          `写码无进展超过 ${Math.round(STALL_CANCEL_MS / 60000)} 分钟，正在中止以防卡死（Job ${opts.jobId}）`,
+        )
+        void cancelJob(opts.base, opts.jobId, sc.signal).catch(() => undefined)
+      }
+    }
+
+    const statusKey = `${j.status}|${changed.length}|${deleted.length}|${newest}|${phase}`
+    const statusChanged = statusKey !== lastStatusKey
+    const due = now - lastLogAt >= 8_000
+    if (!statusChanged && !due) return
+    lastStatusKey = statusKey
+    lastLogAt = now
+    const elapsed = formatElapsed(opts.codingStarted, now) || '00:00'
+    const tail = lastLine(j.assistant_text || '', 80)
+    const contentKey = `${statusKey}|${newest ? '' : tail}`
+    const contentChanged = contentKey !== lastContentKey
+    lastContentKey = contentKey
+    const parts = [
+      `写码 ${j.status || 'running'}`,
+      `已用 ${elapsed}`,
+      `改动 ${changed.length}、删除 ${deleted.length}`,
+    ]
+    if (phase && /验证|续修|质量|同步|超时|卡死|中止/.test(phase)) {
+      parts.push(phase)
+    } else if (newest) {
+      parts.push(newest)
+    } else if (phase) {
+      parts.push(phase)
+    } else if (tail && contentChanged) {
+      parts.push(tail)
+    }
+    const text = parts.join(' · ')
+    if (contentChanged || statusChanged) {
+      noteLive(text)
+    } else {
+      markSummary(text)
+      sc.live({ kind: 'status', text })
+    }
+  }
+}
+
 export async function runStep5(sc: StepContext): Promise<StepResult> {
   const cfg = sc.cfg
   const base = cfg.cursorChatBase
@@ -405,14 +515,19 @@ export async function runStep5(sc: StepContext): Promise<StepResult> {
     } else {
       sc.log(`继续等待写码 Job ${existing.job_id}`)
       sc.live({ kind: 'status', text: '继续等待写码任务…' })
-      const track = transcriptTracker(sc)
+      const codingStarted = existing.started_at || new Date().toISOString()
+      const onUpdate = codingProgressWatcher(sc, {
+        base,
+        codingStarted,
+        jobId: existing.job_id,
+      })
       try {
         const job = await waitJob(base, existing.job_id, {
           timeoutMs: cfg.cursorTimeoutMs,
           signal: sc.signal,
           expectedRunId: sc.run.id,
           pollMs: 700,
-          onUpdate: track,
+          onUpdate,
         })
         return await finalizeJob(sc, job)
       } catch (err) {
@@ -572,58 +687,18 @@ export async function runStep5(sc: StepContext): Promise<StepResult> {
   sc.live({ kind: 'status', text: '写码已开工，正在读取工程…' })
 
   const codingStarted = sc.epic.artifacts.implement?.started_at || new Date().toISOString()
-  const track = transcriptTracker(sc)
-  let lastStatusKey = ''
-  let lastContentKey = ''
-  let lastLogAt = 0
-  const markSummary = (text: string) => {
-    const step = sc.run.steps.find((item) => item.step_id === sc.run.current_step)
-    if (step) step.summary = text.slice(0, 180)
-  }
-  const noteLive = (text: string) => {
-    markSummary(text)
-    sc.log(text)
-  }
+  const onUpdate = codingProgressWatcher(sc, {
+    base,
+    codingStarted,
+    jobId: started.job_id,
+  })
   try {
     const job = await waitJob(base, started.job_id, {
       timeoutMs: cfg.cursorTimeoutMs,
       signal: sc.signal,
       expectedRunId: sc.run.id,
       pollMs: 700,
-      onUpdate: (j) => {
-        track(j)
-        const live = liveWrittenPaths(j)
-        const changed = live.changed
-        const deleted = live.deleted
-        const newest = changed[changed.length - 1] || deleted[deleted.length - 1] || ''
-        const statusKey = `${j.status}|${changed.length}|${deleted.length}|${newest}`
-        const now = Date.now()
-        const statusChanged = statusKey !== lastStatusKey
-        const due = now - lastLogAt >= 8_000
-        if (!statusChanged && !due) return
-        lastStatusKey = statusKey
-        lastLogAt = now
-        const elapsed = formatElapsed(codingStarted, now) || '00:00'
-        const tail = lastLine(j.assistant_text || '', 80)
-        const contentKey = `${statusKey}|${newest ? '' : tail}`
-        const contentChanged = contentKey !== lastContentKey
-        lastContentKey = contentKey
-        const parts = [
-          `写码 ${j.status || 'running'}`,
-          `已用 ${elapsed}`,
-          `改动 ${changed.length}、删除 ${deleted.length}`,
-        ]
-        if (newest) parts.push(newest)
-        else if (tail && contentChanged) parts.push(tail)
-        const text = parts.join(' · ')
-        if (contentChanged || statusChanged) {
-          noteLive(text)
-        } else {
-          // 内容没变：只刷新实时行与步骤摘要，不再追加事件，避免同一句每 8 秒刷满时间轴。
-          markSummary(text)
-          sc.live({ kind: 'status', text })
-        }
-      },
+      onUpdate,
     })
     return await finalizeJob(sc, job)
   } catch (err) {

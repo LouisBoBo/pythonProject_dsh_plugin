@@ -673,11 +673,60 @@ function formatOpsConclusion(
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
 }
 
+/** 汇总 detail / 轨迹 / 事件，供启动与鉴权失败判定（不当正文控制流）。 */
+function failureSignalBlob(job: CursorCodingJob): string {
+  const parts: string[] = [String(job.detail || '')]
+  for (const it of job.transcript || []) {
+    if (!it) continue
+    if (it.kind === 'status' || it.kind === 'tool') {
+      const t = String(it.text || it.name || '')
+      if (t) parts.push(t)
+    }
+  }
+  for (const ev of job.events || []) {
+    if (!ev) continue
+    if (ev.type === 'error' || ev.type === 'status') parts.push(String(ev.message || ''))
+  }
+  return parts.join('\n')
+}
+
+/**
+ * Cursor 未真正开写就失败：启动超时 / API Key 无效 / 执行失败占位。
+ * 这类不是写码空跑；禁止套「无可同步源码变更」结论。
+ */
 function isStartupFailure(job: CursorCodingJob): boolean {
-  const detail = String(job.detail || '')
   const asst = String(job.assistant_text || '').trim()
   if (asst.length >= 80) return false
-  return /超时（>|已自动重试 \d+ 次，仍未开始写码/.test(detail)
+  const edited = [...(job.changed_files || []), ...(job.synced_files || [])].filter(
+    (p) => String(p || '').trim() && !isLocalDbRel(p),
+  )
+  if (edited.length) return false
+
+  const detail = String(job.detail || '')
+  const blob = failureSignalBlob(job)
+  if (/超时（>|已自动重试 \d+ 次，仍未开始写码/.test(detail) || /已自动重试 \d+ 次，仍未开始写码/.test(blob)) {
+    return true
+  }
+  if (/Invalid User API Key|未配置 Cursor API Key|API[_ ]?Key.*(invalid|无效|错误)|unauthorized|authentication failed/i.test(blob)) {
+    return true
+  }
+  // SDK 把错误对象写成 "[object Object]"，但轨迹里仍有鉴权原文
+  if (/\[object Object\]/.test(detail) && /Invalid|API[_ ]?Key|unauthorized|401\b/i.test(blob)) {
+    return true
+  }
+  if (/^Cursor 执行失败$/.test(detail.trim())) return true
+  return false
+}
+
+/** 给用户看的启动/鉴权失败说明：优先可读原文，丢掉 [object Object]。 */
+function startupFailureDetail(job: CursorCodingJob): string {
+  const detail = String(job.detail || '').replace(/\s+/g, ' ').trim()
+  if (detail && detail !== '[object Object]') return detail
+  const blob = failureSignalBlob(job)
+  const m = blob.match(/Invalid User API Key[^\n]*|未配置 Cursor API Key[^\n]*|API[_ ]?Key[^\n]{0,80}/i)
+  if (m && m[0]) return m[0].replace(/\s+/g, ' ').trim()
+  if (/Invalid User API Key/i.test(blob)) return 'Invalid User API Key（请到「设置 → AI写码」更新 Cursor API Key）'
+  return detail && detail !== '[object Object]' ? detail : 'Cursor 未能开始写码。'
 }
 
 /**
@@ -797,19 +846,24 @@ export function formatChatConclusion(job: CursorCodingJob): string {
     return lines.join('\n') + '\n'
   }
 
-  // Cursor 没连上：不是空跑，也还没进入审计。结论只报启动失败。
+  // Cursor 没连上 / 鉴权失败：不是空跑，也还没进入审计。结论只报启动失败。
   if (!delivered && job.status === 'failed' && isStartupFailure(job)) {
-    const detail = String(job.detail || '').replace(/\s+/g, ' ').trim()
+    const detail = startupFailureDetail(job)
+    const authFail = /Invalid User API Key|未配置 Cursor API Key|API[_ ]?Key/i.test(detail)
     const lines = [
       `## 本轮结论`,
       ``,
-      `结果：❌ 写码没有开始。Cursor 启动未成功，自动重试后仍未连上，所以没有改任何文件。`,
+      authFail
+        ? `结果：❌ 写码没有开始。Cursor 鉴权失败（API Key 无效或未配置），所以没有改任何文件。`
+        : `结果：❌ 写码没有开始。Cursor 启动未成功，自动重试后仍未连上，所以没有改任何文件。`,
       ``,
       `说明：`,
       `• ${detail || 'Cursor 未能开始写码。'}`,
       ``,
       `请你验收：`,
-      `1. 直接再发一次同样的需求即可。`,
+      authFail
+        ? `1. 到「设置 → AI写码」检查并更新 Cursor API Key，保存后直接再发同样需求。`
+        : `1. 直接再发一次同样的需求即可。`,
     ]
     return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() + '\n'
   }

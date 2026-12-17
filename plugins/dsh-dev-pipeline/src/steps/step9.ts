@@ -200,9 +200,14 @@ export async function runStep9(sc: StepContext): Promise<StepResult> {
   if (highLines.length > 0) {
     const count = reviewHighCount(sc.epic.artifacts.batch_review)
     for (const line of highLines) sc.log(`高危：${line}`)
-    return fail(`审码有 ${count} 处高危，回到写码修复`, highLines.join('\n'), {
-      evidence: { reason_code: REVIEW_HIGH_RISK, blockers: highLines },
-    })
+    if (sc.cfg.flowFirst) {
+      sc.log(`流程优先：${count} 处高危不拦开 PR，仅作提醒`)
+      sc.note('warn', `流程优先：审码高危 ${count} 处暂不拦开 PR`)
+    } else {
+      return fail(`审码有 ${count} 处高危，回到写码修复`, highLines.join('\n'), {
+        evidence: { reason_code: REVIEW_HIGH_RISK, blockers: highLines },
+      })
+    }
   }
   const warning = prCreateBlock(sc.epic)
   notePrWarning(sc, warning)

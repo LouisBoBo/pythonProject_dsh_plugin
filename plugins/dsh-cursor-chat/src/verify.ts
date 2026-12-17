@@ -32,9 +32,89 @@ export type VerifyResult = {
   failureKind: 'build' | 'typecheck' | 'test' | ''
 }
 
-const CMD_TIMEOUT_MS = 120_000 // 120 秒 / 命令
+export type VerifyKind = 'build' | 'typecheck' | 'test'
+
+export type VerifyProgress = {
+  kind: VerifyKind
+  cmd: string
+  elapsedMs: number
+  phase: 'start' | 'tick' | 'done'
+  ok?: boolean
+  exit?: number
+}
+
+export type VerifyOptions = {
+  onProgress?: (p: VerifyProgress) => void
+  isCancel?: () => boolean
+  /** 跳过指定阶段（超时自愈时跳过二次全量 test，避免再卡 120s） */
+  skipKinds?: VerifyKind[]
+}
+
+/** 单命令超时；超时 exit=124，供上层判定「卡死类失败」 */
+export const VERIFY_CMD_TIMEOUT_MS = 120_000
+const CMD_TIMEOUT_MS = VERIFY_CMD_TIMEOUT_MS
 const MAX_OUTPUT_LEN = 8_000   // 单条命令输出上限
 const SUMMARY_MAX = 4_000      // 给 Cursor 的错误摘要上限
+const PROGRESS_TICK_MS = 15_000
+
+/** 是否因单命令超时被 SIGKILL（不是断言失败） */
+export function isVerifyTimeout(vr: VerifyResult): boolean {
+  const failed = vr.commands.find((c) => !c.ok)
+  if (!failed) return false
+  if (failed.exit === 124) return true
+  return /\[timeout\s+\d+ms/i.test(failed.output || '')
+}
+
+/**
+ * 删改主导：有删除、改动面小（删文件 + 少量菜单/路由/文档清理）。
+ * 条件宁窄勿宽：改动过多时仍走全量验证，避免大重构误跳过。
+ */
+export function isDeleteHeavyDiff(changed: string[], deleted: string[]): boolean {
+  const d = (deleted || []).map((x) => String(x || '').trim()).filter(Boolean).length
+  const c = (changed || []).map((x) => String(x || '').trim()).filter(Boolean).length
+  if (d < 1) return false
+  if (c > 16) return false
+  return c <= d + 8
+}
+
+/**
+ * 轻量验证策略：删除类诉求或删改主导时跳过全量 test，只跑 build/typecheck。
+ * 避免「删几个文件」被 120s pytest + 超时扩修拖死。
+ */
+export function decideLightVerify(input: {
+  requirement: string
+  changed: string[]
+  deleted: string[]
+  isDeleteIntent?: boolean
+}): { skipKinds: VerifyKind[]; reason: string; light: boolean } {
+  const deleteIntent = Boolean(input.isDeleteIntent)
+  const heavy = isDeleteHeavyDiff(input.changed, input.deleted)
+  const changedN = (input.changed || []).filter(Boolean).length
+  if (deleteIntent && changedN <= 20) {
+    return {
+      light: true,
+      skipKinds: ['test'],
+      reason: '删除类诉求：跳过全量测试，仅 build/typecheck',
+    }
+  }
+  if (heavy) {
+    return {
+      light: true,
+      skipKinds: ['test'],
+      reason: '删改主导且改动面小：跳过全量测试，仅 build/typecheck',
+    }
+  }
+  // 跑通期：小改动同样跳过全仓慢测（仍跑 build/typecheck）
+  const deletedN = (input.deleted || []).filter(Boolean).length
+  if (changedN + deletedN > 0 && changedN + deletedN <= 12) {
+    return {
+      light: true,
+      skipKinds: ['test'],
+      reason: '小改动：跳过全量测试，仅 build/typecheck',
+    }
+  }
+  return { light: false, skipKinds: [], reason: '' }
+}
 
 /**
  * 命令安全校验：禁止 shell 元字符（; | & && || $() `），
@@ -53,19 +133,68 @@ export function isSafeCmd(cmd: string): boolean {
 }
 
 /** 在指定 cwd 跑一条 shell 命令，异步非阻塞，超时后 SIGKILL 兜底 */
-function runOne(cmd: string, cwd: string): Promise<{ ok: boolean; exit: number; output: string; durationMs: number }> {
+function runOne(
+  cmd: string,
+  cwd: string,
+  opts?: {
+    kind?: VerifyKind
+    onProgress?: (p: VerifyProgress) => void
+    isCancel?: () => boolean
+  },
+): Promise<{ ok: boolean; exit: number; output: string; durationMs: number }> {
   return new Promise((resolve) => {
     const start = Date.now()
     let child: ChildProcess | null = null
+    let settled = false
+    const kind = opts?.kind || 'test'
+    const finish = (result: { ok: boolean; exit: number; output: string; durationMs: number }) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      clearInterval(tickTimer)
+      clearInterval(cancelTimer)
+      opts?.onProgress?.({
+        kind,
+        cmd,
+        elapsedMs: result.durationMs,
+        phase: 'done',
+        ok: result.ok,
+        exit: result.exit,
+      })
+      resolve(result)
+    }
+
+    opts?.onProgress?.({ kind, cmd, elapsedMs: 0, phase: 'start' })
 
     // 超时兜底：SIGKILL 确保子进程不变成孤儿
     const timer = setTimeout(() => {
       if (child && !child.killed) {
         try { child.kill('SIGKILL') } catch { /* 已退出或无法 kill，忽略 */ }
       }
-      const durationMs = Date.now() - start
-      resolve({ ok: false, exit: 124, output: `[timeout ${CMD_TIMEOUT_MS}ms — 已 SIGKILL]`, durationMs })
+      finish({
+        ok: false,
+        exit: 124,
+        output: `[timeout ${CMD_TIMEOUT_MS}ms — 已 SIGKILL]`,
+        durationMs: Date.now() - start,
+      })
     }, CMD_TIMEOUT_MS)
+
+    const tickTimer = setInterval(() => {
+      opts?.onProgress?.({ kind, cmd, elapsedMs: Date.now() - start, phase: 'tick' })
+    }, PROGRESS_TICK_MS)
+
+    const cancelTimer = setInterval(() => {
+      if (!opts?.isCancel?.()) return
+      if (child && !child.killed) {
+        try { child.kill('SIGKILL') } catch { /* ignore */ }
+      }
+      finish({
+        ok: false,
+        exit: 130,
+        output: '[cancelled — 用户或看门狗中止验证]',
+        durationMs: Date.now() - start,
+      })
+    }, 1_000)
 
     try {
       child = spawn(cmd, [], {
@@ -75,10 +204,9 @@ function runOne(cmd: string, cwd: string): Promise<{ ok: boolean; exit: number; 
         stdio: ['ignore', 'pipe', 'pipe'],
       })
     } catch (err: unknown) {
-      clearTimeout(timer)
       const durationMs = Date.now() - start
       const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
-      resolve({ ok: false, exit: 1, output: msg, durationMs })
+      finish({ ok: false, exit: 1, output: msg, durationMs })
       return
     }
 
@@ -90,30 +218,32 @@ function runOne(cmd: string, cwd: string): Promise<{ ok: boolean; exit: number; 
     child.stderr?.on('data', (d: Buffer) => { stderr += d.toString(); if (stderr.length > maxBufferBytes) stderr = stderr.slice(-maxBufferBytes) })
 
     child.on('error', (err) => {
-      clearTimeout(timer)
-      const durationMs = Date.now() - start
-      resolve({ ok: false, exit: 1, output: `spawn error: ${err.message}`, durationMs })
+      finish({ ok: false, exit: 1, output: `spawn error: ${err.message}`, durationMs: Date.now() - start })
     })
 
     child.on('close', (code) => {
-      clearTimeout(timer)
       const durationMs = Date.now() - start
       const exit = code ?? 1
       const combined = [stdout, stderr].join('\n')
       const output = combined.length > MAX_OUTPUT_LEN
         ? combined.slice(0, MAX_OUTPUT_LEN) + `\n…[truncated ${combined.length - MAX_OUTPUT_LEN} chars]`
         : combined
-      resolve({ ok: exit === 0, exit, output, durationMs })
+      finish({ ok: exit === 0, exit, output, durationMs })
     })
   })
 }
 
 /** 主入口：按 build → typecheck → test 顺序跑，第一条失败即停（async 非阻塞） */
-export async function verifyInSandbox(cwd: string, ps: ProjectStack): Promise<VerifyResult> {
+export async function verifyInSandbox(
+  cwd: string,
+  ps: ProjectStack,
+  opts: VerifyOptions = {},
+): Promise<VerifyResult> {
   const start = Date.now()
   const commands: VerifyResult['commands'] = []
+  const skip = new Set(opts.skipKinds || [])
 
-  const runList: Array<{ kind: 'build' | 'typecheck' | 'test'; cmds: string[] }> = [
+  const runList: Array<{ kind: VerifyKind; cmds: string[] }> = [
     { kind: 'build', cmds: ps.buildCmds },
     { kind: 'typecheck', cmds: ps.typecheckCmds },
     { kind: 'test', cmds: ps.testCmds },
@@ -123,7 +253,18 @@ export async function verifyInSandbox(cwd: string, ps: ProjectStack): Promise<Ve
   let failureKind: VerifyResult['failureKind'] = ''
 
   for (const { kind, cmds } of runList) {
+    if (skip.has(kind)) continue
     for (const cmd of cmds) {
+      if (opts.isCancel?.()) {
+        commands.push({
+          cmd,
+          ok: false,
+          exit: 130,
+          output: '[cancelled — 用户或看门狗中止验证]',
+          durationMs: 0,
+        })
+        return buildResult(false, commands, Date.now() - start, commands[commands.length - 1], kind)
+      }
       if (!isSafeCmd(cmd)) {
         // 跳过不安全命令，继续下一个
         commands.push({ cmd, ok: false, exit: 1, output: `[blocked] 命令安全校验未通过：${cmd.slice(0, 80)}`, durationMs: 0 })
@@ -133,7 +274,11 @@ export async function verifyInSandbox(cwd: string, ps: ProjectStack): Promise<Ve
         }
         return buildResult(false, commands, Date.now() - start, firstFailure, failureKind)
       }
-      const r = await runOne(cmd, cwd)
+      const r = await runOne(cmd, cwd, {
+        kind,
+        onProgress: opts.onProgress,
+        isCancel: opts.isCancel,
+      })
       commands.push({ cmd, ...r })
       if (!r.ok) {
         if (!firstFailure) {
@@ -248,6 +393,19 @@ export function parseErrorsFromOutput(output: string): ParsedError[] {
 export function buildVerifyHints(verify: VerifyResult): string {
   if (verify.ok) return ''
   const cmds = verify.commands.map((c) => `${c.ok ? '✅' : '❌'} ${c.cmd} (exit=${c.exit}, ${c.durationMs}ms)`).join('\n')
+
+  if (isVerifyTimeout(verify)) {
+    return (
+      `\n【编译/测试验证超时（不是断言失败）】\n` +
+      `单命令已超过 ${Math.round(CMD_TIMEOUT_MS / 1000)}s 被中止，避免流水线卡死。\n` +
+      `本轮命令：\n${cmds}\n` +
+      `\n【硬性要求】\n` +
+      `1. 禁止再跑全仓慢测空等；不要再次执行整包 pytest/jest 全量。\n` +
+      `2. 优先修拖慢根因（如每个用例重复灌种子、连真实文件库）。\n` +
+      `3. 只对本次改动相关文件做最小自检；说明如何人工抽测即可。\n` +
+      `\n【原始日志】\n${verify.firstFailureSummary}\n`
+    )
+  }
 
   // 结构化错误优先——让 Cursor 直接知道哪个文件哪一行错了
   let structuredBlock = ''

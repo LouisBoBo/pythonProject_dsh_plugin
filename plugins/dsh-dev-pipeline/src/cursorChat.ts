@@ -90,6 +90,27 @@ function toolPath(item: CursorTranscriptItem): string {
 }
 
 /**
+ * 写码进度阶段提示：优先 detail（验证心跳会写），再取 transcript 最新 status。
+ * 避免界面一直停在「最后改的文件」，实际已在编译验证/续修。
+ */
+export function progressPhaseHint(job: CursorJob): string {
+  const detail = String(job.detail || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (detail) return detail.slice(0, 100)
+  const items = job.transcript || []
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (item?.kind !== 'status') continue
+    const text = String(item.text || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (text) return text.slice(0, 100)
+  }
+  return ''
+}
+
+/**
  * 进行中的写码还没有快照 diff，changed_files 会一直是空的。
  * 这时只数 transcript 里已经点名路径的编辑/删除工具。读、搜、命令不算改动。
  * 快照已经写入 changed_files / deleted_files 后，以那两份为准。

@@ -197,6 +197,7 @@ export async function runStep8(sc: StepContext): Promise<StepResult> {
   sc.log(`已提交 ${sha.slice(0, 12)}：${message.split('\n')[0]}（${candidates.length} 个文件）`)
 
   let pushed = false
+  let pushFailed = false
   const notes: string[] = []
   if (ignored.length) notes.push(`未提交写码范围外改动 ${ignored.length} 个`)
   if (staleStaged.length) notes.push(`暂存区保留非本次改动 ${staleStaged.length} 个`)
@@ -214,63 +215,50 @@ export async function runStep8(sc: StepContext): Promise<StepResult> {
       sc.live({ kind: 'status', text: `正在推送 ${branch} → origin…` })
       const pushGate = sc.guardDelivery('push')
       if (!pushGate.ok) {
-        saveCommit(sc, {
-          sha,
-          message,
-          pushed: false,
-          files: candidates,
-          soft_skip: false,
-          summary: `写码阶段拒绝 push（${pushGate.reason_code}）`,
-        })
-        return fail(`写码阶段拒绝 push（${pushGate.reason_code}）`, pushGate.reason_code, {
-          fatal: true,
-          evidence: { reason_code: pushGate.reason_code, sha },
-        })
-      }
-      const push = await git(['push', '-u', 'origin', branch], ws, {
-        timeoutMs: 5 * 60 * 1000,
-        signal: sc.signal,
-      })
-      if (push.reason_code === POLICY_WRITE_PHASE_FORBIDDEN) {
-        saveCommit(sc, {
-          sha,
-          message,
-          pushed: false,
-          files: candidates,
-          soft_skip: false,
-          summary: `写码阶段拒绝 push（${push.reason_code}）`,
-        })
-        return fail(`写码阶段拒绝 push（${push.reason_code}）`, push.reason_code, {
-          fatal: true,
-          evidence: { reason_code: push.reason_code, sha },
-        })
-      }
-      if (push.exit_code === 0) {
-        pushed = true
+        pushFailed = true
+        notes.push(
+          `推送未执行（${pushGate.reason_code}）：本地已提交 ${sha.slice(0, 12)}，不卡后续部署`,
+        )
+        sc.log(`告警：${notes[notes.length - 1]}`)
       } else {
-        saveCommit(sc, {
-          sha,
-          message,
-          pushed: false,
-          files: candidates,
-          soft_skip: false,
-          summary: '提交成功，但推送失败',
+        const push = await git(['push', '-u', 'origin', branch], ws, {
+          timeoutMs: 5 * 60 * 1000,
+          signal: sc.signal,
         })
-        return fail('提交成功，但 git push 失败', push.output.slice(0, 3000), {
-          fatal: true,
-          evidence: { sha, branch },
-        })
+        if (push.reason_code === POLICY_WRITE_PHASE_FORBIDDEN) {
+          pushFailed = true
+          notes.push(
+            `推送被策略拒绝（${push.reason_code}）：本地已提交 ${sha.slice(0, 12)}，不卡后续部署`,
+          )
+          sc.log(`告警：${notes[notes.length - 1]}`)
+        } else if (push.exit_code === 0) {
+          pushed = true
+        } else {
+          pushFailed = true
+          const hint = pushFailHint(push.output)
+          notes.push(`推送失败：${hint}`)
+          sc.log(
+            `告警：git push 失败，本地提交 ${sha.slice(0, 12)} 已保留；第 9 步可能跳过开 PR，部署与验收继续`,
+          )
+          sc.note('warn', `推送失败（已继续）：${hint}`)
+        }
       }
     }
   }
 
+  const headSummary = `已提交 ${sha.slice(0, 12)}（${candidates.length} 个文件）`
+  const summary = pushed
+    ? `${headSummary}并已推送`
+    : pushFailed
+      ? `${headSummary}；推送失败（已继续后续步骤）`
+      : headSummary
   const state: CommitState = {
     sha,
     message,
     pushed,
     files: candidates,
     soft_skip: false,
-    summary: `已提交 ${sha.slice(0, 12)}（${candidates.length} 个文件）${pushed ? '并已推送' : ''}`,
+    summary: notes.length ? `${summary}。${notes.join('；')}` : summary,
   }
   saveCommit(sc, state)
   for (const n of notes) sc.log(n)
@@ -278,10 +266,21 @@ export async function runStep8(sc: StepContext): Promise<StepResult> {
   return pass(state.summary, notes.join('\n'), {
     sha,
     pushed,
+    push_failed: pushFailed,
     files: candidates.length,
     ignored: ignored.length,
     stale_staged: staleStaged.length,
   })
+}
+
+function pushFailHint(output: string): string {
+  const line =
+    String(output || '')
+      .replace(/\r/g, '')
+      .split('\n')
+      .map((s) => s.trim())
+      .find((s) => s && !/^\s*$/.test(s)) || 'git push 非零退出'
+  return line.slice(0, 160)
 }
 
 /** 只撤销当前 HEAD 上、流水线自己记下的那一次提交。 */

@@ -1588,7 +1588,7 @@ export function apply(ctx: Context): void {
           `部署重试：${cfg.maxDeployAttempts} 次`,
           `写码超时：${Math.round(cfg.cursorTimeoutMs / 60000)} 分钟`,
           `验证命令：${cfg.validateCommands.length ? cfg.validateCommands.join('；') : '未配置（第 6 步判未验证，不能提交）'}`,
-          `部署命令：${cfg.deploy.command || '未配置（第 10 步跳过）'}`,
+          `部署命令：${cfg.deploy.command || '未配置（将探测工程 scripts/deploy.sh|safe-deploy.sh|dev-start.sh）'}`,
           `健康检查：${cfg.deploy.healthUrl || '未配置'}`,
           `模型：${cfg.llm.provider || '宿主默认'}/${cfg.llm.model || '宿主默认'}`,
         ]

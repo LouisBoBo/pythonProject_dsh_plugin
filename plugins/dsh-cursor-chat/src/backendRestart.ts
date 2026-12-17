@@ -1,14 +1,15 @@
 /**
  * 后端重启门禁：
  * - 本轮只要同步/删除了会影响运行中进程的后端代码（backend 下非测试 .py），就应重启
- * - 能解析 Vite 代理端口 + uvicorn 启动命令时：本机服务进程**实际执行**重启（可见 PowerShell 窗）
+ * - 能解析 Vite 代理端口 + uvicorn 启动命令时：本机服务进程**实际执行**重启（Windows 同步停旧 + Start-Process 拉新）
  * - 应用终端仅作镜像展示；不得只「签发」就宣称已重启
  * - 解析不到启动方式时，仍给文案提示（禁止无动作也无说明）
  * - 禁止：纯前端、测试/迁移、端口/命令未知时硬重启
  */
-import { spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import {
   detectProjectLayout,
   isBackendRuntimeRel,
@@ -21,6 +22,8 @@ export type BackendRestartOffer = {
   reason: string
   /** 后端工作目录（绝对路径） */
   cwd: string
+  /** 工程根目录（日志落 .dev-logs） */
+  workspace?: string
   /** 启动命令（单行，已含 host/port） */
   command: string
   port: number
@@ -123,6 +126,7 @@ export function readBackendPort(workspace: string, hintRels: string[] = []): num
   return null
 }
 
+// 不传 --reload：项目启动脚本禁用 WatchFiles（易卡死），每轮同步由本服务停旧拉新加载新代码。
 export function resolveUvicornStartCommand(
   backendRoot: string,
   port: number,
@@ -133,7 +137,7 @@ export function resolveUvicornStartCommand(
     if (!/\bFastAPI\b|\bAPIRouter\b|include_router/.test(body)) return null
     return {
       module: 'app.main:app',
-      command: `python -m uvicorn app.main:app --host 127.0.0.1 --port ${port} --reload`,
+      command: `python -m uvicorn app.main:app --host 127.0.0.1 --port ${port}`,
     }
   }
   if (existsSync(join(backendRoot, 'main.py'))) {
@@ -141,7 +145,7 @@ export function resolveUvicornStartCommand(
     if (!/\bFastAPI\b|\bAPIRouter\b|include_router/.test(body)) return null
     return {
       module: 'main:app',
-      command: `python -m uvicorn main:app --host 127.0.0.1 --port ${port} --reload`,
+      command: `python -m uvicorn main:app --host 127.0.0.1 --port ${port}`,
     }
   }
   return null
@@ -202,13 +206,133 @@ export function buildRestartShellLines(opts: {
 }
 
 /**
- * 门禁已过后由本机写码服务真正执行重启（可见终端窗，非「只签发」）。
- * Windows：新开 PowerShell -NoExit；Unix：detached shell。
+ * 解析单行启动命令（支持 `& 'python.exe' -m ...` / `"python.exe" ...` / `python ...`）。
+ * 只给本机重启拉进程用，不经过 shell 解释。
+ */
+export function parseRestartCommand(command: string): { bin: string; args: string[] } | null {
+  let text = String(command || '').trim()
+  if (!text) return null
+  if (text.startsWith('&')) text = text.slice(1).trim()
+  const tokens: string[] = []
+  let cur = ''
+  let quote: '"' | "'" | null = null
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i] || ''
+    if (quote) {
+      if (ch === quote) {
+        if (quote === "'" && text[i + 1] === "'") {
+          cur += "'"
+          i += 1
+          continue
+        }
+        quote = null
+        continue
+      }
+      if (quote === '"' && ch === '`' && i + 1 < text.length) {
+        cur += text[i + 1] || ''
+        i += 1
+        continue
+      }
+      cur += ch
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+    } else if (/\s/.test(ch)) {
+      if (cur) {
+        tokens.push(cur)
+        cur = ''
+      }
+    } else {
+      cur += ch
+    }
+  }
+  if (quote) return null
+  if (cur) tokens.push(cur)
+  if (!tokens.length) return null
+  return { bin: tokens[0]!, args: tokens.slice(1) }
+}
+
+/** Windows 下把 PATH 里的 python 解析成绝对路径：Start-Process 不保证按 PATH 找可执行文件。 */
+function resolveRestartBin(bin: string): string {
+  const raw = String(bin || '').trim()
+  if (!raw) return ''
+  if (/[\\/]/.test(raw)) return raw
+  if (process.platform !== 'win32') return raw
+  try {
+    const out = execFileSync('where.exe', [raw], {
+      encoding: 'utf8',
+      timeout: 4000,
+      windowsHide: true,
+    })
+    const lines = out
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => s && existsSync(s) && !/\\windowsapps\\/i.test(s))
+    const exe = lines.find((s) => /\.exe$/i.test(s))
+    return exe || lines[0] || raw
+  } catch {
+    return raw
+  }
+}
+
+function quoteStartArg(arg: string): string {
+  const raw = String(arg || '')
+  return shellQuoteWin(/\s/.test(raw) ? `"${raw}"` : raw)
+}
+
+/**
+ * Windows 重启脚本（同步执行）：先停占用端口的监听进程及同端口 uvicorn 监督进程，
+ * 等端口真正释放，再用 Start-Process 后台拉起新进程并回传 PID。
+ * detached PowerShell 在本机会立刻退出且不执行命令，禁止再用那条路径。
+ */
+export function buildWinRestartScript(opts: {
+  cwd: string
+  logDir: string
+  port: number
+  bin: string
+  args: string[]
+}): string {
+  const port = Number(opts.port)
+  const argList = (opts.args || []).map(quoteStartArg).join(',')
+  const outLog = join(opts.logDir, 'backend.log')
+  const errLog = join(opts.logDir, 'backend.err.log')
+  const pidFile = join(opts.logDir, 'backend.pid')
+  // 只杀本机回环监听，避免误杀同端口其它网卡上的无关进程（与 opsRestart 一致）
+  return [
+    `$ErrorActionPreference = 'Continue'`,
+    `$port = ${port}`,
+    `$listen = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -ErrorAction SilentlyContinue)`,
+    `$owning = @()`,
+    `foreach ($c in $listen) { $p = [int]$c.OwningProcess; if ($p -gt 4 -and $owning -notcontains $p) { $owning += $p } }`,
+    `foreach ($p in $owning) { & taskkill.exe /PID $p /T /F 2>$null | Out-Null }`,
+    `Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'python.exe' -or $_.Name -eq 'pythonw.exe') -and $_.ProcessId -ne $PID -and $_.CommandLine -and $_.CommandLine -match 'uvicorn' -and $_.CommandLine -match '--port[=\\s]+${port}(\\s|$)' } | ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>$null | Out-Null }`,
+    `$deadline = (Get-Date).AddSeconds(6)`,
+    `while ((Get-Date) -lt $deadline) {`,
+    `  if (@(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -ErrorAction SilentlyContinue).Count -eq 0) { break }`,
+    `  Start-Sleep -Milliseconds 250`,
+    `}`,
+    `if (@(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $port -State Listen -ErrorAction SilentlyContinue).Count -gt 0) { Write-Output 'STILL_LISTENING'; exit 1 }`,
+    `New-Item -ItemType Directory -Force -Path ${shellQuoteWin(opts.logDir)} | Out-Null`,
+    `$outLog = ${shellQuoteWin(outLog)}`,
+    `$errLog = ${shellQuoteWin(errLog)}`,
+    `Remove-Item -LiteralPath $outLog,$errLog -ErrorAction SilentlyContinue`,
+    `$proc = Start-Process -FilePath ${shellQuoteWin(opts.bin)} -ArgumentList ${argList} -WorkingDirectory ${shellQuoteWin(opts.cwd)} -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru -WindowStyle Hidden`,
+    `Set-Content -LiteralPath ${shellQuoteWin(pidFile)} -Value $proc.Id`,
+    `Write-Output ('PID=' + $proc.Id)`,
+  ].join('\n')
+}
+
+/**
+ * 门禁已过后由本机写码服务真正执行重启。
+ * Windows：同步停旧（taskkill 进程树 + 等端口释放）再用 Start-Process 后台拉新；
+ * Unix：detached shell。
  */
 export function executeBackendRestart(offer: {
   cwd: string
   command: string
   port: number
+  workspace?: string
   shell_lines?: string[]
   platform?: NodeJS.Platform
 }): { ok: true; detail: string } | { ok: false; detail: string } {
@@ -222,22 +346,78 @@ export function executeBackendRestart(offer: {
 
   try {
     if (platform === 'win32') {
-      const body = buildRestartPowerShellBody({ cwd, command: cmd, port })
-      if (!body) return { ok: false, detail: '无法生成 PowerShell 重启脚本' }
-      const child = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-Command', body],
-        {
-          cwd,
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: false,
-        },
-      )
-      child.unref()
-      return {
-        ok: true,
-        detail: `已新开 PowerShell 执行重启（端口 ${port}，pid=${child.pid ?? '?'}）`,
+      const parsed = parseRestartCommand(cmd)
+      if (!parsed) return { ok: false, detail: '无法解析后端启动命令' }
+      const bin = resolveRestartBin(parsed.bin)
+      const workspace =
+        String(offer.workspace || '').trim() ||
+        (/(?:^|[\\/])(?:backend|server)$/i.test(cwd) ? dirname(cwd) : cwd)
+      const script = buildWinRestartScript({
+        cwd,
+        logDir: join(workspace, '.dev-logs'),
+        port,
+        bin,
+        args: parsed.args,
+      })
+      const tempDir = mkdtempSync(join(tmpdir(), 'cc-be-restart-'))
+      const scriptPath = join(tempDir, 'restart.ps1')
+      const outPath = join(tempDir, 'out.txt')
+      const errPath = join(tempDir, 'err.txt')
+      try {
+        writeFileSync(scriptPath, script, 'utf8')
+        const outFd = openSync(outPath, 'w')
+        const errFd = openSync(errPath, 'w')
+        let run: ReturnType<typeof spawnSync>
+        try {
+          // stdout/stderr 落文件而非管道：新后端会继承句柄，管道会让父进程等到服务退出。
+          run = spawnSync(
+            'powershell.exe',
+            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+            { cwd, stdio: ['ignore', outFd, errFd], timeout: 45_000, windowsHide: true },
+          )
+        } finally {
+          try {
+            closeSync(outFd)
+          } catch {
+            /* ignore */
+          }
+          try {
+            closeSync(errFd)
+          } catch {
+            /* ignore */
+          }
+        }
+        const out = existsSync(outPath) ? readFileSync(outPath, 'utf8') : ''
+        const errText = existsSync(errPath) ? readFileSync(errPath, 'utf8') : ''
+        if (out.includes('STILL_LISTENING')) {
+          return { ok: false, detail: `停止旧后端失败：端口 ${port} 仍被占用，未启动新进程` }
+        }
+        if (run.error) {
+          const e = run.error as { code?: string; message?: string }
+          if (e?.code === 'ETIMEDOUT') {
+            return { ok: false, detail: `重启后端失败：重启脚本超时（端口 ${port}）` }
+          }
+          const text = String(errText || e?.message || e?.code || run.error).replace(/\s+/g, ' ').trim()
+          return { ok: false, detail: `重启后端失败：${text.slice(0, 240)}` }
+        }
+        if (run.status !== 0) {
+          const text = String(errText || out || `exit ${run.status}`).replace(/\s+/g, ' ').trim()
+          return { ok: false, detail: `重启后端失败：${text.slice(0, 240)}` }
+        }
+        const m = /PID=(\d+)/.exec(out)
+        if (!m) {
+          return {
+            ok: false,
+            detail: `重启脚本未返回新进程 PID：${out.replace(/\s+/g, ' ').trim().slice(0, 120) || '无输出'}`,
+          }
+        }
+        return { ok: true, detail: `已重启后端（端口 ${port}，pid=${m[1]}）` }
+      } finally {
+        try {
+          rmSync(tempDir, { recursive: true, force: true })
+        } catch {
+          /* 新进程可能仍持有临时句柄；留在系统临时目录即可 */
+        }
       }
     }
 
@@ -317,6 +497,7 @@ export function evaluateBackendRestartOffer(opts: {
     offered: true,
     reason: `本轮同步了后端代码（${hits.slice(0, 4).join('、')}${hits.length > 4 ? '…' : ''}），将由本机写码服务自动重启以加载新接口`,
     cwd: backendRoot,
+    workspace,
     command: start.command,
     port,
     probe_url: `http://127.0.0.1:${port}/docs`,

@@ -56,7 +56,11 @@ export function openAcceptance(epic: Epic, run: Run): AcceptanceDecision {
     run.current_step = '11'
     run.error = ''
     run.ended_at = ''
-    markStep(run, 'waiting_acceptance', `待验收 ${existing.ac_items.length} 项`)
+    markStep(
+      run,
+      'waiting_acceptance',
+      `第 1–10 步自动化已完成 · 待人工验收 ${existing.ac_items.length} 项`,
+    )
     return { ok: true, reason_code: '' }
   }
   const record: AcceptanceRecord = {
@@ -79,7 +83,11 @@ export function openAcceptance(epic: Epic, run: Run): AcceptanceDecision {
   run.current_step = '11'
   run.error = ''
   run.ended_at = ''
-  markStep(run, 'waiting_acceptance', `待验收 ${record.ac_items.length} 项`)
+  markStep(
+    run,
+    'waiting_acceptance',
+    `第 1–10 步自动化已完成 · 待人工验收 ${record.ac_items.length} 项`,
+  )
   return { ok: true, reason_code: '' }
 }
 
@@ -136,8 +144,10 @@ export async function runStep11(sc: StepContext): Promise<StepResult> {
   const items = sc.epic.artifacts.acceptance?.ac_items || []
   return {
     status: 'waiting_acceptance',
-    summary: `待验收 ${items.length} 项`,
-    detail: items.map((item) => `${item.id} ${item.text}`).join('\n'),
-    evidence: { count: items.length },
+    summary: `第 1–10 步自动化已完成 · 待人工验收 ${items.length} 项`,
+    detail:
+      '部署已结束；本步仅人工勾选验收成果，不代表自动化失败。\n' +
+      items.map((item) => `${item.id} ${item.text}`).join('\n'),
+    evidence: { count: items.length, automation_done: true },
   }
 }

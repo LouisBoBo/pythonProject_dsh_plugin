@@ -47,6 +47,13 @@ export interface PipelineHitlUi {
   ac_items: Array<{ id: string; text: string; checked: boolean }>
 }
 
+export interface PipelineRewindUi {
+  round: number
+  source: string
+  reason: string
+  must_fix: string[]
+}
+
 export interface PipelineUi {
   v: 1
   run_id: string
@@ -60,6 +67,8 @@ export interface PipelineUi {
   error: string
   fix_round: number
   max_fix_rounds: number
+  /** 打回写码时的说明；无打回则为 null */
+  rewind: PipelineRewindUi | null
   done_count: number
   total_count: number
   /** 整段流水线开始时间，客户端用来走表 */
@@ -125,10 +134,19 @@ function workKey(message: string): string {
   return oneLine(message, 400).replace(/已用\s+\d[\d:]*\s*·\s*/g, '')
 }
 
-function workForStep(events: RunEvent[], stepId: StepId): PipelineStepWorkUi[] {
+function workForStep(
+  events: RunEvent[],
+  stepId: StepId,
+  window?: { started_at?: string; ended_at?: string },
+): PipelineStepWorkUi[] {
+  const startMs = window?.started_at ? Date.parse(window.started_at) : NaN
+  const endMs = window?.ended_at ? Date.parse(window.ended_at) : NaN
   const kept: Array<{ key: string; item: PipelineStepWorkUi }> = []
   for (const event of events) {
     if (String(event.step_id || '') !== stepId) continue
+    const tsMs = Date.parse(String(event.ts || ''))
+    if (Number.isFinite(startMs) && Number.isFinite(tsMs) && tsMs < startMs - 2000) continue
+    if (Number.isFinite(endMs) && Number.isFinite(tsMs) && tsMs > endMs + 2000) continue
     const key = workKey(event.message || '')
     const item: PipelineStepWorkUi = {
       ts: String(event.ts || ''),
@@ -184,8 +202,8 @@ function hitlFor(run: Run, epic: Epic | null): PipelineHitlUi {
     const items = epic?.artifacts.acceptance?.ac_items || []
     return {
       kind: 'acceptance',
-      title: '验收勾选',
-      detail: '全部勾选后才能完成流水线',
+      title: '人工验收',
+      detail: '第 1–10 步自动化已完成；本步仅人工勾选成果，勾选后整单结案',
       gate_id: '',
       token: '',
       reason_code: '',
@@ -250,7 +268,8 @@ function thoughtFor(
   epic: Epic | null,
 ): string {
   const base = STEP_THOUGHT[id] || STEP_TITLES[id] || `执行第 ${id} 步`
-  if (status === 'pending') return base
+  // pending 也可能带打回说明 / 上轮痕迹，禁止一律只显示空模板。
+  if (status === 'pending') return summary || base
   if (summary) {
     if (status === 'running') return `${base.replace(/。$/, '')}：${summary}`
     if (status === 'pass' || status === 'skipped') return summary
@@ -263,6 +282,34 @@ function thoughtFor(
   }
   if (status === 'running' && run.current_step === id) return `${base.replace(/。$/, '')}（进行中）`
   return base
+}
+
+function latestStepOf(run: Run, id: string) {
+  for (let i = run.steps.length - 1; i >= 0; i -= 1) {
+    if (String(run.steps[i].step_id) === String(id)) return run.steps[i]
+  }
+  return undefined
+}
+
+function rewindFor(run: Run, epic: Epic | null): PipelineRewindUi | null {
+  const mandate = epic?.artifacts.implement_fix_mandate
+  const mustFix = Array.isArray(mandate?.must_fix)
+    ? mandate!.must_fix.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8)
+    : []
+  if (!mustFix.length && !(run.fix_round > 0)) return null
+  if (String(run.current_step) !== '5' && !mustFix.length) return null
+  const step5 = latestStepOf(run, '5')
+  const reason =
+    oneLine(String(step5?.summary || ''), 200) ||
+    (mandate?.source
+      ? `第 ${mandate.round || run.fix_round} 轮打回写码（来源第 ${mandate.source} 步）`
+      : `第 ${run.fix_round} 轮打回写码`)
+  return {
+    round: Number(mandate?.round || run.fix_round || 0),
+    source: String(mandate?.source || ''),
+    reason,
+    must_fix: mustFix,
+  }
 }
 
 function actionFor(id: StepId, epic: Epic | null): { action: string; action_kind: PipelineStepUi['action_kind'] } {
@@ -285,27 +332,51 @@ export function buildPipelineUi(
   live: PipelineLiveUi | null = null,
 ): PipelineUi {
   const events = run.events || []
-  const steps: PipelineStepUi[] = STEP_IDS.map((id) => {
-    const step = run.steps.find((item) => item.step_id === id)
-    const status = step?.status || 'pending'
-    const summary = oneLine(step?.summary || '', 180)
+  // 打回会追加同号步骤：按账本顺序原样展开，禁止只取每号第一条把历史冲掉。
+  const sourceSteps = run.steps.length
+    ? run.steps
+    : STEP_IDS.map((id) => ({
+        step_id: id,
+        title: STEP_TITLES[id],
+        status: 'pending' as const,
+        summary: '',
+        detail: '',
+        attempts: 0,
+        started_at: '',
+        ended_at: '',
+        evidence: {} as Record<string, unknown>,
+      }))
+  const steps: PipelineStepUi[] = sourceSteps.map((step) => {
+    const id = step.step_id as StepId
+    const status = step.status || 'pending'
+    const summary = oneLine(step.summary || '', 180)
     const act = actionFor(id, epic)
+    const round = Number(step.evidence?.fix_round || 0)
+    const titleBase = step.title || STEP_TITLES[id] || `第 ${id} 步`
     return {
       step_id: id,
-      title: step?.title || STEP_TITLES[id] || `第 ${id} 步`,
+      title: round > 0 ? `${titleBase} · 第 ${round} 轮` : titleBase,
       status,
       thought: thoughtFor(id, status, summary, run, epic),
       action: act.action,
       action_kind: act.action_kind,
-      work: workForStep(events, id),
+      work: workForStep(events, id, {
+        started_at: step.started_at || '',
+        ended_at: step.ended_at || '',
+      }),
       summary,
-      detail: oneLine(step?.detail || '', 240),
-      attempts: step?.attempts || 0,
-      started_at: step?.started_at || '',
-      ended_at: step?.ended_at || '',
+      detail: oneLine(step.detail || '', 240),
+      attempts: step.attempts || 0,
+      started_at: step.started_at || '',
+      ended_at: step.ended_at || '',
     }
   })
-  const doneCount = steps.filter((step) => step.status === 'pass' || step.status === 'skipped').length
+  const latestById = new Map<string, (typeof steps)[number]>()
+  for (const step of steps) latestById.set(String(step.step_id), step)
+  const doneCount = STEP_IDS.filter((id) => {
+    const step = latestById.get(id)
+    return step && (step.status === 'pass' || step.status === 'skipped')
+  }).length
   return {
     v: 1,
     run_id: run.id,
@@ -319,8 +390,9 @@ export function buildPipelineUi(
     error: oneLine(run.error || '', 200),
     fix_round: run.fix_round,
     max_fix_rounds: run.max_fix_rounds,
+    rewind: rewindFor(run, epic),
     done_count: doneCount,
-    total_count: steps.length,
+    total_count: STEP_IDS.length,
     started_at: String(run.started_at || ''),
     ended_at: String(run.ended_at || ''),
     updated_at: String(run.updated_at || ''),

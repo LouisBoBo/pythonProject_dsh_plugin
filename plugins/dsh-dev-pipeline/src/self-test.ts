@@ -35,8 +35,8 @@ import { appendCursorQuotaRow, buildCursorQuotaRow } from './quotaBridge.js'
 import { buildDownCommand, deployRollbackBlock } from './steps/step10.js'
 import { buildPipelineUi, extractRunIdFromText, formatElapsed } from './timeline.js'
 import { decideStartGate, type StartGateItem } from './startGate.js'
-import { rankProviderIds, resolveModel } from './llm.js'
-import { git, gitStatus, runCommand, runBinary } from './exec.js'
+import { parseJsonLoose, rankProviderIds, resetModelCacheForTest, resolveModel } from './llm.js'
+import { git, gitStatus, resolveGitBash, runCommand, runBinary } from './exec.js'
 import {
   authorize,
   pickEnv,
@@ -60,12 +60,15 @@ import {
   requestPause,
   reconcileConcurrentApproval,
   resumeBlockedReason,
+  resetForFixRound,
   rollbackToCheckpoint,
   shouldResumeAfterApproval,
 } from './runner.js'
 import { prepareImages } from './images.js'
 import { isAllowedValidationCommand, resolveValidationCommands, safeCommand } from './steps/step4.js'
-import { runStep6 } from './steps/step6.js'
+import { detectDeployConfig, healthUrlFromScript, readWorkbuddyDeploy, yamlScalar } from './deployDetect.js'
+import { isFullSuiteCommand, runStep6 } from './steps/step6.js'
+import { DEPLOY_NOT_CONFIGURED, normalizeBashScriptCrlf, runStep10 } from './steps/step10.js'
 import { runStep8 } from './steps/step8.js'
 import { REVIEW_MODEL_UNAVAILABLE, runStep7 } from './steps/step7.js'
 import { buildPrBody, prReviewRequested, runStep9 } from './steps/step9.js'
@@ -126,6 +129,7 @@ import {
   latestPending,
   liveWrittenPaths,
   parseCursorJob,
+  progressPhaseHint,
   probe,
   TERMINAL,
 } from './cursorChat.js'
@@ -423,6 +427,20 @@ async function testDeployEnvIsolation(): Promise<void> {
       inherited.exit_code === 0 && inherited.stdout.startsWith('LEAK|LEAK2|'),
       inherited.stdout || inherited.stderr,
     )
+    if (process.platform === 'win32' && resolveGitBash()) {
+      const bashOut = await runCommand('bash --version', {
+        cwd: root,
+        timeoutMs: 15_000,
+        envAllowlist: [],
+      })
+      check(
+        'Windows 下 bash 命令走 Git Bash 而非 WSL',
+        bashOut.exit_code === 0 &&
+          /cygwin|msys/i.test(bashOut.stdout) &&
+          !/linux-gnu/i.test(bashOut.stdout),
+        bashOut.stdout.split('\n')[0] || bashOut.stderr,
+      )
+    }
   } finally {
     if (prevKey === undefined) delete process.env.DEEPSEEK_API_KEY
     else process.env.DEEPSEEK_API_KEY = prevKey
@@ -971,6 +989,26 @@ function testProtocol(): void {
     '快照里的改动优先于过程工具',
     liveWrittenPaths({ ...editing, changed_files: ['src/a.ts'], deleted_files: [] }).changed[0] === 'src/a.ts' &&
       liveWrittenPaths({ id: 'job-live', status: 'running' }).changed.length === 0,
+  )
+  check(
+    '写码阶段提示优先 detail（验证心跳）',
+    progressPhaseHint({
+      id: 'job-phase',
+      status: 'running',
+      detail: '编译验证仍在跑：test · 已 45s · python -m pytest -x -q',
+      transcript: [{ id: 's1', kind: 'status', text: '旧状态' }],
+    }).includes('编译验证仍在跑'),
+  )
+  check(
+    '无 detail 时用 transcript 最新 status',
+    progressPhaseHint({
+      id: 'job-phase2',
+      status: 'running',
+      transcript: [
+        { id: 's1', kind: 'status', text: '质量门控：YELLOW' },
+        { id: 's2', kind: 'status', text: '验证超时，Cursor 续修一轮…' },
+      ],
+    }).includes('验证超时'),
   )
   check('空删除列表仍保留', Array.isArray(job.deleted_files) && job.deleted_files.length === 0)
 
@@ -2577,10 +2615,156 @@ function testCursorTerminal(): void {
 
 async function testEmptyValidationBlocksCommit(): Promise<void> {
   console.log('无验证命令不得直通提交')
+  check('全仓 pytest 算套件', isFullSuiteCommand('python -m pytest -x -q') === true)
+  check('定点 pytest 不算套件', isFullSuiteCommand('python -m pytest backend/tests/test_a.py -q') === false)
+  check(
+    '脚本内本机 health 可解析',
+    healthUrlFromScript('curl -sf "http://127.0.0.1:8009/api/health"') === 'http://127.0.0.1:8009/api/health',
+  )
+  check('脚本内外网 health 不采用', healthUrlFromScript('curl http://113.90.1.1:9000/api/health') === '')
+  check(
+    'yaml 标量可解析',
+    yamlScalar('health_url: "http://175.178.238.31:8090/"\n', 'health_url') === 'http://175.178.238.31:8090/',
+  )
+  {
+    const deployWs = mkdtempSync(join(tmpdir(), 'dev-pipeline-deploy-detect-'))
+    mkdirSync(join(deployWs, 'scripts'), { recursive: true })
+    writeFileSync(
+      join(deployWs, 'scripts', 'dev-start.sh'),
+      '#!/bin/bash\ncurl -sf "http://127.0.0.1:8009/api/health"\n',
+    )
+    const detected = detectDeployConfig(deployWs)
+    check(
+      '可从 dev-start.sh 探测部署命令',
+      Boolean(detected?.command === 'bash scripts/dev-start.sh' && detected.healthUrl === 'http://127.0.0.1:8009/api/health'),
+      `cmd=${detected?.command} health=${detected?.healthUrl}`,
+    )
+    mkdirSync(join(deployWs, '.workbuddy'), { recursive: true })
+    writeFileSync(
+      join(deployWs, '.workbuddy', 'deploy.yaml'),
+      'version: 1\nssh:\n  host: "175.178.238.31"\nhealth_url: "http://175.178.238.31:8090/"\nentry_url: "http://175.178.238.31:8090/"\n',
+    )
+    const wb = readWorkbuddyDeploy(deployWs)
+    check(
+      '可读 WorkBuddy 远端 health',
+      Boolean(wb?.healthUrl === 'http://175.178.238.31:8090/' && wb.host === '175.178.238.31'),
+      `wb=${JSON.stringify(wb)}`,
+    )
+    check(
+      '有远端约定时不用本机 dev-start 冒充上线',
+      detectDeployConfig(deployWs) === null,
+    )
+    writeFileSync(join(deployWs, 'scripts', 'deploy.sh'), '#!/bin/bash\necho deploy\n')
+    const remote = detectDeployConfig(deployWs)
+    check(
+      '有 deploy.sh 时采用远端 health',
+      Boolean(
+        remote?.command === 'bash scripts/deploy.sh' &&
+          remote.healthUrl === 'http://175.178.238.31:8090/',
+      ),
+      `cmd=${remote?.command} health=${remote?.healthUrl}`,
+    )
+    {
+      const crlfWs = mkdtempSync(join(tmpdir(), 'dev-pipeline-deploy-crlf-'))
+      mkdirSync(join(crlfWs, 'scripts'), { recursive: true })
+      const shPath = join(crlfWs, 'scripts', 'deploy.sh')
+      writeFileSync(shPath, '#!/usr/bin/env bash\r\nset -euo pipefail\r\necho ok\r\n')
+      const fixed = normalizeBashScriptCrlf(crlfWs, 'bash scripts/deploy.sh')
+      const after = readFileSync(shPath, 'utf8')
+      check(
+        '部署前 CRLF 脚本改为 LF',
+        fixed === 'scripts/deploy.sh' && !after.includes('\r') && /pipefail/.test(after),
+      )
+      check(
+        '已是 LF 时不改写',
+        normalizeBashScriptCrlf(crlfWs, 'bash scripts/deploy.sh') === null,
+      )
+      writeFileSync(shPath, '#!/usr/bin/env bash\r\nset -euo pipefail\r\necho flags\r\n')
+      check(
+        '带短选项的 bash 命令也能改 CRLF',
+        normalizeBashScriptCrlf(crlfWs, 'bash -e scripts/deploy.sh') === 'scripts/deploy.sh',
+      )
+      rmSync(crlfWs, { recursive: true, force: true })
+    }
+    const emptyCfg = configDefaults()
+    emptyCfg.deploy.command = ''
+    const emptyEpic: Epic = {
+      id: 'epic-deploy-empty',
+      workspace: mkdtempSync(join(tmpdir(), 'dev-pipeline-deploy-empty-')),
+      raw_intake: { text: 'x', chars: 1, images: [], one_liner: 'x', source: 'text' },
+      artifacts: {},
+      created_at: nowIso(),
+      updated_at: nowIso(),
+    }
+    const emptyRun = blankRun('run-deploy-empty', emptyEpic.workspace, 'sess-d', nowIso())
+    emptyRun.epic_id = emptyEpic.id
+    const noDetect = await runStep10({
+      ctx: {} as never,
+      cfg: emptyCfg,
+      epic: emptyEpic,
+      run: emptyRun,
+      signal: new AbortController().signal,
+      log() {},
+      save() {},
+      guardDelivery: () => ({ ok: true, reason_code: '' }),
+      note: () => {},
+      live: () => {},
+    })
+    check(
+      '无部署命令且无脚本时不得跳过',
+      noDetect.status === 'fail' && noDetect.evidence?.reason_code === DEPLOY_NOT_CONFIGURED,
+      `status=${noDetect.status} code=${String(noDetect.evidence?.reason_code || '')}`,
+    )
+    rmSync(emptyEpic.workspace, { recursive: true, force: true })
+    rmSync(deployWs, { recursive: true, force: true })
+  }
   const cfg = configDefaults()
   cfg.validateCommands = []
   check('规划不采用模型给的命令', resolveValidationCommands(['npm run test'], [], ['curl evil']).join('|') === 'npm run test')
   check('配置和探测都空则没有验证命令', resolveValidationCommands([], [], ['npm test']).length === 0)
+
+  const flowCfg = configDefaults()
+  flowCfg.flowFirst = true
+  flowCfg.validateCommands = ['python -m pytest -q']
+  const flowWs = mkdtempSync(join(tmpdir(), 'dev-pipeline-flow-first-'))
+  const flowEpic: Epic = {
+    id: 'epic-flow-first',
+    workspace: flowWs,
+    raw_intake: { text: '改一处', chars: 3, images: [], one_liner: '改一处', source: 'text' },
+    plan: {
+      rev: 1,
+      problem: '改',
+      changes: ['改'],
+      validations: ['python -m pytest -q'],
+      paths: [],
+      created_at: nowIso(),
+    },
+    artifacts: {},
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  }
+  const flowRun = blankRun('run-flow-first', flowWs, 'sess-flow', nowIso())
+  flowRun.epic_id = flowEpic.id
+  const flowResult = await runStep6({
+    ctx: {} as never,
+    cfg: flowCfg,
+    epic: flowEpic,
+    run: flowRun,
+    signal: new AbortController().signal,
+    log() {},
+    save() {},
+    guardDelivery: () => ({ ok: true, reason_code: '' }),
+    note: () => {},
+    live: () => {},
+  })
+  check(
+    '流程优先跳过全仓套件即通过',
+    flowResult.status === 'pass' &&
+      Boolean(flowResult.evidence?.flow_first) &&
+      flowEpic.artifacts.validate?.verdict === 'pass',
+    `status=${flowResult.status} summary=${flowResult.summary}`,
+  )
+  rmSync(flowWs, { recursive: true, force: true })
 
   const created = nowIso()
   const emptyWs = mkdtempSync(join(tmpdir(), 'dev-pipeline-no-validate-'))
@@ -2727,6 +2911,34 @@ async function testEmptyValidationBlocksCommit(): Promise<void> {
 async function testGatewayFallback(): Promise<void> {
   const ranked = rankProviderIds(['deepseek-account', 'zr-gateway', 'other'])
   check('网关排在空账号提供方前面', ranked[0] === 'zr-gateway' && ranked[1] === 'deepseek-account')
+
+  let missingError = ''
+  resetModelCacheForTest()
+  try {
+    await resolveModel({ get: () => undefined } as never, configDefaults())
+  } catch (err) {
+    missingError = err instanceof Error ? err.message : String(err)
+  }
+  check('llm 服务缺失时给出明确提示', missingError.includes('宿主 llm 服务不可用'))
+
+  resetModelCacheForTest()
+  const gatewayService = {
+    listProviders: () => [{ id: 'zr-gateway', name: 'Gateway' }],
+    listModels: async () => [{ id: 'glm-4.6' }],
+    stream: async function* () {},
+  }
+  const viaGet = await resolveModel(
+    {
+      get: (name: string) => (name === 'llm' ? gatewayService : undefined),
+    } as never,
+    configDefaults(),
+  )
+  check(
+    '未 inject llm 时用 ctx.get 取网关服务',
+    viaGet.provider === 'zr-gateway' && viaGet.model === 'glm-4.6',
+  )
+
+  resetModelCacheForTest()
   const picked = await resolveModel(
     {
       llm: {
@@ -2746,6 +2958,15 @@ async function testGatewayFallback(): Promise<void> {
     'deepseek-account 无模型时改用 zr-gateway',
     picked.provider === 'zr-gateway' && picked.model === 'glm-4.6',
   )
+
+  const trailingText = parseJsonLoose<{ verdict: string }>(
+    '{"verdict":"pass","blockers":[],"warnings":[],"summary":"复核通过"}\n以上为复核结论，无其它 {}。',
+  )
+  check('尾随说明文本仍能解析 JSON', trailingText.verdict === 'pass')
+  const twoObjects = parseJsonLoose<{ verdict: string; summary?: string }>(
+    '{"verdict":"pass","summary":"含 } 字符的说明"}\n{"verdict":"fail"}',
+  )
+  check('字符串内的括号与后续 JSON 不干扰解析', twoObjects.summary === '含 } 字符的说明')
 }
 
 async function testHighRiskRewind(): Promise<void> {
@@ -2836,9 +3057,11 @@ async function testHighRiskRewind(): Promise<void> {
       skills: { register: () => () => {} },
       tools: { register: () => () => {} },
     }
+    const strictCfg = configDefaults()
+    strictCfg.flowFirst = false
     const step = {
       ctx: ctx as never,
-      cfg: configDefaults(),
+      cfg: strictCfg,
       epic,
       run,
       signal: new AbortController().signal,
@@ -2863,6 +3086,17 @@ async function testHighRiskRewind(): Promise<void> {
         String(blocked.detail || '').includes('schemas.py:40') &&
         String(blocked.detail || '').includes('改法：去掉默认账号填充'),
       `status=${blocked.status} detail=${String(blocked.detail || '').slice(0, 180)}`,
+    )
+    const softCfg = configDefaults()
+    softCfg.flowFirst = true
+    const softStep = { ...step, cfg: softCfg }
+    const softPass = await runStep7(softStep as never)
+    check(
+      '流程优先时高危降为提醒放行',
+      softPass.status === 'pass' &&
+        (String(softPass.summary || '').includes('提醒') || String(softPass.summary || '').includes('流程优先')) &&
+        softPass.evidence?.reason_code !== REVIEW_HIGH_RISK,
+      `status=${softPass.status} summary=${softPass.summary}`,
     )
     setBatchReviewRunnerForTest(async () => ({
       unavailable: false,
@@ -2916,7 +3150,38 @@ async function testHighRiskRewind(): Promise<void> {
     const run = blankRun('run-high-loop', loopRoot, 'sess-high', created)
     run.epic_id = epic.id
     run.status = 'running'
+    const step5 = run.steps.find((s) => s.step_id === '5')
+    const step6 = run.steps.find((s) => s.step_id === '6')
+    const step7 = run.steps.find((s) => s.step_id === '7')
+    if (step5) {
+      step5.status = 'pass'
+      step5.summary = '写码已完成'
+      step5.attempts = 1
+      step5.started_at = created
+      step5.ended_at = created
+    }
+    if (step6) {
+      step6.status = 'pass'
+      step6.summary = '机器验证通过'
+      step6.attempts = 1
+      step6.started_at = created
+      step6.ended_at = created
+    }
+    if (step7) {
+      step7.status = 'fail'
+      step7.summary = '审码有高危'
+      step7.attempts = 1
+      step7.started_at = created
+      step7.ended_at = created
+    }
+    const beforeCount = run.steps.length
     const first = applyHighRiskRewind(cfg, epic, run, '7', signal)
+    const steps5 = run.steps.filter((s) => s.step_id === '5')
+    const steps6 = run.steps.filter((s) => s.step_id === '6')
+    const steps7 = run.steps.filter((s) => s.step_id === '7')
+    const after5 = steps5[steps5.length - 1]
+    const after6 = steps6[steps6.length - 1]
+    const after7 = steps7[steps7.length - 1]
     check(
       '第 1 轮高危回到写码',
       first === 'rewind' &&
@@ -2927,6 +3192,39 @@ async function testHighRiskRewind(): Promise<void> {
           (line) => line.includes('默认账号') && line.includes('改法：去掉默认账号填充'),
         ) === true,
     )
+    check(
+      '打回须追加新节点而不是改写旧节点',
+      run.steps.length > beforeCount &&
+        steps5.length >= 2 &&
+        steps6.length >= 2 &&
+        steps7.length >= 2 &&
+        steps5[0].status === 'pass' &&
+        steps5[0].summary === '写码已完成' &&
+        steps6[0].status === 'pass' &&
+        steps6[0].summary === '机器验证通过' &&
+        steps7[0].status === 'fail' &&
+        steps7[0].summary === '审码有高危',
+    )
+    check(
+      '打回后新第 5 步须写明原因',
+      Boolean(after5?.summary && /打回写码/.test(after5.summary) && /第 7 步/.test(after5.summary)),
+    )
+    check(
+      '打回后新第 6/7 步为待执行且旧节点不变',
+      Boolean(
+        after6?.status === 'pending' &&
+          /第 1 轮待执行/.test(after6.summary) &&
+          after7?.status === 'pending' &&
+          /第 1 轮待执行/.test(after7.summary),
+      ),
+    )
+    const ui = buildPipelineUi(run, epic)
+    check('打回 UI 须带 rewind 说明', Boolean(ui.rewind && ui.rewind.must_fix.length >= 1))
+    check(
+      '打回 UI 含旧第 5 步与新第 5 步',
+      ui.steps.filter((s) => s.step_id === '5').length >= 2 &&
+        Boolean(ui.steps.filter((s) => s.step_id === '5').pop()?.thought.includes('打回')),
+    )
     check('第 2 轮高危回到写码', applyHighRiskRewind(cfg, epic, run, '7', signal) === 'rewind' && run.fix_round === 2)
     check('第 3 轮高危回到写码', applyHighRiskRewind(cfg, epic, run, '7', signal) === 'rewind' && run.fix_round === 3)
     const stopped = applyHighRiskRewind(cfg, epic, run, '7', signal)
@@ -2936,6 +3234,112 @@ async function testHighRiskRewind(): Promise<void> {
     )
   } finally {
     rmSync(loopRoot, { recursive: true, force: true })
+  }
+}
+
+async function testWriteCodeFailStaysOnStep5(): Promise<void> {
+  console.log('写码失败只续第 5 步，不预挂下个节点')
+  const root = mkdtempSync(join(tmpdir(), 'dev-pipeline-write-fail-'))
+  try {
+    const cfg = makeCfg(root)
+    const created = nowIso()
+    const epic: Epic = {
+      id: 'epic-write-fail',
+      workspace: root,
+      raw_intake: { text: '改接口', chars: 3, images: [], one_liner: '改接口', source: 'text' },
+      artifacts: {},
+      created_at: created,
+      updated_at: created,
+    }
+    const run = blankRun('run-write-fail', root, 'sess-write', created)
+    run.status = 'running'
+    run.current_step = '5'
+    run.fix_round = 0
+    const step5 = run.steps.find((s) => s.step_id === '5')
+    if (step5) {
+      step5.status = 'fail'
+      step5.summary = '写码失败: failed'
+      step5.detail = '验收未过: 交付审计未通过'
+      step5.attempts = 1
+      step5.started_at = created
+      step5.ended_at = created
+    }
+    const beforeCount = run.steps.length
+    const before6 = run.steps.find((s) => s.step_id === '6')
+    const before7 = run.steps.find((s) => s.step_id === '7')
+    const summary6 = before6?.summary || ''
+    const summary7 = before7?.summary || ''
+    resetForFixRound(cfg, epic, run, '5', {
+      status: 'fail',
+      summary: '写码失败: failed',
+      detail: '验收未过: 交付审计未通过 (禁止假完成)',
+      evidence: { blockers: ['GET /api/reports/employee-work-hours → 404'] },
+    })
+    const steps5 = run.steps.filter((s) => s.step_id === '5')
+    const after5 = steps5[steps5.length - 1]
+    const after6 = run.steps.find((s) => s.step_id === '6')
+    const after7 = run.steps.find((s) => s.step_id === '7')
+    check(
+      '写码失败后仍停在第 5 步并续跑',
+      run.current_step === '5' &&
+        run.status === 'running' &&
+        run.fix_round === 1 &&
+        Boolean(after5?.status === 'pending' && /打回写码/.test(after5.summary || '')),
+    )
+    check(
+      '写码失败就地续跑同一节点，不另挂新第 5 步',
+      steps5.length === 1 &&
+        run.steps.length === beforeCount &&
+        after5?.attempts === 1 &&
+        after5?.evidence?.rewind_inplace === true,
+    )
+    check(
+      '写码失败不得把第 6/7 步改成打回来源',
+      after6?.summary === summary6 &&
+        after7?.summary === summary7 &&
+        !/打回来自第 5 步/.test(after6?.summary || '') &&
+        !/打回来自第 5 步/.test(after7?.summary || ''),
+    )
+    check(
+      '写码失败不得追加第 6/7 待执行节点',
+      run.steps.filter((s) => s.step_id === '6').length === 1 &&
+        run.steps.filter((s) => s.step_id === '7').length === 1,
+    )
+
+    const step6Fail = blankRun('run-val-fail', root, 'sess-write', created)
+    step6Fail.status = 'running'
+    step6Fail.current_step = '6' as Run['current_step']
+    const s5 = step6Fail.steps.find((s) => s.step_id === '5')
+    const s6 = step6Fail.steps.find((s) => s.step_id === '6')
+    if (s5) {
+      s5.status = 'pass'
+      s5.summary = '写码已完成'
+      s5.attempts = 1
+      s5.started_at = created
+      s5.ended_at = created
+    }
+    if (s6) {
+      s6.status = 'fail'
+      s6.summary = '机器验证失败'
+      s6.attempts = 1
+      s6.started_at = created
+      s6.ended_at = created
+    }
+    resetForFixRound(cfg, epic, step6Fail, '6', {
+      status: 'fail',
+      summary: '机器验证失败',
+      detail: '用例未过',
+      evidence: { blockers: ['assert failed'] },
+    })
+    check(
+      '验证失败才预挂第 6/7 待重跑',
+      String(step6Fail.current_step) === '5' &&
+        step6Fail.steps.filter((s) => s.step_id === '5').length >= 2 &&
+        step6Fail.steps.filter((s) => s.step_id === '6').length >= 2 &&
+        step6Fail.steps.filter((s) => s.step_id === '7').some((s) => s.status === 'pending'),
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 }
 
@@ -3022,14 +3426,16 @@ async function testReviewModelUnavailable(): Promise<void> {
     })
     const verdict = String(epic.artifacts.review?.verdict || '')
     check(
-      '模型不可用时跳过并继续，不判通过',
-      result.status === 'skipped' &&
-        result.evidence?.reason_code === REVIEW_MODEL_UNAVAILABLE &&
-        verdict === 'skipped' &&
-        !String(epic.artifacts.review?.summary || '').includes('静态检查通过'),
+      '模型不可用时降级为静态审码并放行',
+      result.status === 'pass' &&
+        verdict === 'pass' &&
+        String(epic.artifacts.review?.summary || '').includes('降级') &&
+        Array.isArray(epic.artifacts.review?.warnings) &&
+        (epic.artifacts.review?.warnings || []).some((w) => String(w).includes('模型复核不可用')),
+      `status=${result.status} verdict=${verdict} summary=${epic.artifacts.review?.summary}`,
     )
     const stopped = holdIfReviewUnavailable(run, result)
-    check('跳过复核不转人工', stopped === false && run.status === 'running')
+    check('降级放行不转人工', stopped === false && run.status === 'running')
     const held = holdIfReviewUnavailable(run, {
       status: 'fail',
       summary: '模型复核不可用，转人工',
@@ -3356,6 +3762,106 @@ async function testQuietCommitKeepsRecord(): Promise<void> {
       '没有新差异时保留已推送的提交',
       result.status === 'skipped' && epic.artifacts.commit?.sha === sha && epic.artifacts.commit.pushed === true,
       `${result.status} ${epic.artifacts.commit?.sha || ''} pushed=${String(epic.artifacts.commit?.pushed)}`,
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+async function testPushFailContinues(): Promise<void> {
+  console.log('推送失败不卡流程')
+  const root = mkdtempSync(join(tmpdir(), 'dev-pipeline-push-fail-'))
+  try {
+    const init = await runBinary('git', ['init', '-q'], { cwd: root })
+    if (init.exit_code !== 0) {
+      check('git 可用', false, init.stderr.slice(0, 200))
+      return
+    }
+    await git(['config', 'user.email', 'test@example.com'], root)
+    await git(['config', 'user.name', 'test'], root)
+    writeFileSync(join(root, 'a.txt'), 'one\n')
+    await git(['add', 'a.txt'], root)
+    await git(['commit', '-q', '-m', 'init'], root)
+    await git(['checkout', '-q', '-b', 'feature'], root)
+    await git(['remote', 'add', 'origin', 'https://127.0.0.1:9/no-such-repo.git'], root)
+    writeFileSync(join(root, 'a.txt'), 'two\n')
+    const created = nowIso()
+    const cfg = configDefaults()
+    cfg.push = true
+    cfg.validateCommands = ['git diff --check']
+    const epic: Epic = {
+      id: 'epic-push-fail',
+      workspace: root,
+      raw_intake: { text: '改一处', chars: 3, images: [], one_liner: '改一处', source: 'text' },
+      artifacts: {
+        scope_baseline: { git: false, paths: {}, created_at: created },
+        implement: {
+          job_id: 'job-push-fail',
+          status: 'succeeded',
+          detail: '',
+          changed_files: ['a.txt'],
+          deleted_files: [],
+          gate: { class: 'ok', reason: 'applied', summary: '落盘' },
+          started_at: created,
+          ended_at: created,
+        },
+        validate: { commands: [{ command: 'git diff --check', exit_code: 0, timed_out: false, output: '' }], verdict: 'pass', summary: '通过' },
+      },
+      created_at: created,
+      updated_at: created,
+    }
+    const run = blankRun('run-push-fail', root, 'sess-push', created)
+    run.current_step = '8'
+    run.status = 'running'
+    const result = await runStep8({
+      ctx: {} as never,
+      cfg,
+      epic,
+      run,
+      signal: new AbortController().signal,
+      log() {},
+      save() {},
+      guardDelivery: () => ({ ok: true, reason_code: '' }),
+      note() {},
+      live() {},
+    })
+    check(
+      '推送失败仍判通过并保留本地提交',
+      result.status === 'pass' &&
+        result.fatal !== true &&
+        result.evidence?.push_failed === true &&
+        result.evidence?.pushed === false &&
+        Boolean(epic.artifacts.commit?.sha) &&
+        epic.artifacts.commit?.pushed === false &&
+        /推送失败/.test(result.summary) &&
+        /已继续/.test(result.summary),
+      `${result.status} ${result.summary} sha=${epic.artifacts.commit?.sha || ''}`,
+    )
+
+    const acceptRun = blankRun('run-accept-copy', root, 'sess-push', created)
+    acceptRun.status = 'running'
+    const step10 = acceptRun.steps.find((s) => s.step_id === '10')
+    if (step10) step10.status = 'pass'
+    for (const id of ['5', '6', '7', '8'] as const) {
+      const step = acceptRun.steps.find((s) => s.step_id === id)
+      if (step) step.status = 'pass'
+    }
+    acceptRun.checkpoints = { '5': 'c5', '6': 'c6', '7': 'c7', '8': 'c8' }
+    const acceptEpic: Epic = {
+      ...epic,
+      id: 'epic-accept-copy',
+      prd: { ...samplePrd(), done: ['验收一项'] },
+      artifacts: { ...epic.artifacts },
+    }
+    const opened = openAcceptance(acceptEpic, acceptRun)
+    const ui = buildPipelineUi(acceptRun, acceptEpic)
+    check(
+      '第 11 步文案标明自动化已完成仅人工验收',
+      opened.ok &&
+        /自动化已完成/.test(acceptRun.steps.find((s) => s.step_id === '11')?.summary || '') &&
+        ui.hitl?.kind === 'acceptance' &&
+        /自动化已完成/.test(ui.hitl.detail || ''),
+      `summary=${acceptRun.steps.find((s) => s.step_id === '11')?.summary || ''} hitl=${ui.hitl?.detail || ''}`,
     )
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -3718,9 +4224,11 @@ async function testIntegrationMocks(): Promise<void> {
             commit: epic.artifacts.commit,
           },
         }
+        const strictPrCfg = configDefaults()
+        strictPrCfg.flowFirst = false
         const warned = await runStep9({
           ctx: {} as never,
-          cfg: configDefaults(),
+          cfg: strictPrCfg,
           epic: warnedEpic,
           run,
           signal: new AbortController().signal,
@@ -3889,10 +4397,12 @@ async function main(): Promise<void> {
   await testEmptyValidationBlocksCommit()
   await testGatewayFallback()
   await testHighRiskRewind()
+  await testWriteCodeFailStaysOnStep5()
   await testReviewModelUnavailable()
   await testPrGateBeforeCreate()
   await testPrReviewLoop()
   await testQuietCommitKeepsRecord()
+  await testPushFailContinues()
   await testIntegrationMocks()
   testGates()
   testApproval()

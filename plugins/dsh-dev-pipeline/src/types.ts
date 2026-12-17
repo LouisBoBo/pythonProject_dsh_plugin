@@ -102,6 +102,11 @@ export interface PipelineConfig {
   prProvider: 'auto' | 'skip'
   stepPaceMs: number
   cursorTimeoutMs: number
+  /**
+   * 流程优先（跑通期默认开）：跳过全仓慢测、审码高危暂降为提醒不打断。
+   * 关掉后恢复严格 PASS/FAIL 与高危打回。
+   */
+  flowFirst: boolean
   validateCommands: string[]
   deploy: {
     command: string

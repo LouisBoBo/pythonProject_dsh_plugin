@@ -110,6 +110,11 @@ interface ResolvedModel {
 
 let cachedModel: ResolvedModel | null = null
 
+/** 仅自检用：清掉模型缓存，避免用例间互相影响。 */
+export function resetModelCacheForTest(): void {
+  cachedModel = null
+}
+
 /** zr-gateway 优先。账号型提供方排后面，空列表时跳过。 */
 export function gatewayRank(providerId: string): number {
   const id = String(providerId || '').trim().toLowerCase()
@@ -122,6 +127,15 @@ export function rankProviderIds(ids: string[]): string[] {
   return [...ids].sort((a, b) => gatewayRank(b) - gatewayRank(a) || a.localeCompare(b))
 }
 
+/** 插件 inject 只有 tools；llm 须用 ctx.get('llm') 按需取，直接读 ctx.llm 会被 Cordis 拒绝。 */
+function resolveLlm(ctx: PipelineCtx): PipelineCtx['llm'] | undefined {
+  const host = ctx as PipelineCtx & { get?: (name: string) => unknown }
+  if (typeof host.get === 'function') {
+    return host.get('llm') as PipelineCtx['llm'] | undefined
+  }
+  return host.llm
+}
+
 export async function resolveModel(
   ctx: PipelineCtx,
   cfg: PipelineConfig,
@@ -131,7 +145,11 @@ export async function resolveModel(
   }
   if (cachedModel && !cfg.llm.provider && !cfg.llm.model) return cachedModel
 
-  const providers = ctx.llm.listProviders()
+  const llm = resolveLlm(ctx)
+  if (!llm || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') {
+    throw new Error('宿主 llm 服务不可用；请到 WorkBuddy 系统配置确认网关模型')
+  }
+  const providers = llm.listProviders()
   const ordered = rankProviderIds(
     providers.map((item) => String(item.id || '').trim()).filter(Boolean),
   )
@@ -140,7 +158,7 @@ export async function resolveModel(
   }
   const skipped: string[] = []
   for (const provider of ordered) {
-    const models = await ctx.llm.listModels(provider)
+    const models = await llm.listModels(provider)
     const model = models.map((item) => String(item.id || '').trim()).find(Boolean) || ''
     if (model) {
       cachedModel = { provider, model }
@@ -207,7 +225,11 @@ async function completeViaGateway(
     opts.onProgress({ phase: 'narration', narration: visibleNarration(text) })
   }
 
-  const stream = ctx.llm.stream({
+  const llm = resolveLlm(ctx)
+  if (!llm || typeof llm.stream !== 'function') {
+    throw new Error('宿主 llm 服务不可用；请到 WorkBuddy 系统配置确认网关模型')
+  }
+  const stream = llm.stream({
     provider,
     model,
     system: opts.system,
@@ -250,18 +272,57 @@ export async function completeText(
   return completeViaGateway(ctx, cfg, opts)
 }
 
+/** 取从首个 `{`/`[` 起括号配平的那一段，忽略 JSON 之后的说明或多余大括号。 */
+function firstJsonValue(raw: string): string {
+  const brace = raw.indexOf('{')
+  const bracket = raw.indexOf('[')
+  let start = -1
+  if (brace >= 0 && bracket >= 0) start = Math.min(brace, bracket)
+  else start = brace >= 0 ? brace : bracket
+  if (start < 0) return raw
+
+  const stack: string[] = []
+  let inString = false
+  let escaped = false
+  for (let i = start; i < raw.length; i += 1) {
+    const ch = raw[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') {
+      inString = true
+    } else if (ch === '{') {
+      stack.push('}')
+    } else if (ch === '[') {
+      stack.push(']')
+    } else if (ch === '}' || ch === ']') {
+      if (stack[stack.length - 1] !== ch) break
+      stack.pop()
+      if (!stack.length) return raw.slice(start, i + 1)
+    }
+  }
+  return raw
+}
+
 export function parseJsonLoose<T>(text: string): T {
   let raw = String(text || '').trim()
   const fence = raw.match(/```(?:json)?\s*([\s\S]*?)```/i)
   if (fence) raw = fence[1].trim()
-  const start = raw.indexOf('{')
-  const end = raw.lastIndexOf('}')
-  if (start >= 0 && end > start) raw = raw.slice(start, end + 1)
-  try {
-    return JSON.parse(raw) as T
-  } catch (err) {
-    throw new Error(`模型未返回合法 JSON：${String(err)}；片段：${raw.slice(0, 300)}`)
+  const slices = [raw]
+  const extracted = firstJsonValue(raw)
+  if (extracted !== raw) slices.push(extracted)
+  let lastError = ''
+  for (const slice of slices) {
+    try {
+      return JSON.parse(slice) as T
+    } catch (err) {
+      lastError = String(err)
+    }
   }
+  throw new Error(`模型未返回合法 JSON：${lastError}；片段：${raw.slice(0, 300)}`)
 }
 
 export async function completeJson<T>(

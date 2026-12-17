@@ -105,6 +105,8 @@ export function configDefaults(): PipelineConfig {
     prProvider: 'auto',
     stepPaceMs: 300,
     cursorTimeoutMs: 30 * 60 * 1000,
+    // 跑通期默认开：机器验证跳过全仓套件，审码高危不打断流程。
+    flowFirst: true,
     // 空列表不是“验证通过”。第 6 步会判未验证并挡住提交。
     validateCommands: [],
     deploy: {
@@ -347,6 +349,7 @@ function mergeInto(target: PipelineConfig, raw: unknown, source: string, tighten
   if (raw.cursorTimeoutMs !== undefined) {
     target.cursorTimeoutMs = asPosInt(raw.cursorTimeoutMs, target.cursorTimeoutMs)
   }
+  if (raw.flowFirst !== undefined) target.flowFirst = asBool(raw.flowFirst, target.flowFirst)
   if (Array.isArray(raw.validateCommands)) {
     target.validateCommands = raw.validateCommands
       .map((x) => safeCommand(String(x || '')))
@@ -478,6 +481,7 @@ export function loadConfig(workspace = ''): PipelineConfig {
   cfg.maxDeployAttempts = envInt('DEV_PIPELINE_MAX_DEPLOY_ATTEMPTS', cfg.maxDeployAttempts)
   cfg.autoRun = envBool('DEV_PIPELINE_AUTO_RUN', cfg.autoRun)
   cfg.push = envBool('DEV_PIPELINE_PUSH', cfg.push)
+  cfg.flowFirst = envBool('DEV_PIPELINE_FLOW_FIRST', cfg.flowFirst)
 
   if (cfg.cursorChatBase.endsWith(':18788')) {
     cfg.cursorChatBase = 'http://127.0.0.1:18791'

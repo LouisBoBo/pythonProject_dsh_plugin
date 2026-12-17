@@ -65,6 +65,7 @@ import {
   diagnoseEmptyCodeRun,
   formatEmptyRunDetail,
 } from './emptyRun.js'
+import { formatUnknownError } from './formatError.js'
 import {
   collectBackendPageSizeCaps,
   collectFrontendPageSizeHits,
@@ -167,9 +168,11 @@ import { BOOT_ATTEMPTS, ensureLocalModelCatalog, isTransientBootError, sdkStream
 import {
   assertBackendRestartReady,
   buildRestartPowerShellBody,
+  buildWinRestartScript,
   evaluateBackendRestartOffer,
   executeBackendRestart,
   listBackendRestartHits,
+  parseRestartCommand,
   settleBackendRestartAfterSync,
 } from './backendRestart.js'
 import { assessBackend, buildServicePrompt, collectRoutePaths, extractRoutePaths, openApiBodyWithRoutes, shouldKeepRunningBackend } from './serviceEnsure.js'
@@ -186,6 +189,13 @@ import { cardFileNames, pickConclusionForCard } from './conclusionAnchor.js'
 import { compactParentHandoff } from './sessionMemory.js'
 import { startServer, stopServer, getListenAddr } from './server.js'
 import { checkCompat, satisfiesRange } from './compat.js'
+import {
+  buildVerifyHints,
+  decideLightVerify,
+  isDeleteHeavyDiff,
+  isVerifyTimeout,
+  type VerifyResult,
+} from './verify.js'
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg)
@@ -258,6 +268,80 @@ async function main() {
       : resolve(tilde)
     assert(expanded === resolve(homedir(), 'Desktop/fake-ws-for-cc-test'), '~/ 展开失败')
     console.log('ok: tilde expand contract')
+  }
+
+  // 编译验证超时判定与续修提示：禁止二次全量慢测卡死
+  {
+    const timedOut: VerifyResult = {
+      ok: false,
+      commands: [
+        {
+          cmd: 'python -m pytest -x -q',
+          ok: false,
+          exit: 124,
+          output: '[timeout 120000ms — 已 SIGKILL]',
+          durationMs: 120_000,
+        },
+      ],
+      totalMs: 120_000,
+      firstFailureSummary: '[verify 失败] kind=test cmd=python -m pytest -x -q\nexit=124',
+      parsedErrors: [],
+      failureKind: 'test',
+    }
+    assert(isVerifyTimeout(timedOut), 'exit=124 须判定为验证超时')
+    const hint = buildVerifyHints(timedOut)
+    assert(hint.includes('超时'), '超时续修提示须点名超时')
+    assert(/禁止.*全/.test(hint) || hint.includes('全仓'), '超时续修提示须禁止再跑全量慢测')
+    const assertFail: VerifyResult = {
+      ok: false,
+      commands: [
+        {
+          cmd: 'python -m pytest -x -q',
+          ok: false,
+          exit: 1,
+          output: 'FAILED tests/test_a.py::t1',
+          durationMs: 3_000,
+        },
+      ],
+      totalMs: 3_000,
+      firstFailureSummary: 'FAILED',
+      parsedErrors: [{ file: 'tests/test_a.py', line: 1, message: 'assert 0' }],
+      failureKind: 'test',
+    }
+    assert(!isVerifyTimeout(assertFail), '断言失败不得当成超时')
+    assert(
+      isDeleteHeavyDiff(['a.js', 'b.js'], ['x.js', 'y.js', 'z.js']) === true,
+      '删多改少须判删改主导',
+    )
+    assert(
+      isDeleteHeavyDiff(Array.from({ length: 20 }, (_, i) => `f${i}.ts`), ['a.ts']) === false,
+      '改动过多不得判删改主导',
+    )
+    const lightDel = decideLightVerify({
+      requirement: '删除员工工时报表',
+      changed: ['frontend/src/config/reportFeatures.js'],
+      deleted: [
+        'frontend/src/views/reports/EmployeeWorkHoursReportView.vue',
+        'backend/app/employee_work_hours_report.py',
+      ],
+      isDeleteIntent: true,
+    })
+    assert(lightDel.light && lightDel.skipKinds.includes('test'), '删除类须跳过全量 test')
+    const smallAdd = decideLightVerify({
+      requirement: '新增设备台账页面',
+      changed: ['a.ts', 'b.ts', 'c.ts'],
+      deleted: [],
+      isDeleteIntent: false,
+    })
+    assert(smallAdd.light && smallAdd.skipKinds.includes('test'), '小改动跑通期跳过全量 test')
+    const heavyAdd = decideLightVerify({
+      requirement: '大范围重构',
+      changed: Array.from({ length: 20 }, (_, i) => `f${i}.ts`),
+      deleted: [],
+      isDeleteIntent: false,
+    })
+    assert(!heavyAdd.light, '大改动仍须全量 test')
+    console.log('ok: verify timeout self-heal hints')
   }
 
   // 流水线关联：只认 pipeline_*，禁止把 Cursor run_id 写成流水线编号
@@ -2071,6 +2155,14 @@ async function main() {
     )
     assert(isDeleteIntent('删除物料管理菜单') === true, '真删除菜单须判删除意图')
     assert(isDeleteIntent('移除报表中心设备维修菜单') === true, '真移除菜单须判删除意图')
+    assert(isDeleteIntent('删除员工工时报表') === true, '删除…报表须判删除意图')
+    assert(isDeleteIntent('【要做什么】删除员工工时报表') === true, 'PRD 删除报表须判删除意图')
+    const delPrompt = buildPrompt({
+      requirement: '删除员工工时报表',
+      workspaceHint: workspace,
+    })
+    assert(delPrompt.includes('删除类·最快最小'), '删除类写码提示须收窄')
+    assert(delPrompt.includes('禁止') && delPrompt.includes('全仓'), '删除类须禁止全仓慢测')
     assert(
       isDeleteIntent('完整前后端：列表查询 + 新增/编辑/删除，走工程现有的路由') === false,
       '孤立 CRUD 三元组不得判删除意图',
@@ -2149,6 +2241,51 @@ async function main() {
       port: 8009,
     })
     assert(/Set-Location/.test(body) && /uvicorn/.test(body), 'PS 正文须含 cwd + uvicorn')
+    assert(!/--reload/.test(offer!.command), '自动重启命令不得带 --reload（项目启动脚本禁用 WatchFiles）')
+    const parsedQuoted = parseRestartCommand(
+      "& 'C:\\proj\\backend\\.venv\\Scripts\\python.exe' -m uvicorn app.main:app --host 127.0.0.1 --port 8009",
+    )
+    assert(
+      Boolean(
+        parsedQuoted &&
+          parsedQuoted.bin === 'C:\\proj\\backend\\.venv\\Scripts\\python.exe' &&
+          parsedQuoted.args.join(' ') === '-m uvicorn app.main:app --host 127.0.0.1 --port 8009',
+      ),
+      '重启命令须解析出可执行文件与参数',
+    )
+    const parsedPlain = parseRestartCommand('python -m uvicorn main:app --host 127.0.0.1 --port 8010')
+    assert(
+      Boolean(parsedPlain && parsedPlain.bin === 'python' && parsedPlain.args.length === 7),
+      '普通命令也须可解析',
+    )
+    assert(parseRestartCommand("'unclosed") === null, '引号未闭合不得当成可执行命令')
+    const winScript = buildWinRestartScript({
+      cwd: 'C:\\proj\\backend',
+      logDir: 'C:\\proj\\.dev-logs',
+      port: 8009,
+      bin: 'C:\\Python314\\python.exe',
+      args: ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8009'],
+    })
+    assert(
+      winScript.includes('LocalAddress 127.0.0.1'),
+      'Windows 自动重启停端口须限定本机回环',
+    )
+    assert(
+      !/Get-NetTCPConnection -LocalPort \$port(?![\s\S]*LocalAddress)/.test(
+        winScript.split('LocalAddress 127.0.0.1 -LocalPort $port').join('FILTERED'),
+      ),
+      '禁止不带回环过滤的端口秒杀',
+    )
+    assert(
+      /taskkill\.exe \/PID/.test(winScript) && /Start-Process/.test(winScript),
+      'Windows 重启脚本须先停旧进程树再 Start-Process 拉新',
+    )
+    assert(/app\.main:app/.test(winScript) && /8009/.test(winScript), 'Windows 重启脚本须带模块与端口')
+    assert(/STILL_LISTENING/.test(winScript), '端口未释放时须报失败而不是假成功')
+    assert(
+      !/detached/i.test(winScript),
+      'Windows 重启不得走 detached PowerShell（本机会空跑退出）',
+    )
     // 不在自测里真杀端口；只验证参数校验
     assert(
       executeBackendRestart({ cwd: '', command: 'x', port: 8009 }).ok === false,
@@ -2494,8 +2631,15 @@ async function main() {
     assert(prompt.includes('禁止修改'), '终端确认提示必须禁止改文件')
     assert(prompt.includes('不要重启前端'), '前端已在听时不得要求重启前端')
     assert(prompt.includes('8009'), '提示里要带上原端口')
-    assert(shouldKeepRunningBackend(true) === true, '后端已在监听时不得重启')
-    assert(shouldKeepRunningBackend(false) === false, '后端没在监听时才允许按命令拉起')
+    assert(
+      shouldKeepRunningBackend(true, true) === false,
+      '本轮有后端改动时即使已监听也必须重启',
+    )
+    assert(
+      shouldKeepRunningBackend(true, false) === true,
+      '无后端改动且已监听时可跳过重启',
+    )
+    assert(shouldKeepRunningBackend(false, true) === false, '后端没在监听时须拉起')
     const server = await import('node:http').then((m) =>
       m.createServer((req, res) => {
         if (req.url === '/openapi.json') {
@@ -3195,7 +3339,29 @@ async function main() {
       patchJob(genericFail.id, { assistant_text: '', synced_files: [], changed_files: [] })
       setStatus(loadJob(genericFail.id)!, 'failed', 'Cursor 执行失败')
       const genericBody = formatChatConclusion(loadJob(genericFail.id)!)
-      assert(genericBody.indexOf('写码没有开始') < 0, '普通执行失败不得写成启动超时')
+      assert(genericBody.indexOf('写码没有开始') >= 0, 'Cursor 执行失败（零落盘）须报未开始，不得套空跑')
+      assert(genericBody.indexOf('写码空跑已拦截') < 0, 'Cursor 执行失败不得写成空跑')
+      // API Key 无效：轨迹有原文、detail 却是 [object Object] → 不得套空跑
+      const keyFail = createJob({ workspace, requirement: '删除员工工时报表入口' })
+      patchJob(keyFail.id, {
+        assistant_text: '',
+        synced_files: [],
+        changed_files: [],
+        transcript: [
+          {
+            id: 'st-key',
+            kind: 'status',
+            at: new Date().toISOString(),
+            text: '[unknown] Invalid User API Key',
+          },
+        ],
+      })
+      setStatus(loadJob(keyFail.id)!, 'failed', '[object Object]')
+      const keyBody = formatChatConclusion(loadJob(keyFail.id)!)
+      assert(keyBody.indexOf('写码空跑已拦截') < 0, 'API Key 失败不得写成空跑')
+      assert(keyBody.indexOf('写码没有开始') >= 0, 'API Key 失败须报未开始写码')
+      assert(/Invalid User API Key|API Key/i.test(keyBody), 'API Key 失败结论须带出 Key 原文')
+      assert(keyBody.indexOf('[object Object]') < 0, '结论不得残留 [object Object]')
     }
     {
       const gate = mkdtempSync(join(tmpdir(), 'cc-audit-path-'))
@@ -3740,6 +3906,14 @@ async function main() {
       rmSync(root, { recursive: true, force: true })
     }
     console.log('ok: sandbox oversize skips itself')
+  }
+
+  // 错误对象不得落成 [object Object]
+  {
+    assert(formatUnknownError({ message: 'Invalid User API Key' }) === 'Invalid User API Key', '对象须取 message')
+    assert(formatUnknownError({}).indexOf('[object Object]') < 0, '空对象不得写成 [object Object]')
+    assert(formatUnknownError(new Error('boom')) === 'boom', 'Error 须取 message')
+    console.log('ok: formatUnknownError')
   }
 
   // 空跑归因：须给出本轮原因与可执行对策；续修提示须强制落盘；主 prompt 须防空跑

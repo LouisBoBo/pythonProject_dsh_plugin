@@ -5,6 +5,7 @@
  * 过程用轮询推送，人工介入在输出区里出确认卡，不再弹全屏模态。
  * 宿主在回合完成时折叠工具组。时间轴必须挂在 turnTail（折叠区外），
  * 并用本回合的起止时间认领任务，回合结束后继续留在这条消息下面。
+ * BUILD_MARK: dp-0.1.3-step5-inplace
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-dev-pipeline',
@@ -40,6 +41,10 @@ window.__ModuleLoader__.load({
         '.dsh-pipe-switch:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}',
         '.dsh-pipe-switch.is-on{color:var(--dsw-alias-label-primary,#111827);background:var(--dsw-alias-interactive-bg-hover,rgba(17,24,39,.08));font-weight:600}',
         '.dsh-pipe-switch:disabled{cursor:default;opacity:.55}',
+        '.dsh-pipe-rewind{margin:0 0 12px;padding:10px 12px;border:1px solid rgba(210,153,34,.35);border-radius:8px;background:rgba(210,153,34,.08);font-size:12.5px;line-height:1.5}',
+        '.dsh-pipe-rewind-title{font-weight:600;margin:0 0 6px;color:#d29922}',
+        '.dsh-pipe-rewind-list{margin:0;padding-left:1.2em}',
+        '.dsh-pipe-rewind-list li{margin:2px 0}',
 
         '.dsh-pipe-card{font-size:14px;line-height:1.55;color:inherit;max-width:100%;padding:2px 0 10px}',
         '.dsh-pipe-head{display:flex;align-items:center;gap:8px;cursor:pointer;user-select:none;padding:2px 0 10px;color:inherit;min-width:0}',
@@ -443,6 +448,8 @@ window.__ModuleLoader__.load({
         if (!step || !step.status) continue
         if (step.status !== 'pending') out.push(step)
         else if (active && String(step.step_id) === String(view.current_step)) out.push(step)
+        // 打回后 6/7 会变 pending，但仍要保留上轮痕迹，不能整段消失。
+        else if (Number(step.attempts || 0) > 0 || String(step.summary || '').trim()) out.push(step)
       }
       if (!out.length && active) {
         var current = null
@@ -473,7 +480,7 @@ window.__ModuleLoader__.load({
         return running ? '执行中 ' + running : '执行中'
       }
       if (step.status === 'waiting_hitl') return '等待确认'
-      if (step.status === 'waiting_acceptance') return '等待验收'
+      if (step.status === 'waiting_acceptance') return '人工验收'
       if (step.status === 'pass') {
         var spent =
           step.started_at && step.ended_at
@@ -1027,6 +1034,31 @@ window.__ModuleLoader__.load({
       ])
 
       var railChildren = []
+      var rewind = view.rewind
+      if (rewind && (rewind.reason || (rewind.must_fix && rewind.must_fix.length))) {
+        var fixItems = Array.isArray(rewind.must_fix) ? rewind.must_fix.slice(0, 6) : []
+        railChildren.push(
+          h('div', { className: 'dsh-pipe-rewind', key: 'rewind' }, [
+            h(
+              'div',
+              { className: 'dsh-pipe-rewind-title', key: 'rt' },
+              rewind.round
+                ? '第 ' + rewind.round + ' 轮打回写码' + (rewind.source ? '（来自第 ' + rewind.source + ' 步）' : '')
+                : '已打回写码',
+            ),
+            h('div', { key: 'rr' }, String(rewind.reason || '').trim() || '需按打回项改盘后继续'),
+            fixItems.length
+              ? h(
+                  'ul',
+                  { className: 'dsh-pipe-rewind-list', key: 'rl' },
+                  fixItems.map(function (line, idx) {
+                    return h('li', { key: 'rf-' + idx }, String(line || '').slice(0, 220))
+                  }),
+                )
+              : null,
+          ]),
+        )
+      }
       if (!steps.length) {
         railChildren.push(
           h(
@@ -1042,16 +1074,29 @@ window.__ModuleLoader__.load({
         )
       }
       steps.forEach(function (step, stepIndex) {
+        // 打回会追加同号步骤：只有「该 step_id 的最后一条」才是当前焦点/live。
+        var lastOfId = true
+        for (var k = stepIndex + 1; k < steps.length; k += 1) {
+          if (String(steps[k].step_id) === String(step.step_id)) {
+            lastOfId = false
+            break
+          }
+        }
+        var isCurrent =
+          String(step.step_id) === String(view.current_step) && lastOfId
         railChildren.push(
           h(PipelineStepRow, {
-            key: step.step_id,
+            key: String(step.step_id) + '-' + stepIndex,
             step: step,
-            current: String(step.step_id) === String(view.current_step),
+            current: isCurrent,
             runStatus: view.status,
             now: now,
             active: active,
             last: stepIndex === steps.length - 1,
-            live: view.live && String(view.live.step_id) === String(step.step_id) ? view.live : null,
+            live:
+              isCurrent && view.live && String(view.live.step_id) === String(step.step_id)
+                ? view.live
+                : null,
           }),
         )
       })

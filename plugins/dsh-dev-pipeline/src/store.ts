@@ -231,12 +231,20 @@ export function appendEvent(
   appendAudit(cfg.dataRoot, run, kind, String(message || ''), stepId || '', nowIso())
 }
 
+/** 同一 step_id 可因打回追加多轮；读写当前轮一律取最后一条。 */
+export function latestStep(run: Run, stepId: StepId): StepState | undefined {
+  for (let i = run.steps.length - 1; i >= 0; i -= 1) {
+    if (run.steps[i].step_id === stepId) return run.steps[i]
+  }
+  return undefined
+}
+
 export function markStep(
   run: Run,
   stepId: StepId,
   patch: Partial<StepState>,
 ): StepState {
-  const step = run.steps.find((s) => s.step_id === stepId)
+  const step = latestStep(run, stepId)
   if (!step) throw new Error(`未知步骤：${stepId}`)
   Object.assign(step, patch)
   return step

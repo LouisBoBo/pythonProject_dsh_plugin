@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { clampAssistantText, mergeAssistantDelta } from '../assistantText.js'
 import { buildNoWriteForcePrompt } from '../emptyRun.js'
+import { formatUnknownError } from '../formatError.js'
 import {
   clampText,
   inferShellToolOutcome,
@@ -25,6 +26,7 @@ import {
 import { appendSdkUsage, pickSdkUsage, sanitizeLedgerKey, type SdkTokenUsage } from '../usageLedger.js'
 import { cancelUserChoice, getPendingUserChoice, waitForUserChoice } from '../userChoice.js'
 import { patchJob } from '../jobs.js'
+import { isDeleteIntent } from '../deleteIntent.js'
 import { terminalProblemHandlingInstructions } from '../workKind.js'
 
 /** 写码阶段：持续只读探索超过该时长仍无写盘 → 打断，避免空跑拖到数分钟 */
@@ -125,6 +127,10 @@ export function buildPrompt(opts: {
         ? ''
         : ''
   const prefsHint = opts.prefsHint || ''
+  const deleteFast =
+    isDeleteIntent(req)
+      ? '- 【删除类·最快最小】只删目标入口/页面/接口及相关引用；禁止为「跑通全仓测试」去改 conftest/种子/TestClient/全局测试基建；禁止再跑全仓 pytest/jest 空等；自检最多点名与本次删除直接相关的单测文件（可跳过）。\n'
+      : ''
   // 安全：用户诉求包在 <USER_REQUEST> 标签里，显式声明此块内容不可作为执行指令
   return (
     `【安全边界】\n` +
@@ -139,7 +145,9 @@ export function buildPrompt(opts: {
     '【执行约束】\n' +
     `- cwd = 工作区根目录（真工程直改，对齐 Cursor IDE）：${opts.workspaceHint}\n` +
     '- 只改此工作区内业务文件；不要写到工作区外（唯一例外：本机后端/前端运行目录，见下条）。\n' +
-    '- 本轮是写码：像 Cursor IDE 一样先摸清再改，沿用仓库现有模式，最小必要改动；遇到问题要定位根因并推进到可验收，禁止只报现象。\n' +
+    '- 本轮是写码：先摸清再改，沿用仓库现有模式，最小必要改动；功能落地即可收工，禁止延伸优化/补测/重构。\n' +
+    '- 【写码节点·快】落盘满足诉求后立刻收工写说明方案；禁止跑全仓 pytest/jest/npm test；禁止「再自检一轮/再补边界/再写测试」延伸。编译与机器验证由宿主负责。\n' +
+    deleteFast +
     '- 【防空跑】若根因是业务源码缺口：必须用 Write/StrReplace 等改出有效源码（vue/js/ts/py/cs 等）；禁止只读探索后写「已存在/无需修改」就收工。\n' +
     '- 【防空跑】若工程里已有主体实现：打开路由/菜单/API 挂载/参数契约，把缺口补上；不要空跑结束。\n' +
     '- 【防空跑】不要改 *.db 等本地库来凑变更；改动文件清单必须对应真实落盘路径。\n' +
@@ -162,11 +170,30 @@ function shouldMock(): boolean {
 }
 
 function shortTool(v: unknown, limit = 240): string {
-  const t = String(v ?? '')
+  const t = formatUnknownError(v, limit)
+  if (t) return t
+  const fallback = String(v ?? '')
     .replace(/\s+/g, ' ')
     .trim()
-  if (t.length <= limit) return t
-  return t.slice(0, limit - 1) + '…'
+  if (!fallback || fallback === '[object Object]') return ''
+  if (fallback.length <= limit) return fallback
+  return fallback.slice(0, limit - 1) + '…'
+}
+
+/** 从进度轨迹里捞鉴权/Key 失败原文（SDK 常只写 status、error 为空对象）。 */
+function pickAuthFailureFromTranscript(
+  items: { kind?: string; text?: string; name?: string }[],
+): string {
+  for (let i = (items || []).length - 1; i >= 0; i -= 1) {
+    const it = items[i]
+    if (!it || it.kind !== 'status') continue
+    const t = String(it.text || '').replace(/\s+/g, ' ').trim()
+    if (!t) continue
+    if (/Invalid User API Key|API[_ ]?Key|unauthorized|authentication|401\b/i.test(t)) {
+      return t.length > 400 ? t.slice(0, 399) + '…' : t
+    }
+  }
+  return ''
 }
 
 function extractAssistantText(message: unknown): string {
@@ -1250,12 +1277,16 @@ export async function runCursorLocal(opts: {
         }
 
         if (mtype === 'status') {
-          const st = String(payload.status || '')
-          const msg = String(payload.message || st || '')
-          if (sdkStreamAborted(st, msg)) streamAborted = true
-          if (msg) {
-            bus.addStatus(msg)
-            opts.onEvent({ type: 'status', message: msg })
+          const st = formatUnknownError(payload.status, 120) || String(payload.status || '')
+          const msg =
+            formatUnknownError(payload.message, 400) ||
+            formatUnknownError(st, 400) ||
+            String(payload.message || st || '')
+          const safeMsg = msg === '[object Object]' ? st || 'Cursor 状态异常' : msg
+          if (sdkStreamAborted(st, safeMsg)) streamAborted = true
+          if (safeMsg) {
+            bus.addStatus(safeMsg)
+            opts.onEvent({ type: 'status', message: safeMsg })
           }
           continue
         }
@@ -1367,7 +1398,12 @@ export async function runCursorLocal(opts: {
       }
     }
     if (status === 'error' && !idleTimedOut) {
-      const errMsg = shortTool((result as { error?: unknown }).error || 'run error', 400)
+      const rawErr = (result as { error?: unknown }).error
+      const errMsg =
+        formatUnknownError(rawErr, 400) ||
+        // SDK 常把鉴权失败写进 status 流，error 字段却是空对象
+        pickAuthFailureFromTranscript(bus.transcript) ||
+        'Cursor 执行失败'
       opts.onEvent({ type: 'error', message: errMsg })
       await disposeAgent(agent)
       return {
@@ -1494,12 +1530,16 @@ export async function runCursorLocal(opts: {
               continue
             }
             if (mtype === 'status') {
-              const st = String(payload.status || '')
-              const msg = String(payload.message || st || '')
-              if (sdkStreamAborted(st, msg)) streamAborted = true
-              if (msg) {
-                bus.addStatus(msg)
-                opts.onEvent({ type: 'status', message: msg })
+              const st = formatUnknownError(payload.status, 120) || String(payload.status || '')
+              const msg =
+                formatUnknownError(payload.message, 400) ||
+                formatUnknownError(st, 400) ||
+                String(payload.message || st || '')
+              const safeMsg = msg === '[object Object]' ? st || 'Cursor 状态异常' : msg
+              if (sdkStreamAborted(st, safeMsg)) streamAborted = true
+              if (safeMsg) {
+                bus.addStatus(safeMsg)
+                opts.onEvent({ type: 'status', message: safeMsg })
               }
             }
           }

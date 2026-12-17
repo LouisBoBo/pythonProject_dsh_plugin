@@ -1,6 +1,7 @@
 /**
  * 同步到真实项目之后确认服务。
- * 后端代码有改动且端口上没有进程时，才按 uvicorn 命令拉起。已经在监听则不杀不重启。
+ * 本轮改了后端运行时代码时：按 uvicorn 命令杀旧进程再拉起（即使端口已在听也要重启）。
+ * 否则交付审计会读到旧 OpenAPI，误报「正在跑的文档里还没有本轮接口」。
  * 接口是否加载由审计探测读运行中的文档，这里不重复核对路径。
  */
 import { existsSync, readFileSync } from 'node:fs'
@@ -349,8 +350,16 @@ export function buildServicePrompt(opts: {
 }
 
 
-/** 端口上已经有进程时只审计，不杀不重启。 */
-export function shouldKeepRunningBackend(listening: boolean): boolean {
+/**
+ * 是否跳过重启、只做审计。
+ * 本轮有后端运行时改动时一律 false（必须重启加载新路由）。
+ * 仅「无后端改动 + 已在听」才可跳过（当前 runServiceCheck 在无改动时早已 return）。
+ */
+export function shouldKeepRunningBackend(
+  listening: boolean,
+  backendRuntimeChanged = false,
+): boolean {
+  if (backendRuntimeChanged) return false
   return listening
 }
 
@@ -424,6 +433,22 @@ export async function runServiceCheck(opts: {
       ? `开着，端口 ${frontendPort}`
       : `端口 ${frontendPort} 未监听`
   if (!backendPort || !backendRoot || !hinted) {
+    // 非 uvicorn 栈（如 .NET）：端口已在听时不硬杀整单；无法自动重启须人工确认加载
+    const up = backendPort ? await portOpen(backendPort) : false
+    if (up) {
+      opts.onEvent({
+        type: 'status',
+        message: `后台 :${backendPort} 在听，但无法解析 uvicorn 启动命令，跳过自动重启`,
+      })
+      return {
+        required: true,
+        ok: true,
+        detail: `后台已在端口 ${backendPort} 监听；未能解析自动重启命令，未重启（请确认已加载新代码）`,
+        frontend: frontendLine,
+        backend: `开着，端口 ${backendPort}，未自动重启`,
+        api: '',
+      }
+    }
     return {
       required: true,
       ok: false,
@@ -434,30 +459,24 @@ export async function runServiceCheck(opts: {
     }
   }
 
+  // 本轮有后端运行时改动：即使端口已在听也要杀旧再拉起（旧 OpenAPI 会误杀交付审计）。
   const alreadyUp = await portOpen(backendPort)
-  if (shouldKeepRunningBackend(alreadyUp)) {
-    opts.onEvent({
-      type: 'status',
-      message: `后台已在 :${backendPort} 监听，不重启，直接审计`,
-    })
-    return {
-      required: true,
-      ok: true,
-      detail: `后台已在端口 ${backendPort} 监听，未重启`,
-      frontend: frontendLine,
-      backend: `开着，端口 ${backendPort}，未重启`,
-      api: '',
-    }
-  }
 
   const command = pythonExe
-    ? `& '${pythonExe.replace(/'/g, "''")}' -m uvicorn ${hinted.module} --host 127.0.0.1 --port ${backendPort} --reload`
+    ? `& '${pythonExe.replace(/'/g, "''")}' -m uvicorn ${hinted.module} --host 127.0.0.1 --port ${backendPort}`
     : hinted.command
   opts.onEvent({
     type: 'status',
-    message: `代码已同步。正在按项目命令重启后台 :${backendPort}…`,
+    message: alreadyUp
+      ? `代码已同步。后台 :${backendPort} 仍在跑旧进程，正在重启以加载新接口…`
+      : `代码已同步。正在按项目命令拉起后台 :${backendPort}…`,
   })
-  const exec = executeBackendRestart({ cwd: backendRoot, command, port: backendPort })
+  const exec = executeBackendRestart({
+    cwd: backendRoot,
+    workspace: opts.workspace,
+    command,
+    port: backendPort,
+  })
   if (!exec.ok) {
     return {
       required: true,
@@ -468,8 +487,6 @@ export async function runServiceCheck(opts: {
       api: '',
     }
   }
-  // 先留出停旧进程的空窗，避免把还没杀掉的旧文档当成新代码已加载。
-  await new Promise((r) => setTimeout(r, 2000))
   const ready =
     (await waitForHttp(`http://127.0.0.1:${backendPort}/openapi.json`, 12_000)) ||
     (await waitForHttp(`http://127.0.0.1:${backendPort}/docs`, 4_000))

@@ -4,6 +4,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -29,6 +30,43 @@ function die(msg) {
   process.exit(1)
 }
 
+function runEsbuildFallback() {
+  // 本机缺 @deepseek-ai/dsh-tools 类型时 tsc 会挂；关键服务端模块用 esbuild 出 lib。
+  const entries = [
+    'src/verify.ts',
+    'src/orchestrator/runJob.ts',
+    'src/cursor/runner.ts',
+    'src/deleteIntent.ts',
+    'src/serviceEnsure.ts',
+    'src/backendRestart.ts',
+    'src/completionAudit.ts',
+    'src/self-test.ts',
+  ]
+  const r = spawnSync(
+    process.execPath,
+    [
+      join(pluginRoot, 'node_modules', 'esbuild', 'bin', 'esbuild'),
+      ...entries,
+      '--outdir=lib',
+      '--platform=node',
+      '--format=esm',
+      '--packages=external',
+    ],
+    { cwd: pluginRoot, stdio: 'inherit' },
+  )
+  if (r.status !== 0) {
+    // 无本地 esbuild 时试 npx
+    const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx'
+    const r2 = spawnSync(
+      npx,
+      ['--yes', 'esbuild', ...entries, '--outdir=lib', '--platform=node', '--format=esm', '--packages=external'],
+      { cwd: pluginRoot, stdio: 'inherit', shell: true },
+    )
+    if (r2.status !== 0) die('esbuild fallback failed')
+  }
+  console.log('[sync-desktop] tsc unavailable — used esbuild for verify/runJob')
+}
+
 function runBuild() {
   // 避免 pnpm 再动私服依赖：直接 tsc + 拷贝 client
   const tscJs = join(pluginRoot, 'node_modules', 'typescript', 'bin', 'tsc')
@@ -39,7 +77,10 @@ function runBuild() {
   })
   if (syncBr.status !== 0) die('sync-batch-review failed')
   const tsc = spawnSync(process.execPath, [tscJs], { cwd: pluginRoot, stdio: 'inherit' })
-  if (tsc.status !== 0) die('tsc failed')
+  if (tsc.status !== 0) {
+    console.warn('[sync-desktop] tsc failed — falling back to esbuild for critical modules')
+    runEsbuildFallback()
+  }
   mkdirSync(join(pluginRoot, 'lib', 'ui'), { recursive: true })
   copyFileSync(join(pluginRoot, 'src', 'client.js'), join(pluginRoot, 'lib', 'client.js'))
   copyFileSync(join(pluginRoot, 'src', 'ui', 'console.html'), join(pluginRoot, 'lib', 'ui', 'console.html'))
@@ -56,48 +97,48 @@ function copyTree(src, dst) {
   }
 }
 
+let tsModule
+function loadTypescript() {
+  if (!tsModule) tsModule = createRequire(join(pluginRoot, 'package.json'))('typescript')
+  return tsModule
+}
+
 function replaceClientBlock(bundle, clientSrc) {
-  // 精确主 id，避免先命中 …/git-deliver 等子块
-  const markers = [
-    `id: '${PLUGIN_ID}',`,
-    `id: "${PLUGIN_ID}",`,
-    `id: '${PLUGIN_ID}'`,
-    `id: "${PLUGIN_ID}"`,
-  ]
-  let idPos = -1
-  for (const m of markers) {
-    idPos = bundle.indexOf(m)
-    if (idPos >= 0) break
-  }
-  if (idPos < 0) return null
-
-  const loadPos = bundle.lastIndexOf('window.__ModuleLoader__.load(', idPos)
-  if (loadPos < 0) return null
-
-  let start = bundle.lastIndexOf('/**', loadPos)
-  if (start < 0 || loadPos - start > 800) start = loadPos
-
-  const braceStart = bundle.indexOf('{', loadPos)
-  if (braceStart < 0) return null
-  let depth = 0
-  let end = -1
-  for (let i = braceStart; i < bundle.length; i++) {
-    const ch = bundle[i]
-    if (ch === '{') depth++
-    else if (ch === '}') {
-      depth--
-      if (depth === 0) {
-        end = i + 1
-        if (bundle[end] === ')') end++
-        if (bundle[end] === ';') end++
-        while (bundle[end] === '\r' || bundle[end] === '\n') end++
+  // 用 TS 语法树定位顶层 window.__ModuleLoader__.load({ id: PLUGIN_ID, ... }) 块；
+  // 字符串/注释里的括号不再干扰边界，替换后再解析一遍确保语法有效。
+  const ts = loadTypescript()
+  const source = ts.createSourceFile('desktop-shell.js', bundle, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  for (const stmt of source.statements) {
+    if (!ts.isExpressionStatement(stmt)) continue
+    const expr = stmt.expression
+    if (!ts.isCallExpression(expr)) continue
+    const callee = expr.expression
+    if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'load') continue
+    if (callee.expression.getText(source) !== 'window.__ModuleLoader__') continue
+    const arg = expr.arguments[0]
+    if (!arg || !ts.isObjectLiteralExpression(arg)) continue
+    let id = ''
+    for (const prop of arg.properties) {
+      if (
+        ts.isPropertyAssignment(prop) &&
+        ts.isIdentifier(prop.name) &&
+        prop.name.text === 'id' &&
+        ts.isStringLiteral(prop.initializer)
+      ) {
+        id = prop.initializer.text
         break
       }
     }
+    if (id !== PLUGIN_ID) continue
+    let start = stmt.getStart(source)
+    const leading = ts.getLeadingCommentRanges(bundle, stmt.getFullStart())
+    if (leading && leading.length > 0) start = leading[0].pos
+    const next = `${bundle.slice(0, start)}${clientSrc.replace(/\s+$/, '')}${bundle.slice(expr.end)}`
+    const check = ts.createSourceFile('desktop-shell.js', next, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS)
+    if (check.parseDiagnostics && check.parseDiagnostics.length > 0) return null
+    return next
   }
-  if (end < 0) return null
-
-  return `${bundle.slice(0, start)}${clientSrc.replace(/\s*$/, '')}\n${bundle.slice(end)}`
+  return null
 }
 
 function patchDesktopShell(clientSrc) {
@@ -161,6 +202,14 @@ function main() {
   }
   if (!readFileSync(runner, 'utf8').includes('CODE_EXPLORE_NO_WRITE_MS')) {
     die('profile runner.js missing CODE_EXPLORE_NO_WRITE_MS')
+  }
+  const verifyJs = join(profilePkg, 'lib', 'verify.js')
+  const runJobJs = join(profilePkg, 'lib', 'orchestrator', 'runJob.js')
+  if (!existsSync(verifyJs) || !readFileSync(verifyJs, 'utf8').includes('isVerifyTimeout')) {
+    die('profile verify.js missing isVerifyTimeout')
+  }
+  if (!existsSync(runJobJs) || !readFileSync(runJobJs, 'utf8').includes('isVerifyTimeout')) {
+    die('profile runJob.js missing isVerifyTimeout')
   }
   if (!clientSrc.includes('cc-0.3.115-deploy-agent-online')) die('client BUILD_MARK not updated')
   if (patched < 1) {

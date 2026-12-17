@@ -1,6 +1,8 @@
 /** 子进程：配置命令走 shell；git/gh 走参数数组，避免拼接注入。 */
 
 import { spawn, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import { classifyDelivery, notifyDeliveryRefusal, pickEnv, POLICY_WRITE_PHASE_FORBIDDEN, refusalCode } from './policy.js'
 
@@ -40,8 +42,44 @@ function childEnv(opts: RunOpts): NodeJS.ProcessEnv {
   return { ...process.env, ...(opts.env || {}) }
 }
 
+const BASH_INVOCATION = /^\s*(?:bash|sh)(?:\.exe)?(?:\s|$)/i
+
+let gitBashCache: string | null = null
+
+function isGitBash(path: string): boolean {
+  return Boolean(path) && !/windowsapps/i.test(path) && existsSync(path)
+}
+
+/**
+ * Windows 宿主 PATH 里 bash 常先命中 WindowsApps 的 WSL 启动器，
+ * 导致 `bash scripts/deploy.sh` 在 WSL 里跑（C:/Users 路径不存在、HOME 不对）。
+ * 显式定位 Git Bash，保持部署脚本与 Windows 工具链一致。
+ */
+export function resolveGitBash(): string {
+  if (process.platform !== 'win32') return ''
+  if (gitBashCache !== null) return gitBashCache
+  const candidates: string[] = []
+  for (const envKey of ['ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)']) {
+    const base = process.env[envKey]
+    if (base) candidates.push(join(base, 'Git', 'bin', 'bash.exe'))
+  }
+  const local = process.env.LOCALAPPDATA
+  if (local) candidates.push(join(local, 'Programs', 'Git', 'bin', 'bash.exe'))
+  const gitExe = which('git')
+  if (gitExe) {
+    const root = dirname(dirname(gitExe))
+    candidates.push(join(root, 'bin', 'bash.exe'), join(root, 'usr', 'bin', 'bash.exe'))
+  }
+  gitBashCache = candidates.find(isGitBash) || ''
+  return gitBashCache
+}
+
 function shellArgv(command: string): { bin: string; args: string[] } {
   if (process.platform === 'win32') {
+    if (BASH_INVOCATION.test(command)) {
+      const bash = resolveGitBash()
+      if (bash) return { bin: bash, args: ['-c', command] }
+    }
     return { bin: process.env.ComSpec || 'cmd.exe', args: ['/d', '/s', '/c', command] }
   }
   return { bin: '/bin/sh', args: ['-c', command] }

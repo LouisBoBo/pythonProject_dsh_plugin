@@ -22,7 +22,16 @@ import {
   type DeliveryAction,
   type DeliveryDecision,
 } from './policy.js'
-import { saveEpic, saveRun, appendEvent, markStep, newId, nowIso, releaseRunLock } from './store.js'
+import {
+  saveEpic,
+  saveRun,
+  appendEvent,
+  latestStep,
+  markStep,
+  newId,
+  nowIso,
+  releaseRunLock,
+} from './store.js'
 import { STEPS } from './steps/index.js'
 import { REVIEW_MODEL_UNAVAILABLE } from './steps/step7.js'
 import {
@@ -61,6 +70,7 @@ import type {
   StepContext,
   StepId,
   StepResult,
+  StepState,
 } from './types.js'
 import { STEP_IDS, STEP_SKILLS, STEP_TITLES } from './types.js'
 
@@ -83,7 +93,7 @@ export function holdIfReviewUnavailable(run: Run, result: StepResult): boolean {
 
 /** 人工确认跳过不可用的模型复核，从第 8 步继续。不把复核记成通过。 */
 export function resumeAfterReviewUnavailable(run: Run): boolean {
-  const step = run.steps.find((item) => item.step_id === '7')
+  const step = latestStep(run, '7')
   if (run.status !== 'needs_human_review') return false
   if (step?.evidence?.reason_code !== REVIEW_MODEL_UNAVAILABLE) return false
   step.status = 'skipped'
@@ -103,7 +113,7 @@ export function resumeAfterReviewUnavailable(run: Run): boolean {
  * 不发放豁免，也不把未验证记成通过。
  */
 export function reopenUnverifiedValidation(run: Run, commands: string[]): boolean {
-  const step = run.steps.find((item) => item.step_id === '6')
+  const step = latestStep(run, '6')
   if (run.status !== 'needs_human_review') return false
   if (step?.evidence?.reason_code !== VALIDATE_UNVERIFIED) return false
   if (commands.length === 0) return false
@@ -135,7 +145,7 @@ export function holdIfValidationUnverified(run: Run, result: StepResult): boolea
 
 /** 凭证对上当前计划后，从第 6 步继续。凭证不对时不改任务。 */
 export function resumeAfterValidateWaiver(run: Run, epic: Epic, token: string, now = Date.now()): WaiverVerdict {
-  const step = run.steps.find((item) => item.step_id === '6')
+  const step = latestStep(run, '6')
   if (run.status !== 'needs_human_review' || step?.evidence?.reason_code !== VALIDATE_UNVERIFIED) {
     return { ok: false, reason_code: 'VALIDATE_WAIVER_BAD' }
   }
@@ -157,7 +167,7 @@ export function resumeAfterValidateWaiver(run: Run, epic: Epic, token: string, n
 /** 待人工的提示只认原因码和工单，不把模型不可用或未验证说成修复触顶。 */
 export function humanReviewLead(run: Run, epic: Epic | null): string {
   const ticket = epic?.artifacts.ticket
-  const reason = (id: string) => String(run.steps.find((item) => item.step_id === id)?.evidence?.reason_code || '')
+  const reason = (id: StepId) => String(latestStep(run, id)?.evidence?.reason_code || '')
   if (reason('6') === VALIDATE_UNVERIFIED && run.validate_waiver_pending?.token) {
     return '没有验证命令，任务停在未验证。不会进入提交。批准请调用 zr_pipeline_approve，并传入凭证。'
   }
@@ -311,16 +321,17 @@ export async function rollbackToCheckpoint(
   run.error = ''
   run.ended_at = ''
   const from = STEP_IDS.indexOf(target)
-  for (const step of run.steps) {
-    if (STEP_IDS.indexOf(step.step_id) < from) continue
-    step.status = 'pending'
-    step.summary = ''
-    step.detail = ''
-    step.evidence = {}
-    step.ended_at = ''
-  }
+  const throughIds = STEP_IDS.filter((_, i) => i >= from)
+  const reason = `验收不通过，回退到第 ${target} 步`
+  markStepsRewoundToCode(run, {
+    reason,
+    mustFix: [reason],
+    source: target,
+    throughIds,
+    focusId: target,
+  })
   recordAcceptanceReject(cfg, run, epic)
-  appendEvent(cfg, run, 'warn', `验收不通过，回退到第 ${target} 步`, target)
+  appendEvent(cfg, run, 'warn', reason, target)
   saveEpic(cfg, epic)
   saveRun(cfg, run)
   return { ok: true, reason_code: '' }
@@ -504,7 +515,94 @@ function mandateFrom(result: StepResult, stepId: StepId): string[] {
   return [...new Set(items.filter(Boolean))].slice(0, 12).map((s) => `（第 ${stepId} 步）${s}`)
 }
 
-function resetForFixRound(cfg: PipelineConfig, epic: Epic, run: Run, stepId: StepId, result: StepResult): void {
+function stepMaterialized(step: StepState): boolean {
+  if ((step.attempts || 0) > 0) return true
+  if (step.started_at || step.ended_at) return true
+  return step.status !== 'pending'
+}
+
+function newPendingStep(
+  id: StepId,
+  opts: {
+    reason: string
+    mustFix: string[]
+    source: StepId | string
+    focusId: StepId
+    fixRound: number
+  },
+): StepState {
+  const focus = id === opts.focusId
+  return {
+    step_id: id,
+    skill: STEP_SKILLS[id],
+    title: STEP_TITLES[id],
+    status: 'pending',
+    summary: focus
+      ? opts.reason
+      : `第 ${opts.fixRound} 轮待执行（打回来自第 ${opts.source} 步）`,
+    detail: focus ? opts.mustFix.slice(0, 8).join('\n') : opts.reason,
+    attempts: 0,
+    started_at: '',
+    ended_at: '',
+    evidence: {
+      appended_for_fix: true,
+      fix_round: opts.fixRound,
+      rewind_source: opts.source,
+      ...(focus ? { must_fix: opts.mustFix.slice(0, 12) } : {}),
+    },
+  }
+}
+
+/**
+ * 打回写码：已执行的节点原样保留，追加新的 5/6/7… 节点继续往后走。
+ * 禁止把旧节点改回 pending（会乱时间轴、像「真回到以前」）。
+ * 尚未开跑的占位 pending 可就地写成新一轮说明，避免重复空节点。
+ */
+function markStepsRewoundToCode(
+  run: Run,
+  opts: {
+    reason: string
+    mustFix: string[]
+    source: StepId | string
+    throughIds: StepId[]
+    /** 写明回退原因的那一步（打回写码固定为 5） */
+    focusId: StepId
+  },
+): void {
+  const { reason, mustFix, source, throughIds, focusId } = opts
+  const fixRound = Math.max(1, run.fix_round || 1)
+  for (const id of throughIds) {
+    const latest = latestStep(run, id)
+    if (latest && stepMaterialized(latest)) {
+      run.steps.push(
+        newPendingStep(id, { reason, mustFix, source, focusId, fixRound }),
+      )
+      continue
+    }
+    if (latest) {
+      const focus = id === focusId
+      latest.status = 'pending'
+      latest.summary = focus
+        ? reason
+        : `第 ${fixRound} 轮待执行（打回来自第 ${source} 步）`
+      latest.detail = focus ? mustFix.slice(0, 8).join('\n') : reason
+      latest.evidence = {
+        ...(latest.evidence && typeof latest.evidence === 'object' ? latest.evidence : {}),
+        appended_for_fix: true,
+        fix_round: fixRound,
+        rewind_source: source,
+        ...(focus ? { must_fix: mustFix.slice(0, 12) } : {}),
+      }
+      latest.started_at = ''
+      latest.ended_at = ''
+      continue
+    }
+    run.steps.push(newPendingStep(id, { reason, mustFix, source, focusId, fixRound }))
+  }
+}
+
+/** 可修失败：回到写码续跑。第 5 步失败只挂写码节点；6/7/8 失败才预挂后续重验链。 */
+export function resetForFixRound(cfg: PipelineConfig, epic: Epic, run: Run, stepId: StepId, result: StepResult): void {
   run.fix_round += 1
   const mustFix = mandateFrom(result, stepId)
   const tried = [...(run.tried_fixes || [])]
@@ -526,15 +624,41 @@ function resetForFixRound(cfg: PipelineConfig, epic: Epic, run: Run, stepId: Ste
   delete epic.artifacts.pr
   delete epic.artifacts.deploy
 
-  for (const id of ['5', '6', '7', '8'] as StepId[]) {
-    const step = run.steps.find((s) => s.step_id === id)
-    if (!step) continue
-    step.status = 'pending'
-    step.summary = ''
-    step.detail = ''
-    step.evidence = {}
-    step.started_at = ''
-    step.ended_at = ''
+  const reason = `第 ${run.fix_round}/${run.max_fix_rounds} 轮打回写码（来源第 ${stepId} 步）：${result.summary}`
+  if (stepId === '5') {
+    // 写码本身失败：就地续跑同一第 5 节点，禁止再挂一个新的「第 5 步」
+    const latest = latestStep(run, '5')
+    if (latest) {
+      latest.status = 'pending'
+      latest.summary = reason
+      latest.detail = mustFix.slice(0, 8).join('\n')
+      latest.started_at = ''
+      latest.ended_at = ''
+      latest.evidence = {
+        ...(latest.evidence && typeof latest.evidence === 'object' ? latest.evidence : {}),
+        fix_round: run.fix_round,
+        rewind_source: '5',
+        rewind_inplace: true,
+        must_fix: mustFix.slice(0, 12),
+      }
+    } else {
+      markStepsRewoundToCode(run, {
+        reason,
+        mustFix,
+        source: '5',
+        throughIds: ['5'],
+        focusId: '5',
+      })
+    }
+  } else {
+    // 6/7/8 失败：追加新的 5→重验链（旧通过节点保留）
+    markStepsRewoundToCode(run, {
+      reason,
+      mustFix,
+      source: stepId,
+      throughIds: ['5', '6', '7', '8'],
+      focusId: '5',
+    })
   }
   run.current_step = '5'
   run.status = 'running'
@@ -577,9 +701,10 @@ export function applyPrReviewResult(
     return 'ticket'
   }
   run.pr_review_rounds = (run.pr_review_rounds || 0) + 1
+  const mustFix = comments.length ? comments : ['按 PR 评审意见修改代码，再从第 6 步验证']
   epic.artifacts.implement_fix_mandate = {
     round: run.pr_review_rounds,
-    must_fix: comments.length ? comments : ['按 PR 评审意见修改代码，再从第 6 步验证'],
+    must_fix: mustFix,
     source: '9',
   }
   delete epic.artifacts.implement
@@ -587,16 +712,14 @@ export function applyPrReviewResult(
   delete epic.artifacts.review
   delete epic.artifacts.ci
   delete epic.artifacts.batch_review
-  for (const id of ['5', '6', '7', '8', '9', '10', '11'] as StepId[]) {
-    const step = run.steps.find((item) => item.step_id === id)
-    if (!step) continue
-    step.status = 'pending'
-    step.summary = ''
-    step.detail = ''
-    step.evidence = {}
-    step.started_at = ''
-    step.ended_at = ''
-  }
+  const reason = `PR 评审要求修改（第 ${run.pr_review_rounds} 轮）：回到写码`
+  markStepsRewoundToCode(run, {
+    reason,
+    mustFix,
+    source: '9',
+    throughIds: ['5', '6', '7', '8', '9', '10', '11'],
+    focusId: '5',
+  })
   run.current_step = '5'
   run.status = 'running'
   run.error = ''
@@ -650,7 +773,7 @@ export function applyPauseInterrupt(cfg: PipelineConfig, epic: Epic, run: Run, s
   run.status = 'paused'
   run.error = ''
   run.ended_at = ''
-  const step = run.steps.find((item) => item.step_id === stepId)
+  const step = latestStep(run, stepId)
   if (step && step.status === 'running') {
     step.status = 'pending'
     step.ended_at = ''
@@ -723,7 +846,7 @@ async function executeRun(
     for (let i = Math.max(0, startIndex); i < STEPS.length; i += 1) {
       if (run.pause_requested) {
         const nextId = STEPS[i].id
-        const current = run.steps.find((item) => item.step_id === run.current_step)
+        const current = latestStep(run, run.current_step)
         if (
           current &&
           (current.status === 'pass' || current.status === 'skipped') &&
@@ -782,7 +905,7 @@ async function executeRun(
         saveRun(cfg, run)
       }
 
-      const attempts = (run.steps.find((s) => s.step_id === stepId)?.attempts || 0) + 1
+      const attempts = (latestStep(run, stepId)?.attempts || 0) + 1
       clearPipelineLive(run.id)
       markStep(run, stepId, {
         status: 'running',
@@ -936,7 +1059,7 @@ async function executeRun(
         const cap = 2
         if (used < cap) {
           run.infra_retries = used + 1
-          const stepState = run.steps.find((s) => s.step_id === stepId)
+          const stepState = latestStep(run, stepId)
           if (stepState) {
             stepState.status = 'pending'
             stepState.summary = ''

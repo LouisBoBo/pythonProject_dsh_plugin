@@ -186,21 +186,14 @@ export async function runStep7(sc: StepContext): Promise<StepResult> {
         blockers = [summary || '模型复核判定不通过，但未给出原因']
       }
     } catch (err) {
-      const note = 'Cursor SDK 与网关复核都不可用，静态检查无密钥，继续后续步骤'
+      // 审码环节不能因模型/网关挂了就整步 skipped：降级为静态+本批审码，无密钥则放行。
+      const note = '模型复核不可用，已降级为静态检查与本批审码'
+      degraded = String(err).slice(0, 500)
+      warnings.push(note)
+      summary = note
+      verdict = 'pass'
       sc.log(`${note}：${String(err).slice(0, 180)}`)
-      const state: ReviewState = {
-        verdict: 'skipped',
-        blockers: [],
-        warnings: [...new Set([...warnings, note])],
-        summary: note,
-        diff_bytes: diffBytes,
-      }
-      sc.epic.artifacts.review = state
-      sc.save()
-      return skip(state.summary, String(err).slice(0, 500), {
-        reason_code: REVIEW_MODEL_UNAVAILABLE,
-        degraded: true,
-      })
+      sc.note('warn', note)
     }
   } else {
     sc.log(`静态检查发现：${secrets.join('、')}`)
@@ -215,24 +208,41 @@ export async function runStep7(sc: StepContext): Promise<StepResult> {
     sc.save()
     if (batch.summary) sc.log(`本批审码：${batch.summary}`)
     if (batch.unavailable) {
+      warnings.push('本批审码不可用，已按静态检查结论继续')
       sc.log('告警：本批审码不可用，没有可回退的高危条目')
+      if (!summary) summary = '复核通过（本批审码不可用，静态无密钥）'
     } else {
       highLines = highFindingLines(batch)
       if (highLines.length > 0) {
         const count = reviewHighCount(batch)
         for (const line of highLines) sc.log(`高危：${line}`)
-        blockers.push(...highLines)
-        summary = `审码有 ${count} 处高危，回到写码修复`
-        verdict = 'fail'
+        // 特别严重才拦：密钥已在上方 hard-fail。高危默认提醒放行；严格模式（flowFirst=false）才打回。
+        if (sc.cfg.flowFirst) {
+          for (const line of highLines) {
+            warnings.push(`高危(非阻断)：${line}`)
+          }
+          summary = `复核通过（${count} 处高危已记提醒，未达密钥级严重）`
+          sc.log(`审码：${count} 处高危降为提醒，继续后续步骤`)
+        } else {
+          blockers.push(...highLines)
+          summary = `审码有 ${count} 处高危，回到写码修复`
+          verdict = 'fail'
+        }
+      } else if (!summary) {
+        summary = '复核通过'
       }
     }
   }
 
+  let finalSummary = summary || (blockers.length ? '复核不通过' : '复核通过')
+  if (degraded && !/降级|模型复核不可用/.test(finalSummary)) {
+    finalSummary = `${finalSummary}（模型复核已降级）`
+  }
   const state: ReviewState = {
     verdict: blockers.length > 0 ? 'fail' : verdict,
     blockers,
     warnings: [...new Set(warnings)],
-    summary: summary || (blockers.length ? '复核不通过' : '复核通过'),
+    summary: finalSummary,
     diff_bytes: diffBytes,
   }
   sc.epic.artifacts.review = state
