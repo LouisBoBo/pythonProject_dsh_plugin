@@ -7,6 +7,7 @@ import {
   getTelemetry,
   listAlarms,
 } from './adapters/device_api.js'
+import { formatAskAnswerMarkdown, runAskQuestion } from './ask_narrate.js'
 import { loadConfig, publicConfigView } from './config.js'
 import { buildLeadershipBrief } from './brief.js'
 import { runDiagnose } from './diagnose.js'
@@ -332,8 +333,41 @@ export function apply(ctx: Context): void {
     }),
   )
 
+  ctx.tools.register(
+    defineTool({
+      name: 'zr_device_ask',
+      description:
+        '设备数据问数（鼎泰 MES 只读）：把自然语言问题（设备台数/当前状态/OEE/今日非计划停机/维修单/待保养点检/提前排程）' +
+        '转成白名单查询计划并确定性取数，返回结论、表格、口径、来源与数据缺口。' +
+        '用户问多少/最多/分布/明细/排行/待保养等数据类问题时优先调用，不要自行拼算。',
+      parameters: {
+        question: {
+          type: 'string',
+          required: true,
+          description: '自然语言问题，如「今天非计划停机最久的前 10 台设备」',
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { summary: { type: 'string' } },
+        },
+        render: (_a, v) => textBlocks(v.summary),
+      },
+      async execute(args) {
+        try {
+          const out = await runAskQuestion(String(args.question || ''))
+          return { summary: formatAskAnswerMarkdown(out) }
+        } catch (e) {
+          return { summary: toolFail(e) }
+        }
+      },
+    }),
+  )
+
   console.log(
-    `[device-assist] v${PLUGIN_VERSION} 已加载：zr_device_list/telemetry/alarms/diagnose/report/brief；侧栏 panel=device-assist；端口默认 18794`,
+    `[device-assist] v${PLUGIN_VERSION} 已加载：zr_device_list/telemetry/alarms/diagnose/report/brief/ask；侧栏 panel=device-assist；端口默认 18794`,
   )
 }
 

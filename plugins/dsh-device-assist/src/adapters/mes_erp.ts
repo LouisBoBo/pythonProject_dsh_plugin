@@ -54,7 +54,7 @@ type LiveOverlay = {
   alarmSeconds: number
 }
 
-type StopParts = { stop: number; offline: number; alarm: number }
+export type StopParts = { stop: number; offline: number; alarm: number }
 
 type StopHoursEntry = {
   seconds: number
@@ -92,6 +92,8 @@ type RepairOpenMeta = {
 type CacheBag = {
   at: number
   devices: DeviceRecord[]
+  /** 台账去重设备（仅 ENo 台账，不含联机补充/待保养伪设备） */
+  ledgerDevices: DeviceRecord[]
   byId: Map<string, DeviceRecord>
   byCode: Map<string, DeviceRecord>
   live: Map<string, LiveOverlay>
@@ -147,16 +149,29 @@ export function clearMesErpCache(): void {
 }
 
 /** 提前排程只读上下文（缓存快照） */
+export type StopByCodeEntry = {
+  seconds: number
+  parts?: StopParts
+  line?: string
+  source?: StopHoursEntry['source']
+}
+
 export type MesPdmContext = {
   devices: DeviceRecord[]
+  /** 台账去重设备（按 ENo），供 device_count 对齐台账口径 */
+  ledgerDevices: DeviceRecord[]
   byId: Map<string, DeviceRecord>
   byCode: Map<string, DeviceRecord>
   live: Map<string, { status: string; oee: number; progress: number }>
-  stopByCode: Map<string, { seconds: number }>
+  stopByCode: Map<string, StopByCodeEntry>
   repairs: AlarmRecord[]
   repairOpenByCode: Map<string, RepairOpenMeta>
   maintRaw: JsonRow[]
   inspRaw: JsonRow[]
+  /** 快照构建时刻（ms）与停机汇总状态（新鲜度展示） */
+  cacheAt: number
+  stopHoursPending: boolean
+  stopHoursSource: string
 }
 
 export async function mesGetPdmContext(): Promise<MesPdmContext> {
@@ -166,14 +181,18 @@ export async function mesGetPdmContext(): Promise<MesPdmContext> {
   const c = await loadCache(cred)
   return {
     devices: c.devices,
+    ledgerDevices: c.ledgerDevices || [],
     byId: c.byId,
     byCode: c.byCode,
     live: c.live,
-    stopByCode: c.stopByCode,
+    stopByCode: c.stopByCode as Map<string, StopByCodeEntry>,
     repairs: c.repairs,
     repairOpenByCode: c.repairOpenByCode,
     maintRaw: c.maintRaw || [],
     inspRaw: c.inspRaw || [],
+    cacheAt: c.at,
+    stopHoursPending: !!c.stopHoursPending,
+    stopHoursSource: c.stopHoursSource || 'none',
   }
 }
 
@@ -956,6 +975,8 @@ async function loadCache(cred: WorkbuddyMesCreds): Promise<CacheBag> {
   ])
 
   const devices: DeviceRecord[] = []
+  const ledgerDevices: DeviceRecord[] = []
+  const ledgerSeen = new Set<string>()
   const byId = new Map<string, DeviceRecord>()
   const byCode = new Map<string, DeviceRecord>()
   for (const row of ledger) {
@@ -964,6 +985,10 @@ async function loadCache(cred: WorkbuddyMesCreds): Promise<CacheBag> {
     devices.push(d)
     byId.set(d.id, d)
     byCode.set(d.assetCode, d)
+    if (!ledgerSeen.has(d.assetCode)) {
+      ledgerSeen.add(d.assetCode)
+      ledgerDevices.push(d)
+    }
   }
 
   const live = new Map<string, LiveOverlay>()
@@ -1167,6 +1192,7 @@ async function loadCache(cred: WorkbuddyMesCreds): Promise<CacheBag> {
   const bag: CacheBag = {
     at: Date.now(),
     devices,
+    ledgerDevices,
     byId,
     byCode,
     live,

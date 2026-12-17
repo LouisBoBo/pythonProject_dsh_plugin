@@ -1,7 +1,7 @@
 /**
  * MES 维修工单列表（只读 GetRepairDatas）→ 研判队列 / 相似池
  */
-import { asMesItems, MesHttpError, mesGet } from './adapters/mes_http.js'
+import { asMesItems, dingtaiTotal, MesHttpError, mesGet } from './adapters/mes_http.js'
 import type { RepairTicket } from './types.js'
 import { shanghaiIso } from './util.js'
 import { readWorkbuddyMes } from './workbuddy_config.js'
@@ -209,4 +209,73 @@ export async function listRepairPoolForSimilar(days = 180): Promise<RepairTicket
 /** 预测性维护：近 N 天维修历史池（复发旁证，含已闭环） */
 export async function fetchRepairHistoryPool(days = 30): Promise<RepairTicket[]> {
   return fetchRepairPages(Math.min(180, Math.max(1, days)), 100, 5)
+}
+
+export type RepairRangeResult = {
+  items: RepairTicket[]
+  /** 实际取回并去重后的行数 */
+  rowsFetched: number
+  /** MES 声明的总行数（未知时 0） */
+  totalRows: number
+  /** 是否因页数/行数上限被截断（截断必须写 gaps） */
+  truncated: boolean
+  pages: number
+}
+
+/**
+ * 问数专用：按上海自然日范围只读查询维修单（含首尾），最多 maxPages×pageSize 条。
+ * 必须走 mesGet 只读门禁；截断时返回 truncated=true 而非静默少算。
+ */
+export async function queryRepairTicketsRange(opts: {
+  from: string
+  to: string
+  pageSize?: number
+  maxPages?: number
+}): Promise<RepairRangeResult> {
+  const cred = readWorkbuddyMes()
+  if (!cred.baseUrl) {
+    throw new MesHttpError(
+      'not_configured',
+      0,
+      '/api/eam/Repair/GetRepairDatas',
+      '未配置 MES。请到系统设置 → 设备MES 填写',
+    )
+  }
+  const pageSize = Math.min(100, Math.max(1, Math.floor(Number(opts.pageSize) || 100)))
+  const maxPages = Math.min(10, Math.max(1, Math.floor(Number(opts.maxPages) || 3)))
+  const start = `${opts.from} 00:00:00`
+  const end = `${opts.to} 23:59:59`
+  const all: RepairTicket[] = []
+  const seen = new Set<string>()
+  let rowsFetched = 0
+  let totalRows = 0
+  let pages = 0
+  let truncated = false
+  for (let page = 1; page <= maxPages; page++) {
+    const path =
+      `/api/eam/Repair/GetRepairDatas?condition=&startTime=${encodeURIComponent(start)}` +
+      `&endTime=${encodeURIComponent(end)}&errorCode=&workshop=&Status=` +
+      `&pageIndex=${page}&pageSize=${pageSize}`
+    const body = await mesGet(cred, path)
+    pages = page
+    const total = dingtaiTotal(body)
+    if (total > totalRows) totalRows = total
+    const rows = asMesItems(body)
+    rowsFetched += rows.length
+    for (const row of rows) {
+      const t = mapRepairRow(row)
+      if (!t || seen.has(t.id)) continue
+      seen.add(t.id)
+      all.push(t)
+    }
+    // 本页未满 → 已到末页，停止；截断判定放在循环外，避免「刚好取满上限且总数一致」误报
+    if (rows.length < pageSize) break
+  }
+  if (totalRows > 0) {
+    truncated = totalRows > rowsFetched
+  } else if (pages >= maxPages && rowsFetched >= pageSize * maxPages) {
+    // MES 未声明总数，但已吃满页上限：可能仍有后续页
+    truncated = true
+  }
+  return { items: all, rowsFetched, totalRows, truncated, pages }
 }

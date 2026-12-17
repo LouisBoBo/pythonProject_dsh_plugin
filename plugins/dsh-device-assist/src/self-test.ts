@@ -11,6 +11,8 @@ import { publicMesConfig, saveMesStore } from './mes_store.js'
 import { generateReport } from './report.js'
 import { hashSeed } from './mock/engine.js'
 import type { DeviceRecord, HealthSnapshot, PdmScheduleItem, RepairTicket } from './types.js'
+import type { AskSource } from './ask_execute.js'
+import type { MesPdmContext } from './adapters/mes_erp.js'
 
 async function testMockPath(): Promise<void> {
   const root = join(tmpdir(), `dsh-device-assist-selftest-${Date.now()}`)
@@ -383,6 +385,57 @@ async function testMesMappingStub(): Promise<void> {
     const stoppedTel = await mesGetTelemetry(cred, stopped.id, 30)
     if (!stoppedTel.mesStatus || !/停机|离线/.test(stoppedTel.mesStatus.label)) {
       throw new Error(`停机设备 mesStatus 异常: ${stoppedTel.mesStatus?.label}`)
+    }
+
+    const { runAskPlan, runAskQuestion } = await import('./ask_narrate.js')
+    const askChip = await runAskQuestion('当前各车间设备状态分布')
+    if ('needClarify' in askChip || !askChip.ok) {
+      throw new Error(`问数 chip 执行失败: ${JSON.stringify('needClarify' in askChip ? askChip : askChip.error)}`)
+    }
+    if (Number(askChip.totals?.value) !== 2 || askChip.rows.length !== 2) {
+      throw new Error(`状态分布期望 2 台/2 行，实际 ${Number(askChip.totals?.value)}/${askChip.rows.length}`)
+    }
+    if (askChip.calibre.includes('http') || askChip.source.endpoints.some((e) => /save|delete|write/i.test(e))) {
+      throw new Error('问数来源/口径不得含写接口')
+    }
+
+    const askStop = await runAskPlan({
+      metric: 'downtime_today_nonplan',
+      groupBy: ['equipment'],
+      sort: { field: 'value', dir: 'desc' },
+      limit: 10,
+    })
+    if (!askStop.ok) throw new Error(`停机问数失败: ${askStop.error?.message}`)
+    const stopRow = askStop.rows.find((r) => String(r.equipment ?? '').includes('ROU001'))
+    if (!stopRow || Math.abs(Number(stopRow.value) - 1.02) > 0.01) {
+      throw new Error(`停机问数应与 EAP 积分一致 1.02h，实际 ${JSON.stringify(stopRow)}`)
+    }
+    if (askStop.rows.some((r) => String(r.equipment ?? '').includes('ROU007'))) {
+      throw new Error('无停机设备不应出现在停机排行')
+    }
+
+    const askRepair = await runAskPlan({ metric: 'repair_open_count', time: { preset: 'last30d' } })
+    if (!askRepair.ok || Number(askRepair.rows[0]?.value) !== 1) {
+      throw new Error(`未闭环维修单期望 1，实际 ${JSON.stringify(askRepair.rows)}`)
+    }
+
+    const askMaintain = await runAskPlan({ metric: 'maintain_pending_count', groupBy: ['window'] })
+    if (!askMaintain.ok) throw new Error(`待保养问数失败: ${askMaintain.error?.message}`)
+    const todayMaint = askMaintain.rows.find((r) => r.window === '今日到期')
+    if (!todayMaint || Number(todayMaint.value) !== 1) {
+      throw new Error(`待保养今日到期期望 1，实际 ${JSON.stringify(askMaintain.rows)}`)
+    }
+
+    const askInspect = await runAskPlan({ metric: 'inspect_pending_count', groupBy: ['window'] })
+    if (!askInspect.ok) throw new Error(`待点检问数失败: ${askInspect.error?.message}`)
+    const todayInsp = askInspect.rows.find((r) => r.window === '今日到期')
+    if (!todayInsp || Number(todayInsp.value) !== 1) {
+      throw new Error(`待点检今日到期期望 1，实际 ${JSON.stringify(askInspect.rows)}`)
+    }
+
+    const askClarify = await runAskQuestion('今天停机多少？')
+    if (!('needClarify' in askClarify) || askClarify.options.length !== 3) {
+      throw new Error('「今天停机多少？」必须走确定性澄清并给 3 个选项')
     }
   } finally {
     globalThis.fetch = realFetch
@@ -1476,6 +1529,475 @@ async function testRepairHitGate(): Promise<void> {
   console.log(JSON.stringify({ ok: true, path: 'repair-hit-gate' }, null, 2))
 }
 
+
+async function testAskPlanValidation(): Promise<void> {
+  const { ASK_CHIPS, ASK_METRICS } = await import('./ask_catalog.js')
+  const { findAskChip, generateAskPlan, matchDeterministicClarify, validatePlan } = await import(
+    './ask_plan.js'
+  )
+  const { LlmError } = await import('./llm.js')
+
+  if (ASK_METRICS.length !== 10) throw new Error(`metric catalog expected 10, got ${ASK_METRICS.length}`)
+  if (ASK_CHIPS.length !== 9) throw new Error(`chip catalog expected 9, got ${ASK_CHIPS.length}`)
+  for (const chip of ASK_CHIPS) {
+    const hit = findAskChip(chip.question)
+    if (!hit || hit.id !== chip.id) throw new Error(`chip lookup failed: ${chip.id}`)
+    const v = validatePlan(chip.plan)
+    if (!v.ok) throw new Error(`chip plan invalid: ${chip.id} ${v.message}`)
+  }
+
+  const badPlans: Array<[string, unknown, string]> = [
+    ['sql top key', { metric: 'device_count', sql: 'select 1' }, 'invalid_plan'],
+    ['forbidden key', { metric: 'device_count', filters: { endpoints: ['x'] } }, 'invalid_plan'],
+    ['url value', { metric: 'device_count', filters: { equipment: ['http://evil/x'] } }, 'invalid_plan'],
+    ['api path', { metric: 'device_count', filters: { equipment: ['/api/md/formdata/Page'] } }, 'invalid_plan'],
+    ['sql value', { metric: 'device_count', filters: { equipment: ['select * from t'] } }, 'invalid_plan'],
+    ['pid value', { metric: 'device_count', filters: { equipment: ['pid: 234748346933318'] } }, 'invalid_plan'],
+    ['condition value', { metric: 'device_count', filters: { equipment: ['type=MONITOR'] } }, 'invalid_plan'],
+    ['unknown metric', { metric: 'secret_metric' }, 'unsupported_metric'],
+    ['unsupported dim', { metric: 'device_count', groupBy: ['status'] }, 'unsupported_dimension'],
+    ['too many dims', { metric: 'device_status_current', groupBy: ['workshop', 'status', 'equipment'] }, 'invalid_plan'],
+    ['filter not allowed', { metric: 'device_count', filters: { status: ['停机'] } }, 'invalid_plan'],
+    ['bad status enum', { metric: 'device_status_current', filters: { status: ['乱写'] } }, 'invalid_plan'],
+    ['urgent not bool', { metric: 'repair_count', filters: { urgent: 'yes' } }, 'invalid_plan'],
+    ['current with time', { metric: 'device_status_current', time: { preset: 'today' } }, 'invalid_plan'],
+    ['today with last7d', { metric: 'downtime_today_nonplan', time: { preset: 'last7d' } }, 'invalid_plan'],
+    [
+      'custom over limit',
+      { metric: 'repair_count', time: { preset: 'custom', from: '2026-01-01', to: '2026-02-15' } },
+      'over_limit',
+    ],
+    [
+      'custom reversed',
+      { metric: 'repair_count', time: { preset: 'custom', from: '2026-02-15', to: '2026-02-01' } },
+      'invalid_plan',
+    ],
+    ['unknown top key', { metric: 'device_count', foo: 1 }, 'invalid_plan'],
+    ['time extra key', { metric: 'repair_count', time: { preset: 'last7d', from: '2026-01-01' } }, 'invalid_plan'],
+  ]
+  for (const [name, raw, code] of badPlans) {
+    const r = validatePlan(raw)
+    if (r.ok) throw new Error(`expected reject: ${name}`)
+    if (r.code !== code) throw new Error(`expected ${code} for ${name}, got ${r.code}`)
+  }
+
+  const normStatus = validatePlan({ metric: 'device_status_current', filters: { status: ['工作中'] } })
+  if (!normStatus.ok || normStatus.plan.filters?.status?.[0] !== '运行中') {
+    throw new Error('status alias 工作中 should normalize to 运行中')
+  }
+  const normUrgent = validatePlan({ metric: 'repair_count', filters: { urgent: true }, limit: 999 })
+  if (!normUrgent.ok || normUrgent.plan.filters?.urgent !== true || normUrgent.plan.limit !== 50) {
+    throw new Error('urgent/limit normalization failed')
+  }
+  const normLow = validatePlan({ metric: 'repair_count', limit: 0 })
+  if (!normLow.ok || normLow.plan.limit !== 1) throw new Error('limit lower bound should clamp to 1')
+
+  const clarify = matchDeterministicClarify('今天停机多少？')
+  if (!clarify || clarify.options.length !== 3) throw new Error('ambiguous downtime question must clarify')
+  for (const opt of clarify.options) {
+    const v = validatePlan(opt.plan)
+    if (!v.ok) throw new Error(`clarify option plan invalid: ${opt.label}`)
+  }
+  if (matchDeterministicClarify('今天非计划停机累计时长') !== null) {
+    throw new Error('disambiguated cumulative duration must not clarify')
+  }
+  if (matchDeterministicClarify('今天停机的设备状态') !== null) {
+    throw new Error('disambiguated status question must not clarify')
+  }
+
+  let llmCalls = 0
+  const chipOutcome = await generateAskPlan('今天非计划停机最久的前 10 台设备', null, {
+    llm: async () => {
+      llmCalls += 1
+      throw new Error('chip must not call llm')
+    },
+  })
+  if (chipOutcome.kind !== 'plan' || chipOutcome.plan.metric !== 'downtime_today_nonplan' || llmCalls !== 0) {
+    throw new Error('chip must bypass llm')
+  }
+
+  const validPlan = await generateAskPlan('设备共多少台', null, {
+    llm: async () => '```json\n{"metric":"device_count"}\n```',
+  })
+  if (validPlan.kind !== 'plan' || validPlan.plan.metric !== 'device_count') {
+    throw new Error('llm valid plan should parse')
+  }
+
+  let attempts = 0
+  const retryPlan = await generateAskPlan('各车间设备数量', null, {
+    llm: async () => {
+      attempts += 1
+      return attempts === 1 ? '不是 JSON' : '{"metric":"device_count","groupBy":["workshop"]}'
+    },
+  })
+  if (retryPlan.kind !== 'plan' || attempts !== 2 || retryPlan.plan.groupBy?.[0] !== 'workshop') {
+    throw new Error(`retry once after invalid plan failed: attempts=${attempts}`)
+  }
+
+  let badAttempts = 0
+  const badPlan = await generateAskPlan('查一下数据', null, {
+    llm: async () => {
+      badAttempts += 1
+      return '{"metric":"device_count","sql":"select * from x"}'
+    },
+  })
+  if (badPlan.kind !== 'error' || badPlan.code !== 'invalid_plan' || badAttempts !== 2) {
+    throw new Error(`invalid llm plan must retry once then fail: attempts=${badAttempts}`)
+  }
+
+  const llmClarify = await generateAskPlan('各车间情况', null, {
+    llm: async () =>
+      JSON.stringify({
+        needClarify: '看哪个指标？',
+        options: [
+          { label: '设备数', plan: { metric: 'device_count' } },
+          { label: '停机排行', plan: { metric: 'downtime_today_nonplan', groupBy: ['equipment'], limit: 10 } },
+        ],
+      }),
+  })
+  if (llmClarify.kind !== 'clarify' || llmClarify.clarify.options.length !== 2) {
+    throw new Error('llm clarify object should validate')
+  }
+
+  const notConfigured = await generateAskPlan('各车间设备情况', null, {
+    llm: async () => {
+      throw new LlmError('not_configured', '未配置对话模型')
+    },
+  })
+  if (
+    notConfigured.kind !== 'error' ||
+    notConfigured.code !== 'not_configured' ||
+    !String(notConfigured.hint || '').includes('deepseek')
+  ) {
+    throw new Error('LlM not_configured should map with hint')
+  }
+
+  console.log(JSON.stringify({ ok: true, path: 'ask-plan-validate' }, null, 2))
+}
+
+async function testAskExecuteInjected(): Promise<void> {
+  const { buildAskCatalogPayload, formatAskAnswerMarkdown, runAskPlan, runAskQuestion } = await import(
+    './ask_narrate.js'
+  )
+  type AskAnswerT = Awaited<ReturnType<typeof runAskPlan>>
+
+  const now = new Date('2026-12-17T04:00:00Z')
+  const mkDev = (code: string, name: string, line: string): DeviceRecord => ({
+    id: `dt-${code}`,
+    name,
+    line,
+    assetCode: code,
+    mesCode: code,
+    costCenter: line,
+    model: '—',
+    vendor: '—',
+    online: true,
+    updatedAt: '2026-12-17T00:00:00+08:00',
+  })
+  const d1 = mkDev('ROU001', '锣机001', '成型车间')
+  const d2 = mkDev('ROU002', '锣机002', '成型车间')
+  const d3 = mkDev('ROU003', '钻孔003', '钻孔车间')
+  const ledger: DeviceRecord[] = [d1, d2, d3, { ...d1, id: 'dt-ROU001-dup' }]
+  const devices: DeviceRecord[] = [d1, d2, d3]
+  const byId = new Map(devices.map((d) => [d.id, d] as const))
+  const byCode = new Map(devices.map((d) => [d.assetCode, d] as const))
+  const live: MesPdmContext['live'] = new Map([
+    ['ROU001', { status: '停机中', oee: 0, progress: 0 }],
+    ['ROU002', { status: '工作中', oee: 0.85, progress: 0.4 }],
+    ['ROU003', { status: '工作中', oee: Number.NaN, progress: 0 }],
+  ])
+  const stopByCode: MesPdmContext['stopByCode'] = new Map([
+    ['ROU001', { seconds: 3660, parts: { stop: 3660, offline: 0, alarm: 0 }, line: '成型车间', source: 'eap_record' }],
+    ['ROU002', { seconds: 1800, parts: { stop: 1200, offline: 300, alarm: 300 }, line: '成型车间', source: 'eap_record' }],
+    ['ROU999', { seconds: 5400, parts: { stop: 5400, offline: 0, alarm: 0 }, line: '成型车间', source: 'eap_record' }],
+  ])
+  const repairOpenByCode: MesPdmContext['repairOpenByCode'] = new Map([
+    ['ROU001', { errorName: '主轴故障', statusName: '待派工' }],
+  ])
+  const maintRaw: MesPdmContext['maintRaw'] = [
+    { CID: 'M-OVER', CWC_NO: 'ROU002', CWC_NAME: '锣机002', CTEMP_NAME: '月度保养', CTEMP_NO: 'T1', CTASK_STAND_TIME_E: '2026-12-15 23:59:59.000', CPARENT_WC_NO: '成型车间' },
+    { CID: 'M-TODAY', CWC_NO: 'ROU002', CWC_NAME: '锣机002', CTEMP_NAME: '月度保养', CTEMP_NO: 'T1', CTASK_STAND_TIME_E: '2026-12-17 23:59:59.000', CPARENT_WC_NO: '成型车间' },
+    { CID: 'M-3D', CWC_NO: 'ROU003', CWC_NAME: '钻孔003', CTEMP_NAME: '周保养', CTEMP_NO: 'T2', CTASK_STAND_TIME_E: '2026-12-19 23:59:59.000', CPARENT_WC_NO: '钻孔车间' },
+    { CID: 'M-7D', CWC_NO: 'ROU001', CWC_NAME: '锣机001', CTEMP_NAME: '周保养', CTEMP_NO: 'T2', CTASK_STAND_TIME_E: '2026-12-23 23:59:59.000', CPARENT_WC_NO: '成型车间' },
+    { CID: 'M-UNDATED', CWC_NO: 'ROU001', CWC_NAME: '锣机001', CTEMP_NAME: '无日期保养' },
+    { CID: 'M-FAR', CWC_NO: 'ROU003', CWC_NAME: '钻孔003', CTEMP_NAME: '季度保养', CTASK_STAND_TIME_E: '2027-01-20 23:59:59.000', CPARENT_WC_NO: '钻孔车间' },
+    { CID: 'M-DONE', CWC_NO: 'ROU001', CSTATUS_NAME: '已完成', CTEMP_NAME: '月度保养' },
+  ]
+  const inspRaw: MesPdmContext['inspRaw'] = [
+    { CID: 'P-OVER', CWC_NO: 'ROU001', CWC_NAME: '锣机001', CTEMP_NAME: '开班点检', CTEMP_NO: 'P1', CTASK_STAND_TIME_E: '2026-12-16 11:50:00.000', CPARENT_WC_NO: '成型车间', CSTATUS: '1' },
+    { CID: 'P-TODAY', CWC_NO: 'ROU002', CWC_NAME: '锣机002', CTEMP_NAME: '开班点检', CTEMP_NO: 'P1', CTASK_STAND_TIME_E: '2026-12-17 11:50:00.000', CPARENT_WC_NO: '成型车间', CSTATUS: '1' },
+  ]
+  const ctx: MesPdmContext = {
+    devices,
+    ledgerDevices: ledger,
+    byId,
+    byCode,
+    live,
+    stopByCode,
+    repairs: [],
+    repairOpenByCode,
+    maintRaw,
+    inspRaw,
+    cacheAt: now.getTime() - 30_000,
+    stopHoursPending: false,
+    stopHoursSource: 'eap_record',
+  }
+
+  const mkTicket = (over: Partial<RepairTicket> & { id: string; repairCode: string }): RepairTicket => ({
+    repairId: 1,
+    equipmentCode: 'ROU001',
+    equipmentName: '锣机001',
+    faultCode: 'JX',
+    faultName: '机械故障',
+    faultDesc: '',
+    status: '1',
+    statusName: '待派工',
+    urgent: false,
+    affectProduct: false,
+    applyAt: '2026-12-16 08:00:00',
+    applyBy: 'x',
+    startAt: null,
+    endAt: null,
+    workshop: '',
+    diagnosable: false,
+    ...over,
+  })
+  const repairItems: RepairTicket[] = [
+    mkTicket({ id: 'r1', repairCode: 'RE-1', equipmentCode: 'ROU001', urgent: true, applyAt: '2026-12-16 08:00:00' }),
+    mkTicket({ id: 'r2', repairCode: 'RE-2', equipmentCode: 'ROU002', statusName: '已完成', applyAt: '2026-12-15 09:00:00', endAt: '2026-12-15 12:00:00', faultName: '电气故障', faultCode: 'DQ', workshop: '成型车间' }),
+    mkTicket({ id: 'r3', repairCode: 'RE-3', equipmentCode: 'ROU002', statusName: '待派工', applyAt: '2026-12-17 10:00:00', faultName: '机械故障', workshop: '成型车间' }),
+  ]
+  const mkPdm = (
+    over: Partial<PdmScheduleItem> & {
+      id: string
+      kind: PdmScheduleItem['kind']
+      windowDays: number
+      priority: PdmScheduleItem['priority']
+    },
+  ): PdmScheduleItem => ({
+    deviceId: 'dt-ROU001',
+    equipmentCode: 'ROU001',
+    equipmentName: '锣机001',
+    workshop: '成型车间',
+    reasonSummary: '测试排程',
+    actionHint: '测试动作',
+    confidence: 0.5,
+    dueAt: null,
+    overdueDays: null,
+    openRepairTicketId: null,
+    evidence: [],
+    gaps: [],
+    ...over,
+  })
+  const pdmItems: PdmScheduleItem[] = [
+    mkPdm({ id: 'pd-1', kind: 'maintain', windowDays: 0, priority: 'high' }),
+    mkPdm({ id: 'pd-2', kind: 'inspect', windowDays: 2, priority: 'medium', equipmentCode: 'ROU002', equipmentName: '锣机002' }),
+    mkPdm({ id: 'pd-3', kind: 'repair_risk', windowDays: 5, priority: 'low', equipmentCode: 'ROU003', equipmentName: '钻孔003', workshop: '钻孔车间' }),
+    mkPdm({ id: 'pd-4', kind: 'maintain', windowDays: 9, priority: 'low' }),
+  ]
+  const stopState = { pending: false, source: 'eap_record' }
+  let lastRange: { from: string; to: string } | null = null
+  const last = (): { from: string; to: string } | null => lastRange
+  const src: AskSource = {
+    mode: 'injected',
+    now,
+    getContext: async () => ctx,
+    stopHours: () => stopState,
+    listPdmItems: async () => ({ items: pdmItems, total: 5 }),
+    queryRepairs: async (from, to) => {
+      lastRange = { from, to }
+      return { items: repairItems, rowsFetched: 300, totalRows: 345, truncated: true, pages: 3 }
+    },
+  }
+
+  const rowMap = (a: AskAnswerT, key: string): Record<string, number> => {
+    const out: Record<string, number> = {}
+    for (const r of a.rows) out[String(r[key] ?? '')] = Number(r.value)
+    return out
+  }
+
+  // 1) 设备总数：台账重复编码去重，按车间分组
+  const dc = await runAskPlan({ metric: 'device_count' }, '', src)
+  if (!dc.ok || Number(dc.rows[0]?.value) !== 3) throw new Error(`device_count expected 3, got ${JSON.stringify(dc.rows)}`)
+  if (!dc.chart || dc.chart.type !== 'kpi' || dc.chart.value !== 3) throw new Error('device_count chart should be kpi')
+  if (!dc.conclusion.includes('3')) throw new Error(`device_count conclusion missing value: ${dc.conclusion}`)
+  if (dc.freshness.ageSec !== 30 || !dc.freshness.cached) throw new Error(`freshness expected cached 30s, got ${JSON.stringify(dc.freshness)}`)
+  const dcw = await runAskPlan({ metric: 'device_count', groupBy: ['workshop'] }, '', src)
+  const dcwMap = rowMap(dcw, 'workshop')
+  if (!dcw.ok || dcwMap['成型车间'] !== 2 || dcwMap['钻孔车间'] !== 1) {
+    throw new Error(`device_count by workshop mismatch: ${JSON.stringify(dcwMap)}`)
+  }
+  if (!dcw.chart || dcw.chart.type !== 'bar') throw new Error('grouped device_count chart should be bar')
+
+  // 2) 当前状态：MONITOR 联机覆盖口径 + 覆盖缺口
+  const st = await runAskPlan({ metric: 'device_status_current' }, '', src)
+  const stMap = rowMap(st, 'status')
+  if (!st.ok || stMap['运行中'] !== 2 || stMap['停机'] !== 1) {
+    throw new Error(`status distribution mismatch: ${JSON.stringify(stMap)}`)
+  }
+  if (!st.chart || st.chart.type !== 'pie') throw new Error('status distribution should use pie chart')
+  if (!st.gaps.some((g) => g.includes('当前状态仅覆盖'))) throw new Error('status coverage gap missing')
+  const stStop = await runAskPlan({ metric: 'device_status_current', filters: { status: ['停机'] } }, '', src)
+  if (!stStop.ok || Number(stStop.totals?.value) !== 1 || rowMap(stStop, 'status')['停机'] !== 1) {
+    throw new Error(`status filter 停机 mismatch: ${JSON.stringify(stStop.rows)}`)
+  }
+
+  // 3) OEE：仅 MONITOR 联机，缺 COEE 不计入分母
+  const oee = await runAskPlan({ metric: 'device_oee_current' }, '', src)
+  if (!oee.ok || Number(oee.rows[0]?.value) !== 42.5) {
+    throw new Error(`device_oee_current expected 42.5, got ${JSON.stringify(oee.rows)}`)
+  }
+  if (!oee.gaps.some((g) => g.includes('1 台联机设备缺 COEE'))) throw new Error('missing COEE gap missing')
+  const woee = await runAskPlan({ metric: 'workshop_oee_current' }, '', src)
+  const woeeMap = rowMap(woee, 'workshop')
+  if (!woee.ok || woeeMap['成型车间'] !== 42.5) throw new Error(`workshop OEE mismatch: ${JSON.stringify(woeeMap)}`)
+  if (woee.rows.some((r) => r.workshop === '钻孔车间')) throw new Error('workshop without finite OEE must not appear')
+
+  // 4) 今日非计划停机：每设备总时长与原因切片可对账，非联机设备不计
+  const dt = await runAskPlan(
+    { metric: 'downtime_today_nonplan', groupBy: ['equipment'], sort: { field: 'value', dir: 'desc' }, limit: 10 },
+    '',
+    src,
+  )
+  const dtMap = rowMap(dt, 'equipment')
+  if (!dt.ok || dtMap['ROU001'] !== 1.02 || dtMap['ROU002'] !== 0.5 || dtMap['ROU999'] !== undefined) {
+    throw new Error(`downtime by equipment mismatch: ${JSON.stringify(dtMap)}`)
+  }
+  if (Number(dt.totals?.value) !== 1.52) throw new Error(`downtime total expected 1.52, got ${JSON.stringify(dt.totals)}`)
+  if (dt.freshness.pending) throw new Error('downtime should not be pending when eap complete')
+  if (dt.gaps.some((g) => g.includes('补全中'))) throw new Error('unexpected pending gap')
+  const dr = await runAskPlan({ metric: 'downtime_today_nonplan', groupBy: ['reason'] }, '', src)
+  const drMap = rowMap(dr, 'reason')
+  if (!dr.ok || drMap['维修中'] !== 1.02 || drMap['其他停机'] !== 0.34 || drMap['报警'] !== 0.08 || drMap['离线'] !== 0.08) {
+    throw new Error(`downtime by reason mismatch: ${JSON.stringify(drMap)}`)
+  }
+  if (!dr.chart || dr.chart.type !== 'pie') throw new Error('reason distribution should use pie chart')
+  const dtLimit = await runAskPlan(
+    { metric: 'downtime_today_nonplan', groupBy: ['equipment'], limit: 1 },
+    '',
+    src,
+  )
+  if (!dtLimit.ok || dtLimit.rows.length !== 1) throw new Error('downtime limit 1 should return 1 row')
+  if (!dtLimit.gaps.some((g) => g.includes('共 2 组') && g.includes('limit=1'))) {
+    throw new Error(`limit truncation gap missing: ${JSON.stringify(dtLimit.gaps)}`)
+  }
+  ctx.stopHoursPending = true
+  stopState.pending = true
+  const dtPending = await runAskPlan({ metric: 'downtime_today_nonplan', groupBy: ['equipment'] }, '', src)
+  ctx.stopHoursPending = false
+  stopState.pending = false
+  if (!dtPending.ok || !dtPending.freshness.pending || !dtPending.gaps.some((g) => g.includes('停机汇总仍在补全中'))) {
+    throw new Error('downtime pending flag/gap missing')
+  }
+
+  // 5) 维修单：时间窗、未闭环过滤、截断缺口
+  lastRange = null
+  const rc = await runAskPlan({ metric: 'repair_count' }, '', src)
+  if (!rc.ok || Number(rc.rows[0]?.value) !== 3) throw new Error(`repair_count expected 3, got ${JSON.stringify(rc.rows)}`)
+  const range1 = last() 
+  if (!range1 || range1.from !== '2026-12-11' || range1.to !== '2026-12-17') {
+    throw new Error(`repair_count time range mismatch: ${JSON.stringify(range1)}`)
+  }
+  if (!rc.gaps.some((g) => g.includes('维修单查询已截断'))) throw new Error('repair truncation gap missing')
+  lastRange = null
+  const ro = await runAskPlan({ metric: 'repair_open_count' }, '', src)
+  if (!ro.ok || Number(ro.rows[0]?.value) !== 2) throw new Error(`repair_open_count expected 2, got ${JSON.stringify(ro.rows)}`)
+  const range2 = last()
+  if (!range2 || range2.from !== '2026-11-18' || range2.to !== '2026-12-17') {
+    throw new Error(`repair_open_count default range mismatch: ${JSON.stringify(range2)}`)
+  }
+  const rUrgent = await runAskPlan({ metric: 'repair_count', filters: { urgent: true } }, '', src)
+  if (!rUrgent.ok || Number(rUrgent.rows[0]?.value) !== 1) throw new Error('urgent filter mismatch')
+  const rStatus = await runAskPlan({ metric: 'repair_count', filters: { status: ['待派工'] } }, '', src)
+  if (!rStatus.ok || Number(rStatus.rows[0]?.value) !== 2) throw new Error('status filter mismatch')
+  const rFault = await runAskPlan({ metric: 'repair_count', groupBy: ['fault'] }, '', src)
+  const rFaultMap = rowMap(rFault, 'fault')
+  if (!rFault.ok || rFaultMap['机械故障'] !== 2 || rFaultMap['电气故障'] !== 1) {
+    throw new Error(`repair by fault mismatch: ${JSON.stringify(rFaultMap)}`)
+  }
+
+  // 6) 待保养 / 待点检：窗口分桶、缺日期与超窗缺口
+  const mt = await runAskPlan({ metric: 'maintain_pending_count', groupBy: ['window'] }, '', src)
+  const mtMap = rowMap(mt, 'window')
+  if (
+    !mt.ok ||
+    mtMap['已逾期'] !== 1 ||
+    mtMap['今日到期'] !== 1 ||
+    mtMap['1–3 日'] !== 1 ||
+    mtMap['4–7 日'] !== 1 ||
+    mtMap['无日期'] !== 1
+  ) {
+    throw new Error(`maintain window buckets mismatch: ${JSON.stringify(mtMap)}`)
+  }
+  if (!mt.gaps.some((g) => g.includes('其中 1 条任务缺到期日期'))) throw new Error('maintain undated gap missing')
+  if (!mt.gaps.some((g) => g.includes('另有 1 条任务超出 7 日主表'))) throw new Error('maintain out-of-window gap missing')
+  const mtOverdue = await runAskPlan({ metric: 'maintain_pending_count', filters: { window: ['overdue'] } }, '', src)
+  if (!mtOverdue.ok || Number(mtOverdue.rows[0]?.value) !== 1) throw new Error('maintain overdue filter mismatch')
+  const ip = await runAskPlan({ metric: 'inspect_pending_count', groupBy: ['window'] }, '', src)
+  const ipMap = rowMap(ip, 'window')
+  if (!ip.ok || ipMap['已逾期'] !== 1 || ipMap['今日到期'] !== 1) {
+    throw new Error(`inspect window buckets mismatch: ${JSON.stringify(ipMap)}`)
+  }
+  const ipOverdue = await runAskPlan({ metric: 'inspect_pending_count', filters: { window: ['overdue'] } }, '', src)
+  if (!ipOverdue.ok || Number(ipOverdue.rows[0]?.value) !== 1) throw new Error('inspect overdue filter mismatch')
+
+  // 7) 提前排程：窗口 ≤7 日、kind/window 归一展示、截断缺口
+  const pdm = await runAskPlan({ metric: 'pdm_schedule_count', groupBy: ['kind', 'window'] }, '', src)
+  if (!pdm.ok || pdm.rows.length !== 3 || Number(pdm.totals?.value) !== 3) {
+    throw new Error(`pdm schedule mismatch: ${JSON.stringify(pdm.rows)}`)
+  }
+  const pdmKinds = new Set(pdm.rows.map((r) => String(r.kind)))
+  if (!pdmKinds.has('保养') || !pdmKinds.has('点检') || !pdmKinds.has('维修风险')) {
+    throw new Error(`pdm kind display mismatch: ${JSON.stringify(pdm.rows)}`)
+  }
+  if (!pdm.gaps.some((g) => g.includes('排程条目共 5 条'))) throw new Error('pdm truncation gap missing')
+
+  // 8) 空结果与非法计划
+  const empty = await runAskPlan({ metric: 'device_status_current', filters: { workshop: ['不存在车间'] } }, '', src)
+  if (!empty.ok || empty.rows.length !== 0 || Number(empty.totals?.value) !== 0) {
+    throw new Error(`empty filter result expected 0 rows: ${JSON.stringify(empty.rows)}`)
+  }
+  if (empty.chart !== null) throw new Error('empty result must not render chart')
+  if (!empty.gaps.some((g) => g.includes('按当前过滤条件无匹配数据'))) throw new Error('empty filter gap missing')
+  if (!empty.conclusion.includes('当前无匹配数据')) throw new Error('empty conclusion mismatch')
+  const bad = await runAskPlan({ metric: 'device_count', sql: 'select 1' }, '', src)
+  if (bad.ok || bad.error?.code !== 'invalid_plan') throw new Error('invalid plan should return errorAnswer')
+
+  // 9) 问数入口：空问题、chip 直通、确定性澄清、澄清选项执行
+  const emptyQ = await runAskQuestion('   ', undefined, src)
+  if ('needClarify' in emptyQ || emptyQ.ok !== false || emptyQ.error?.code !== 'invalid_plan') {
+    throw new Error('empty question should error invalid_plan')
+  }
+  const chipA = await runAskQuestion('当前各车间平均 OEE 是多少', undefined, src)
+  if ('needClarify' in chipA || !chipA.ok || Number(chipA.rows[0]?.value) !== 42.5) {
+    throw new Error('OEE chip should run without llm')
+  }
+  const clarify = await runAskQuestion('今天停机多少？', undefined, src)
+  if (!('needClarify' in clarify) || clarify.options.length !== 3) {
+    throw new Error('downtime ambiguity must clarify with 3 options')
+  }
+  const opt0 = await runAskPlan(clarify.options[0].plan, '当前停机台数', src)
+  if (!opt0.ok || Number(opt0.totals?.value) !== 1) throw new Error('clarify option 0 execution mismatch')
+
+  // 10) Markdown 工具输出与目录
+  const md = formatAskAnswerMarkdown(dc)
+  for (const needle of ['问题：', '口径：', '来源：', '接口（只读）：', '可继续问：', dc.conclusion]) {
+    if (!md.includes(needle)) throw new Error(`markdown answer missing: ${needle}`)
+  }
+  const mdClarify = formatAskAnswerMarkdown(clarify)
+  if (!mdClarify.includes('需要澄清：') || !mdClarify.includes('1. ')) throw new Error('clarify markdown mismatch')
+  const mdBad = formatAskAnswerMarkdown(bad)
+  if (!mdBad.includes('失败 · invalid_plan')) throw new Error('error markdown mismatch')
+  const cat = buildAskCatalogPayload()
+  if (!cat.ok || cat.metrics.length !== 10 || cat.chips.length !== 9) throw new Error('catalog payload mismatch')
+  if (cat.limits.maxRows !== 50 || cat.limits.historyMaxDays !== 31) throw new Error('catalog limits mismatch')
+  if ('password' in (cat as unknown as Record<string, unknown>) || 'apiKey' in (cat as unknown as Record<string, unknown>)) {
+    throw new Error('catalog must not expose credentials')
+  }
+
+  console.log(JSON.stringify({ ok: true, path: 'ask-execute-injected' }, null, 2))
+}
+
 async function main(): Promise<void> {
   await testMockPath()
   await testMesMappingStub()
@@ -1489,6 +2011,8 @@ async function main(): Promise<void> {
   await testKbMissGuide()
   await testNoSilentMock()
   await testRepairHitGate()
+  await testAskPlanValidation()
+  await testAskExecuteInjected()
 }
 
 main().catch((e) => {

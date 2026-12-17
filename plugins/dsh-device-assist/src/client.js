@@ -1,6 +1,6 @@
 /**
  * 左侧栏「AI 设备分析助手」：紧扣实时采集 / 健康诊断 / 根因研判 / 预测维护 / 停机损失
- * BUILD_MARK: device-assist-0.2.79-harden2
+ * BUILD_MARK: device-assist-0.3.0-ask
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-device-assist',
@@ -263,11 +263,11 @@ window.__ModuleLoader__.load({
     function ensureCss() {
       if (typeof document === 'undefined') return
       var old = document.getElementById(CSS_ID)
-      if (old && old.getAttribute('data-v') === 'proto-42-rca-open-only') return
+      if (old && old.getAttribute('data-v') === 'ask-panel-v1') return
       if (old && old.parentNode) old.parentNode.removeChild(old)
       var s = document.createElement('style')
       s.id = CSS_ID
-      s.setAttribute('data-v', 'proto-42-rca-open-only')
+      s.setAttribute('data-v', 'ask-panel-v1')
       s.textContent = [
         '@keyframes da-fade-up{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}',
         '@keyframes da-spin{to{transform:rotate(360deg)}}',
@@ -738,6 +738,40 @@ window.__ModuleLoader__.load({
         '@media(max-width:1250px){.da-kpi-grid{grid-template-columns:repeat(3,1fr)}.da-grid-2{grid-template-columns:1fr}.da-rca-layout{grid-template-columns:minmax(240px,280px) minmax(0,1fr)}.da-two-col{grid-template-columns:1fr}.da-rca-ev-grid{grid-template-columns:1fr}}',
         '@media(max-width:900px){.da-rca-layout{grid-template-columns:1fr}.da-pipeline .da-step:after{display:none}.da-rca-queue.da-panel{position:static}}',
         '@media(max-width:720px){.da-kpi-grid{grid-template-columns:repeat(2,1fr)}.da-metric-grid{grid-template-columns:1fr 1fr}.da-two-col{grid-template-columns:1fr}.da-rca-layout{grid-template-columns:1fr}.da-rca-ev-grid{grid-template-columns:1fr}}',
+        '.da-ask-form{display:flex;gap:8px;align-items:center;margin-bottom:10px}',
+        '.da-ask-input{flex:1;min-width:0;height:36px}',
+        '.da-ask-chips{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:4px}',
+        '.da-ask-chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 11px;font:inherit;font-size:11.5px;color:var(--ink2);cursor:pointer;transition:.15s}',
+        '.da-ask-chip:hover{border-color:var(--brand);color:var(--brand);background:var(--brand-soft)}',
+        '.da-ask-chip:disabled{opacity:.5;cursor:not-allowed}',
+        '.da-ask-tip{font-size:11.5px;color:#9a5b08;background:#fff9f0;border:1px solid #f0d9b5;border-radius:8px;padding:8px 11px;margin-bottom:10px;line-height:1.5}',
+        '.da-ask-understood{font-size:13px;font-weight:600;color:var(--ink);line-height:1.5;margin-bottom:4px}',
+        '.da-ask-conclusion{font-size:14px;font-weight:700;color:var(--brand);line-height:1.55;margin-bottom:6px}',
+        '.da-ask-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11.5px;color:var(--ink3);margin-bottom:12px}',
+        '.da-ask-kpi-box{padding:14px 16px;border:1px solid var(--line2);border-radius:10px;background:linear-gradient(135deg,#f8fafc,#fff);margin-bottom:12px}',
+        '.da-ask-kpi-val{font-size:30px;font-weight:800;letter-spacing:-.6px;font-variant-numeric:tabular-nums;color:var(--ink);line-height:1.25;margin-top:2px}',
+        '.da-ask-kpi-val small{font-size:13px;font-weight:600;color:var(--ink2);margin-left:4px}',
+        'div.da-ask-chart{height:230px;min-height:200px}',
+        '.da-ask-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:9px;margin-bottom:12px}',
+        'table.da-ask-table tbody tr{cursor:default}',
+        '.da-ask-link{border:0;background:none;padding:0;font:inherit;font-size:12px;color:var(--brand);font-weight:600;cursor:pointer;text-decoration:underline}',
+        '.da-ask-link:hover{color:#0f45b0}',
+        '.da-ask-details{border-top:1px dashed var(--line);padding:8px 0;font-size:12px;color:var(--ink2);line-height:1.6}',
+        '.da-ask-details summary{cursor:pointer;font-weight:600;color:var(--ink2);outline:none;user-select:none}',
+        '.da-ask-details .da-ask-calibre{margin:6px 0 0;color:var(--ink2);line-height:1.65}',
+        '.da-ask-endpoints{margin-top:5px;font-size:11px;color:var(--ink3);word-break:break-all}',
+        '.da-ask-list{margin:6px 0 0;padding-left:16px;line-height:1.6}',
+        '.da-ask-list li{margin-bottom:3px}',
+        '.da-ask-gap-list{margin:6px 0 0;padding-left:16px;line-height:1.6;color:#a15a12}',
+        '.da-ask-followups{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin-top:10px}',
+        '.da-ask-follow-label{font-size:11.5px;color:var(--ink3)}',
+        '.da-ask-clarify-q{font-size:13px;font-weight:600;color:var(--ink);margin:8px 0 10px;line-height:1.55}',
+        '.da-ask-clarify-opts{display:flex;flex-wrap:wrap;gap:8px}',
+        '.da-ask-opt{border:1px solid #c9d8f5;background:var(--brand-soft);color:var(--brand);border-radius:8px;padding:8px 13px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;transition:.15s;text-align:left}',
+        '.da-ask-opt:hover{border-color:var(--brand);background:#ddeaff}',
+        '.da-ask-opt:disabled{opacity:.5;cursor:not-allowed}',
+        '.da-ask-err-line{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:var(--ink);line-height:1.55;margin-top:8px}',
+        '.da-ask-hint{font-size:12px;color:var(--ink2);margin:8px 0 0;line-height:1.55}',
       ].join('\n')
       document.head.appendChild(s)
     }
@@ -1639,6 +1673,39 @@ window.__ModuleLoader__.load({
           })
           .finally(function () {
             setBusy('')
+          })
+      }
+
+      /** 问数表格里的设备编码 → 复用右侧设备抽屉（不切页签） */
+      function openEquipmentFromAsk(code) {
+        var key = String(code || '').trim()
+        if (!key) return
+        function pick(list) {
+          for (var i = 0; i < (list || []).length; i++) {
+            var d = list[i]
+            if (!d) continue
+            if (d.id === key || d.mesCode === key || d.assetCode === key) return d
+            if (equipmentCodeMatch(d.assetCode, key) || equipmentCodeMatch(d.mesCode, key)) return d
+          }
+          return null
+        }
+        var hit = pick(devices)
+        if (hit) {
+          peekDevice(hit.id)
+          return
+        }
+        api('/api/overview')
+          .then(function (data) {
+            var found = pick((data && data.devices) || [])
+            if (!found) {
+              flashToast(false, '未找到设备 ' + key)
+              return
+            }
+            setOverview(data)
+            peekDevice(found.id)
+          })
+          .catch(function (e) {
+            flashToast(false, String(e.message || e))
           })
       }
 
@@ -2673,7 +2740,9 @@ window.__ModuleLoader__.load({
                 ? '实时 · ' + overview.source.label
                 : tab === 'reports' || tab === 'plan'
                   ? PANEL_LABEL
-                  : '待加载',
+                  : tab === 'ask'
+                    ? '鼎泰 MES · 只读问数'
+                    : '待加载',
           ),
         ),
         h(
@@ -2683,6 +2752,7 @@ window.__ModuleLoader__.load({
             ['decide', '总览驾驶舱'],
             ['plan', '故障根因研判'],
             ['reports', '预测性维护'],
+            ['ask', '问数'],
           ].map(function (t) {
             return h(
               'button',
@@ -5298,6 +5368,10 @@ window.__ModuleLoader__.load({
               })()
             : null,
 
+          tab === 'ask'
+            ? h(AskPanel, { onOpenEquipment: openEquipmentFromAsk })
+            : null,
+
         ),
         h('div', {
           className: 'da-mask' + (drawerOpen ? ' show' : ''),
@@ -6007,6 +6081,618 @@ window.__ModuleLoader__.load({
           },
         },
         [h(DeviceIcon, { size: wide ? 16 : 18 }), wide ? h('span', null, PANEL_LABEL) : null],
+      )
+    }
+
+    function askChartOption(chart) {
+      if (!chart) return null
+      var type = chart.type
+      if (type === 'bar' || type === 'line') {
+        var x = chart.x || []
+        var longX = x.some(function (v) {
+          return String(v).length > 6
+        })
+        return {
+          grid: { left: 12, right: 16, top: 28, bottom: longX ? 58 : 28, containLabel: true },
+          tooltip: { trigger: 'axis' },
+          xAxis: {
+            type: 'category',
+            data: x,
+            axisTick: { show: false },
+            axisLine: { lineStyle: { color: '#e6e9ef' } },
+            axisLabel: {
+              color: '#667085',
+              fontSize: 10,
+              interval: 0,
+              rotate: longX ? 28 : 0,
+            },
+          },
+          yAxis: {
+            type: 'value',
+            axisLabel: { color: '#98a2b3', fontSize: 10 },
+            splitLine: { lineStyle: { color: '#f3f4f6' } },
+          },
+          series: (chart.series || []).map(function (s) {
+            return {
+              name: s.name || '数值',
+              type: type,
+              data: s.data || [],
+              smooth: type === 'line',
+              barMaxWidth: 26,
+              itemStyle: {
+                color: '#1554d1',
+                borderRadius: type === 'bar' ? [5, 5, 0, 0] : 0,
+              },
+              lineStyle: { width: 2, color: '#1554d1' },
+              areaStyle: type === 'line' ? { color: 'rgba(21,84,209,.10)' } : undefined,
+              label: {
+                show: type === 'bar',
+                position: 'top',
+                fontSize: 10,
+                color: '#475467',
+              },
+            }
+          }),
+        }
+      }
+      if (type === 'pie') {
+        var names = chart.x || []
+        var first = (chart.series && chart.series[0]) || { name: '数值', data: [] }
+        var data = names.map(function (name, i) {
+          return { name: name, value: Number((first.data || [])[i]) || 0 }
+        })
+        return {
+          tooltip: { trigger: 'item' },
+          legend: { bottom: 0, textStyle: { color: '#475467', fontSize: 10 } },
+          series: [
+            {
+              name: first.name || '数值',
+              type: 'pie',
+              radius: ['40%', '66%'],
+              center: ['50%', '43%'],
+              avoidLabelOverlap: true,
+              itemStyle: { borderColor: '#fff', borderWidth: 2 },
+              label: {
+                show: data.length <= 6,
+                fontSize: 10,
+                color: '#475467',
+                formatter: '{b}\n{d}%',
+              },
+              data: data,
+            },
+          ],
+        }
+      }
+      return null
+    }
+
+    function AskPanel(props) {
+      ensureCss()
+      var catState = useState(null)
+      var catalog = catState[0]
+      var setCatalog = catState[1]
+      var catErrState = useState('')
+      var catErr = catErrState[0]
+      var setCatErr = catErrState[1]
+      var qState = useState('')
+      var question = qState[0]
+      var setQuestion = qState[1]
+      var busyState = useState(false)
+      var busy = busyState[0]
+      var setBusy = busyState[1]
+      var resState = useState(null)
+      var result = resState[0]
+      var setResult = resState[1]
+      var lastPlanState = useState(null)
+      var lastPlan = lastPlanState[0]
+      var setLastPlan = lastPlanState[1]
+      var seqState = useState(0)
+      var seq = seqState[0]
+      var setSeq = seqState[1]
+      var msgState = useState('')
+      var msg = msgState[0]
+      var setMsg = msgState[1]
+
+      useEffect(function () {
+        var dead = false
+        api('/api/ask-data/catalog')
+          .then(function (data) {
+            if (!dead) setCatalog(data)
+          })
+          .catch(function (e) {
+            if (!dead) setCatErr(String((e && e.message) || e))
+          })
+        return function () {
+          dead = true
+        }
+      }, [])
+
+      function applyPayload(data) {
+        setResult(data)
+        setSeq(function (n) {
+          return n + 1
+        })
+        if (data && data.plan) setLastPlan(data.plan)
+        setMsg('')
+      }
+
+      function handleErr(e, fallbackQuestion) {
+        var p = e && e.payload
+        if (p && typeof p === 'object' && (p.error || p.needClarify || p.ok === false)) {
+          applyPayload(p)
+          return
+        }
+        flashToast(false, String((e && e.message) || e))
+        applyPayload({
+          ok: false,
+          question: fallbackQuestion || '',
+          plan: null,
+          understood: '',
+          conclusion: '',
+          asOf: '',
+          freshness: { cached: false, ageSec: 0 },
+          source: { label: '', endpoints: [] },
+          calibre: '',
+          columns: [],
+          rows: [],
+          chart: null,
+          evidence: [],
+          gaps: [],
+          followups: [],
+          error: {
+            code: 'network',
+            message: String((e && e.message) || e),
+            hint: '请确认本机插件服务在运行（端口 ' + port() + '）',
+          },
+        })
+      }
+
+      function ask(qRaw, keepPlan) {
+        if (busy) return
+        var q = String(qRaw != null ? qRaw : question).trim()
+        if (!q) {
+          setMsg('请输入要查询的问题')
+          return
+        }
+        setQuestion(q)
+        setBusy(true)
+        setMsg('')
+        var body = { question: q }
+        if (keepPlan !== false && lastPlan) body.lastPlan = lastPlan
+        api('/api/ask-data', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+          .then(function (data) {
+            applyPayload(data)
+          })
+          .catch(function (e) {
+            handleErr(e, q)
+          })
+          .finally(function () {
+            setBusy(false)
+          })
+      }
+
+      function executePlan(plan, label) {
+        if (busy) return
+        setBusy(true)
+        setMsg('')
+        if (label) setQuestion(label)
+        api('/api/ask-data/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ plan: plan, question: label || '' }),
+        })
+          .then(function (data) {
+            applyPayload(data)
+          })
+          .catch(function (e) {
+            handleErr(e, label || '')
+          })
+          .finally(function () {
+            setBusy(false)
+          })
+      }
+
+      function findChip(text) {
+        var chips = (catalog && catalog.chips) || []
+        var key = String(text || '').replace(/\s+/g, '')
+        for (var i = 0; i < chips.length; i++) {
+          var c = chips[i]
+          if (
+            String(c.question || '').replace(/\s+/g, '') === key ||
+            String(c.label || '').replace(/\s+/g, '') === key
+          ) {
+            return c
+          }
+        }
+        return null
+      }
+
+      function askFollowup(text) {
+        var chip = findChip(text)
+        if (chip) {
+          executePlan(chip.plan, chip.question)
+          return
+        }
+        ask(text, true)
+      }
+
+      function openEquip(code) {
+        if (props && typeof props.onOpenEquipment === 'function') props.onOpenEquipment(code)
+      }
+
+      var chips = (catalog && catalog.chips) || []
+      var chipsNode = null
+      if (!catalog && !catErr) {
+        chipsNode = h('span', { className: 'da-muted' }, '正在加载指标目录…')
+      } else if (catErr) {
+        chipsNode = h(
+          'div',
+          { className: 'da-ask-tip', style: { marginBottom: 0 } },
+          '指标目录加载失败：' + catErr + '（请确认本机插件服务在运行，端口 ' + port() + '）',
+        )
+      } else if (chips.length) {
+        chipsNode = h(
+          'div',
+          { className: 'da-ask-chips' },
+          chips.map(function (c) {
+            return h(
+              'button',
+              {
+                key: c.id,
+                type: 'button',
+                className: 'da-ask-chip',
+                disabled: busy,
+                title: '快捷问题（预置查询计划，不依赖 LLM）',
+                onClick: function () {
+                  executePlan(c.plan, c.question)
+                },
+              },
+              c.label,
+            )
+          }),
+        )
+      }
+
+      var configTips = []
+      if (catalog && !catalog.mesConfigured) {
+        configTips.push(
+          h(
+            'div',
+            { className: 'da-ask-tip', key: 'mes-tip' },
+            '尚未配置鼎泰 MES：请到「系统设置 → 设备MES」填写只读账号，否则问数无法取数。',
+          ),
+        )
+      }
+      if (catalog && !catalog.llmConfigured) {
+        configTips.push(
+          h(
+            'div',
+            { className: 'da-ask-tip', key: 'llm-tip' },
+            '自由问句未配置 LLM：请到系统配置填写 WorkBuddy deepseek；快捷问题、澄清选项与追问仍可直接取数。',
+          ),
+        )
+      }
+
+      var heading = h('div', { className: 'da-page-head' }, [
+        h('div', null, [
+          h('h1', null, '问数'),
+          h(
+            'p',
+            null,
+            '用鼎泰 MES 只读接口直接取数：数字 + 图表 + 口径 + 证据；不写回、不扫大表',
+          ),
+        ]),
+        h('div', { className: 'da-head-actions' }, [
+          h(
+            'span',
+            { className: 'da-chip' },
+            catalog
+              ? catalog.mesConfigured
+                ? '鼎泰 MES · 只读'
+                : 'MES 未配置'
+              : '鼎泰 MES · 只读',
+          ),
+        ]),
+      ])
+
+      var inputRow = h('div', { className: 'da-ask-form' }, [
+        h('input', {
+          className: 'da-input da-ask-input',
+          type: 'text',
+          value: question,
+          placeholder: '例如：今天非计划停机最久的前 10 台设备 / 近 7 天各车间维修单量',
+          disabled: busy,
+          onChange: function (e) {
+            setQuestion(e.target.value)
+          },
+          onKeyDown: function (e) {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              ask()
+            }
+          },
+        }),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'da-btn primary',
+            disabled: busy,
+            onClick: function () {
+              ask()
+            },
+          },
+          busy ? '查询中…' : '查询',
+        ),
+        result
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'da-btn',
+                disabled: busy,
+                onClick: function () {
+                  setResult(null)
+                  setLastPlan(null)
+                  setQuestion('')
+                  setMsg('')
+                },
+              },
+              '清空',
+            )
+          : null,
+      ])
+
+      var resultView = null
+      if (result && result.needClarify) {
+        resultView = h('div', { className: 'da-panel da-ask-panel' }, [
+          h('div', { className: 'da-panel-title' }, [
+            h('span', { className: 'bar' }),
+            '需要先确认口径',
+          ]),
+          h('p', { className: 'da-ask-clarify-q' }, String(result.needClarify)),
+          h(
+            'div',
+            { className: 'da-ask-clarify-opts' },
+            (result.options || []).map(function (opt, i) {
+              return h(
+                'button',
+                {
+                  key: 'ask-opt-' + i,
+                  type: 'button',
+                  className: 'da-ask-opt',
+                  disabled: busy,
+                  onClick: function () {
+                    executePlan(opt.plan, result.question || opt.label)
+                  },
+                },
+                opt.label,
+              )
+            }),
+          ),
+        ])
+      } else if (result && result.ok === false) {
+        var er = result.error || {}
+        resultView = h('div', { className: 'da-panel da-ask-panel' }, [
+          h('div', { className: 'da-panel-title' }, [
+            h('span', { className: 'bar' }),
+            '未能完成查询',
+          ]),
+          h('div', { className: 'da-ask-err-line' }, [
+            h('span', { className: 'da-tag down' }, String(er.code || 'error')),
+            h('span', null, String(er.message || '未知错误')),
+          ]),
+          er.hint
+            ? h('p', { className: 'da-ask-hint' }, '下一步：' + String(er.hint))
+            : null,
+        ])
+      } else if (result) {
+        var fresh = result.freshness || { cached: false, ageSec: 0 }
+        var freshText = fresh.pending
+          ? '停机汇总补全中（数值只升不降）'
+          : fresh.cached
+            ? '缓存约 ' + fresh.ageSec + 's 前'
+            : '实时查询'
+        var cols = result.columns || []
+        var rows = result.rows || []
+        var chart = result.chart || null
+        var chartOpt =
+          chart && chart.type !== 'kpi' && chart.type !== 'table' ? askChartOption(chart) : null
+        var nodes = [
+          h('div', { className: 'da-panel-head', key: 'ask-head' }, [
+            h('div', { className: 'da-panel-title' }, [
+              h('span', { className: 'bar' }),
+              result.question ? '问：' + result.question : '问数结果',
+            ]),
+            h('span', { className: 'da-tag ' + (fresh.pending ? 'warn' : 'blue') }, freshText),
+          ]),
+          h('div', { className: 'da-ask-understood', key: 'ask-understood' }, result.understood || ''),
+          result.conclusion
+            ? h('div', { className: 'da-ask-conclusion', key: 'ask-conclusion' }, result.conclusion)
+            : null,
+          h('div', { className: 'da-ask-meta', key: 'ask-meta' }, [
+            h('span', null, '数据截至 ' + (result.asOf || '—')),
+            h(
+              'span',
+              null,
+              '来源 ' + ((result.source && result.source.label) || '—') + '（只读）',
+            ),
+          ]),
+        ]
+        if (!rows.length) {
+          nodes.push(
+            h('div', { className: 'da-empty', key: 'ask-empty' }, '当前条件下没有匹配数据'),
+          )
+        } else {
+          if (chart && chart.type === 'kpi') {
+            nodes.push(
+              h('div', { className: 'da-ask-kpi-box', key: 'ask-kpi' }, [
+                h('div', { className: 'da-kpi-label' }, String(chart.label || '')),
+                h('div', { className: 'da-ask-kpi-val' }, [
+                  String(chart.value),
+                  h('small', null, chart.unit ? String(chart.unit) : ''),
+                ]),
+              ]),
+            )
+          } else if (chartOpt) {
+            nodes.push(
+              h(EChartBox, {
+                key: 'ask-chart-' + seq,
+                option: chartOpt,
+                optionKey: 'ask-' + seq + '-' + ((result.plan && result.plan.metric) || ''),
+                className: 'da-echart da-ask-chart',
+              }),
+            )
+          }
+          if (cols.length) {
+            nodes.push(
+              h('div', { className: 'da-ask-table-wrap', key: 'ask-table' }, [
+                h('table', { className: 'da-table da-ask-table' }, [
+                  h(
+                    'thead',
+                    null,
+                    h(
+                      'tr',
+                      null,
+                      cols.map(function (c) {
+                        return h(
+                          'th',
+                          { key: c.key },
+                          c.label + (c.unit && c.type === 'number' ? '（' + c.unit + '）' : ''),
+                        )
+                      }),
+                    ),
+                  ),
+                  h(
+                    'tbody',
+                    null,
+                    rows.map(function (row, ri) {
+                      return h(
+                        'tr',
+                        { key: 'ask-row-' + ri },
+                        cols.map(function (c) {
+                          var v = row ? row[c.key] : null
+                          var show = v === null || v === undefined || v === '' ? '—' : String(v)
+                          if (c.key === 'equipment' && show !== '—') {
+                            return h(
+                              'td',
+                              { key: c.key },
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'da-ask-link',
+                                  title: '打开设备详情',
+                                  onClick: function () {
+                                    openEquip(show)
+                                  },
+                                },
+                                show,
+                              ),
+                            )
+                          }
+                          return h('td', { key: c.key }, show)
+                        }),
+                      )
+                    }),
+                  ),
+                ]),
+              ]),
+            )
+          }
+        }
+        nodes.push(
+          h('details', { className: 'da-ask-details', key: 'ask-calibre' }, [
+            h('summary', null, '口径说明'),
+            h('p', { className: 'da-ask-calibre' }, result.calibre || '—'),
+            result.source && result.source.endpoints && result.source.endpoints.length
+              ? h(
+                  'div',
+                  { className: 'da-ask-endpoints' },
+                  '只读接口：' + result.source.endpoints.join('；'),
+                )
+              : null,
+          ]),
+        )
+        if ((result.evidence || []).length) {
+          nodes.push(
+            h('details', { className: 'da-ask-details', key: 'ask-evidence' }, [
+              h('summary', null, '证据（' + result.evidence.length + ' 条）'),
+              h(
+                'ul',
+                { className: 'da-ask-list' },
+                result.evidence.slice(0, 5).map(function (ev, i) {
+                  return h('li', { key: 'ask-ev-' + i }, [
+                    h('b', null, '[' + (ev.ref || '—') + '] ' + (ev.title || '')),
+                    h('span', null, '：' + (ev.snippet || '')),
+                  ])
+                }),
+              ),
+            ]),
+          )
+        }
+        if ((result.gaps || []).length) {
+          nodes.push(
+            h('details', { className: 'da-ask-details', key: 'ask-gaps', open: true }, [
+              h('summary', null, '数据缺口（' + result.gaps.length + ' 条）'),
+              h(
+                'ul',
+                { className: 'da-ask-gap-list' },
+                result.gaps.map(function (g, i) {
+                  return h('li', { key: 'ask-gap-' + i }, String(g))
+                }),
+              ),
+            ]),
+          )
+        }
+        if ((result.followups || []).length) {
+          nodes.push(
+            h('div', { className: 'da-ask-followups', key: 'ask-followups' }, [
+              h('span', { className: 'da-ask-follow-label' }, '继续问：'),
+            ].concat(
+              result.followups.slice(0, 3).map(function (f, i) {
+                return h(
+                  'button',
+                  {
+                    key: 'ask-fu-' + i,
+                    type: 'button',
+                    className: 'da-ask-chip',
+                    disabled: busy,
+                    onClick: function () {
+                      askFollowup(f)
+                    },
+                  },
+                  f,
+                )
+              }),
+            )),
+          )
+        }
+        resultView = h('div', { className: 'da-panel da-ask-panel' }, nodes)
+      }
+
+      return h(
+        'div',
+        { className: 'da-ask' },
+        [heading]
+          .concat([
+            h('div', { className: 'da-panel', key: 'ask-form' }, [
+              h('div', { className: 'da-panel-title', style: { marginBottom: '10px' } }, [
+                h('span', { className: 'bar' }),
+                '自然语言问数',
+                h('span', { className: 'da-panel-sub' }, '只读鼎泰 MES 接口 · 模型只生成查询计划'),
+              ]),
+              inputRow,
+              msg ? h('div', { className: 'da-ask-tip', style: { marginBottom: '8px' } }, msg) : null,
+              chipsNode,
+            ]),
+          ])
+          .concat(configTips)
+          .concat(resultView ? [resultView] : []),
       )
     }
 

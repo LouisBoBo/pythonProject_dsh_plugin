@@ -600,3 +600,152 @@ export type MaintTaskRow = {
   /** 对账用 MES 只读路径 */
   mesPath: string
 }
+
+/** 问数：时间窗（上海时区，custom 含首尾） */
+export type AskTimePreset = 'today' | 'yesterday' | 'last7d' | 'last30d' | 'thisMonth'
+
+export type AskTime =
+  | { preset: AskTimePreset }
+  | { preset: 'custom'; from: string; to: string }
+
+export type AskDimension =
+  | 'workshop'
+  | 'equipment'
+  | 'status'
+  | 'reason'
+  | 'fault'
+  | 'urgent'
+  | 'window'
+  | 'kind'
+  | 'priority'
+  | 'template'
+  | 'date'
+
+export type AskFilters = {
+  workshop?: string[]
+  equipment?: string[]
+  status?: string[]
+  reason?: string[]
+  fault?: string[]
+  urgent?: boolean
+  window?: string[]
+  kind?: string[]
+  priority?: string[]
+  template?: string[]
+}
+
+/** 模型只允许产出此查询计划；校验层硬拦白名单外内容 */
+export type AskQueryPlan = {
+  metric: string
+  time?: AskTime
+  filters?: AskFilters
+  groupBy?: AskDimension[]
+  sort?: { field: 'value' | 'dim'; dir: 'asc' | 'desc' }
+  limit?: number
+}
+
+export type AskClarifyOption = { label: string; plan: AskQueryPlan }
+
+export type AskClarifyResponse = {
+  ok: true
+  needClarify: string
+  question: string
+  options: AskClarifyOption[]
+}
+
+export type AskErrorCode =
+  | 'not_configured'
+  | 'llm_error'
+  | 'invalid_plan'
+  | 'unsupported_metric'
+  | 'unsupported_dimension'
+  | 'need_clarify'
+  | 'over_limit'
+  | 'mes_timeout'
+  | 'mes_api_error'
+  | 'empty'
+  | 'cancelled'
+
+export type AskChart =
+  | { type: 'kpi'; value: number; label: string; unit?: string }
+  | { type: 'bar' | 'pie'; x: string[]; series: Array<{ name: string; data: number[] }>; unit?: string }
+  | { type: 'line'; x: string[]; series: Array<{ name: string; data: number[] }>; unit?: string }
+  | { type: 'table' }
+
+export type AskColumn = {
+  key: string
+  label: string
+  unit?: string
+  type: 'dim' | 'number' | 'datetime' | 'text'
+}
+
+export type AskEvidence = { ref: string; title: string; snippet: string }
+
+export type AskAnswer = {
+  ok: boolean
+  question: string
+  plan: AskQueryPlan | null
+  understood: string
+  /** 一句话模板结论（数字仅来自 rows/totals） */
+  conclusion: string
+  asOf: string
+  freshness: { cached: boolean; ageSec: number; pending?: boolean }
+  source: { label: string; endpoints: string[] }
+  calibre: string
+  columns: AskColumn[]
+  rows: Array<Record<string, string | number | null>>
+  totals?: Record<string, number>
+  chart: AskChart | null
+  evidence: AskEvidence[]
+  gaps: string[]
+  followups: string[]
+  error?: { code: AskErrorCode; message: string; hint?: string }
+}
+
+export type AskCatalogMetric = {
+  id: string
+  label: string
+  description: string
+  calibre: string
+  unit: string
+  valueLabel: string
+  timeMode: 'current' | 'today' | 'range'
+  defaultTime: AskTime | null
+  defaultLimit: number
+  defaultGroupBy: AskDimension[]
+  dimensions: AskDimension[]
+  filters: string[]
+  filterValues: Record<string, string[]>
+  sourceLabel: string
+  endpoints: string[]
+}
+
+export type AskCatalogDimension = {
+  id: AskDimension
+  label: string
+  description: string
+}
+
+export type AskChip = {
+  id: string
+  label: string
+  question: string
+  plan: AskQueryPlan
+}
+
+export type AskLimits = {
+  maxRows: number
+  repairRowCap: number
+  pendingRowCap: number
+  historyMaxDays: number
+}
+
+export type AskCatalogPayload = {
+  ok: true
+  metrics: AskCatalogMetric[]
+  dimensions: AskCatalogDimension[]
+  chips: AskChip[]
+  limits: AskLimits
+  llmConfigured: boolean
+  mesConfigured: boolean
+}

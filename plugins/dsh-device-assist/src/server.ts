@@ -17,6 +17,7 @@ import {
 } from './adapters/device_api.js'
 import { MesHttpError } from './adapters/mes_http.js'
 import { loadConfig, publicConfigView, saveConfig } from './config.js'
+import { buildAskCatalogPayload, runAskPlan, runAskQuestion } from './ask_narrate.js'
 import { buildLeadershipBrief } from './brief.js'
 import { runDiagnose } from './diagnose.js'
 import { runRepairDiagnose } from './repair_diagnose.js'
@@ -497,6 +498,26 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         return
       }
       send(res, 200, { ok: true, id, markdown: md }, req)
+      return
+    }
+
+    if (method === 'GET' && path === '/api/ask-data/catalog') {
+      send(res, 200, buildAskCatalogPayload(), req)
+      return
+    }
+
+    if (method === 'POST' && path === '/api/ask-data/execute') {
+      const body = await readJson(req)
+      const question = body.question != null ? String(body.question) : ''
+      const out = await runAskPlan(body.plan, question)
+      send(res, 200, out, req)
+      return
+    }
+
+    if (method === 'POST' && path === '/api/ask-data') {
+      const body = await readJson(req)
+      const out = await runAskQuestion(body.question, body.lastPlan)
+      send(res, 200, out, req)
       return
     }
 
