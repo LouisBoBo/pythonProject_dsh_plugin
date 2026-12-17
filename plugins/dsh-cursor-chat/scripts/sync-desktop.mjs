@@ -40,6 +40,10 @@ function runEsbuildFallback() {
     'src/serviceEnsure.ts',
     'src/backendRestart.ts',
     'src/completionAudit.ts',
+    'src/deleteVerify.ts',
+    'src/deliveryAudit.ts',
+    'src/conclusion.ts',
+    'src/projectRelease.ts',
     'src/self-test.ts',
   ]
   const r = spawnSync(
@@ -211,7 +215,7 @@ function main() {
   if (!existsSync(runJobJs) || !readFileSync(runJobJs, 'utf8').includes('isVerifyTimeout')) {
     die('profile runJob.js missing isVerifyTimeout')
   }
-  if (!clientSrc.includes('cc-0.3.115-deploy-agent-online')) die('client BUILD_MARK not updated')
+  if (!clientSrc.includes('cc-0.3.121-pack-release-assemblies')) die('client BUILD_MARK not updated')
   if (patched < 1) {
     console.warn('[sync-desktop] warning: no shell js patched (plugin id not found?)')
   }

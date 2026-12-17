@@ -223,14 +223,64 @@ function realWorkspace(workspace: string): string | null {
   }
 }
 
+const SERVER_RELEASE_DLL =
+  /^06\.CoreServer\/Release Assemblies\/Plugins\/([^/]+)\.(dll|pdb|xml)$/i
+
+/** 插件目录名 / 程序集名：拒绝 . .. 与路径分隔，避免映射到 Plugins 以外 */
+function isSafePluginFolder(name: string): boolean {
+  const n = String(name || '')
+  return Boolean(n) && !n.startsWith('.') && !/[\\/]/.test(n) && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(n)
+}
+
+/** Server 编译产物路径 → 程序集名；非该形态返回空 */
+function serverReleaseStem(file: string): string {
+  const m = String(file || '').replace(/\\/g, '/').match(SERVER_RELEASE_DLL)
+  const stem = m?.[1] || ''
+  return isSafePluginFolder(stem) ? stem : ''
+}
+
+/**
+ * 从本轮 files 钉死唯一插件根（相对工作区）。
+ * Server：源码在 06.CoreServer/Plugins/{name}/；写码任务常同时带上
+ * Release Assemblies/Plugins/{name}.dll，旧逻辑把整单拒成「不能部署」。
+ */
 function pluginRoot(end: keyof typeof ROOTS, files: string[]): string | null {
   const prefix = ROOTS[end]
-  const first = files[0] || ''
+  const normalized = files.map((file) => String(file || '').replace(/\\/g, '/')).filter(Boolean)
+  if (!normalized.length) return null
+
+  if (end === 'Server') {
+    const underPlugins = normalized.filter((file) => file.startsWith(prefix))
+    if (underPlugins.length) {
+      const folder = underPlugins[0]!.slice(prefix.length).split('/')[0]
+      if (!isSafePluginFolder(folder)) return null
+      const root = `${prefix}${folder}`
+      const ok = normalized.every((file) => {
+        if (file === root || file.startsWith(`${root}/`)) return true
+        const stem = serverReleaseStem(file)
+        return Boolean(stem) && stem === folder
+      })
+      return ok ? root : null
+    }
+    // 仅有 Release Assemblies 产物：映射到同名 Plugins/{assembly}
+    const stems = new Set<string>()
+    for (const file of normalized) {
+      const stem = serverReleaseStem(file)
+      if (!stem) return null
+      stems.add(stem)
+    }
+    if (stems.size !== 1) return null
+    const folder = [...stems][0]!
+    if (!isSafePluginFolder(folder)) return null
+    return `${prefix}${folder}`
+  }
+
+  const first = normalized[0] || ''
   if (!first.startsWith(prefix)) return null
   const folder = first.slice(prefix.length).split('/')[0]
-  if (!folder || folder.startsWith('.')) return null
+  if (!isSafePluginFolder(folder)) return null
   const root = `${prefix}${folder}`
-  if (!files.every((file) => file === root || file.startsWith(`${root}/`))) return null
+  if (!normalized.every((file) => file === root || file.startsWith(`${root}/`))) return null
   return root
 }
 

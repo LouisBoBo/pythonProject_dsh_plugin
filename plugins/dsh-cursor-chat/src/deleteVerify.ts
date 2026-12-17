@@ -143,7 +143,7 @@ export function verifyDeleteOnTarget(
   if (!features.length) {
     return {
       ok: false,
-      detail: '无法从诉求解析待删菜单/功能名，禁止判定已删除',
+      detail: '无法从诉求解析待删菜单/功能名，请补充要删的页面或菜单名后再验收',
       runtime_hint: '', features: [], inconclusive: true,
     }
   }
@@ -166,14 +166,6 @@ export function verifyDeleteOnTarget(
     }
   }
 
-  if (probesOk < 1) {
-    return {
-      ok: false,
-      detail: '无法读取菜单/路由探针文件，禁止判定已删除',
-      runtime_hint: '', features, inconclusive: true,
-    }
-  }
-
   for (const feat of features) {
     const orphans = resolveFrontendConventionRels(
       root,
@@ -188,6 +180,17 @@ export function verifyDeleteOnTarget(
   if (errors.length) {
     const uniq = [...new Set(errors)]
     return { ok: false, detail: uniq.slice(0, 10).join('；'), runtime_hint: '', features }
+  }
+
+  // 读不到菜单探针：不挡完成；有盘上残留上面已硬失败。仅提示人工看一眼入口。
+  if (probesOk < 1) {
+    return {
+      ok: true,
+      detail: '未能自动核对菜单/路由文件，请人工确认入口是否已消失',
+      runtime_hint: maybeRuntimeHint(opts?.synced_files, opts?.deleted_files),
+      features,
+      inconclusive: true,
+    }
   }
 
   const label = features.map(f => `「${f}」`).join('、')

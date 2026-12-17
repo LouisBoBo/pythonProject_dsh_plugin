@@ -19,6 +19,7 @@ import { diagnoseEmptyCodeRun } from './emptyRun.js'
 import type { CursorCodingJob } from './types.js'
 import { redactText } from './redact.js'
 import { buildVisitTableLines } from './visitTable.js'
+import { isAdvisoryAuditName } from './completionAudit.js'
 
 const SECTION_NAMES = [
   '结论',
@@ -1045,23 +1046,28 @@ export function formatChatConclusion(job: CursorCodingJob): string {
   const audit = shownAudit.audit
   const auditFailed = Boolean(audit && audit.ok === false)
   const svc = job.service_check
-  const landingMiss = (audit?.checks || []).find(
-    (check) => (check.name === 'synced_bytes' || check.name === 'delete_target') && check.ok === false,
+  // 只有指纹落盘失败才算「没有写码结果」；其余审计/服务问题只提示，不拦结论
+  const fingerprintMiss = (audit?.checks || []).find(
+    (check) => check.name === 'synced_bytes' && check.ok === false,
   )
-  const landed = delivered && !landingMiss && job.status !== 'cancelled'
+  const hasCodingResult =
+    job.status !== 'cancelled' &&
+    !fingerprintMiss &&
+    (synced.length > 0 || deleted.length > 0)
+  const landed = hasCodingResult
   const landingText = [
     synced.length ? `已同步 ${synced.length} 个文件` : '',
     deleted.length ? `已删除 ${deleted.length} 个文件` : '',
   ].filter(Boolean).join('，')
-  // 落盘数量可以写，但审计或服务没过不得打已完成。模型「已完成」不采信。
   const serviceMiss = Boolean(svc && svc.required && !svc.skipped && svc.ok === false)
-  const verifyMiss = auditFailed || serviceMiss
-  const landedOk = landed && !verifyMiss && (job.status === 'succeeded' || shownAudit.cleared)
+  // 有写码结果时不把审计/服务当成「验收未过」拦结论
+  const verifyMiss = !hasCodingResult && (auditFailed || serviceMiss || Boolean(fingerprintMiss))
+  const landedOk = hasCodingResult
   const resultOne = (
-    landedOk || (landed && verifyMiss)
+    landedOk
       ? `${landingText}。`
-      : landingMiss
-        ? String(landingMiss.detail || '落盘未完成').trim()
+      : fingerprintMiss
+        ? String(fingerprintMiss.detail || '落盘未完成').trim()
         : resultSec.replace(/^说明方案\s*/i, '').trim() || '写码流程已结束。'
   ).replace(/\s+/g, ' ')
   const didLines = didBullets.map((b) => b.replace(/\s+/g, ' ').trim()).filter(Boolean)
@@ -1115,7 +1121,7 @@ export function formatChatConclusion(job: CursorCodingJob): string {
     ? statusHeadline('cancelled')
     : landedOk
       ? '✅ 已完成'
-      : statusHeadline(verifyMiss || landingMiss ? 'failed' : job.status || '')
+      : statusHeadline(fingerprintMiss || verifyMiss || job.status === 'failed' ? 'failed' : job.status || '')
   // synced / deleted / changed 仍参与上方 didBullets 兜底与「未同步」告警；路径清单本身由底座卡片展示
 
   const lines: string[] = []
@@ -1126,7 +1132,19 @@ export function formatChatConclusion(job: CursorCodingJob): string {
   if (audit && delivered) {
     const score = completionOf(audit)
     const softFails = (audit.checks || []).filter((c) => !c.ok)
-    if (auditFailed) {
+    const scope = auditScopeLines(audit.checks || [], synced, Boolean(inplaceRoot))
+    // 有写码结果：审计问题一律当提示，不写「未通过」拦结论
+    if (hasCodingResult && softFails.length) {
+      lines.push(
+        `审计：⚠ 有提示` +
+          (score ? ` 完成度 ${score.percent}%（${score.passed}/${score.total}）` : ''),
+      )
+      for (const line of scope) lines.push(line)
+      for (const c of softFails) {
+        const text = auditDetailForUser(String(c.detail || c.name || ''), Boolean(inplaceRoot))
+        if (text) lines.push(`• 提示：${text}`)
+      }
+    } else if (auditFailed && !hasCodingResult) {
       lines.push(auditHeadline(false, true, score))
       for (const c of audit.checks || []) {
         const text = auditDetailForUser(String(c.detail || c.name || ''), Boolean(inplaceRoot))
@@ -1134,7 +1152,6 @@ export function formatChatConclusion(job: CursorCodingJob): string {
         lines.push(`• ${c.ok ? '通过' : '未过'}：${text}`)
       }
     } else if (audit.ok) {
-      const scope = auditScopeLines(audit.checks || [], synced, Boolean(inplaceRoot))
       if (softFails.length) {
         lines.push(
           `审计：⚠ 通过（含环境提示）` +
@@ -1152,19 +1169,17 @@ export function formatChatConclusion(job: CursorCodingJob): string {
     }
     lines.push(``)
   }
-  const incomplete =
-    job.status === 'cancelled'
-      ? false
-      : Boolean(verifyMiss || landingMiss || status === '❌ 未完成' || job.status === 'failed')
+  // 仅无写码结果时出「原因/建议」；有结果不拦结论
+  const incomplete = job.status !== 'cancelled' && !hasCodingResult
   if (incomplete) {
     const hardFails = (audit?.checks || [])
-      .filter((c) => !c.ok)
+      .filter((c) => !c.ok && !isAdvisoryAuditName(String(c.name || '')))
       .map((c) => ({ name: String(c.name || ''), detail: String(c.detail || '') }))
     const guide = incompleteGuide({
       inplace: Boolean(inplaceRoot),
-      landingDetail: landingMiss ? String(landingMiss.detail || '落盘未完成') : '',
-      auditFailed,
-      serviceMiss,
+      landingDetail: fingerprintMiss ? String(fingerprintMiss.detail || '落盘未完成') : '',
+      auditFailed: Boolean(auditFailed && !hasCodingResult),
+      serviceMiss: Boolean(serviceMiss && !hasCodingResult),
       hardFails,
       jobDetail: String(job.detail || ''),
     })
@@ -1265,7 +1280,11 @@ export function formatChatConclusion(job: CursorCodingJob): string {
     if (svc.frontend) lines.push(`- 前端：${svc.frontend}`)
     if (svc.backend) lines.push(`- 后端：${svc.backend}`)
     if (svc.api) lines.push(`- 接口：${svc.api}`)
-    if (svc.ok) lines.push(`可以打开页面看效果。`)
+    const softRestart = /未自动重启|按工程方式|无法自动重启/.test(
+      `${svc.detail || ''}${svc.backend || ''}`,
+    )
+    if (svc.ok && softRestart && svc.detail) lines.push(svc.detail)
+    else if (svc.ok) lines.push(`可以打开页面看效果。`)
   } else if (beOffer && beOffer.offered) {
     lines.push(``)
     if (beOffer.executed && beOffer.started_at) {

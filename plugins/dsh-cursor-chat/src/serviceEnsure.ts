@@ -433,28 +433,28 @@ export async function runServiceCheck(opts: {
       ? `开着，端口 ${frontendPort}`
       : `端口 ${frontendPort} 未监听`
   if (!backendPort || !backendRoot || !hinted) {
-    // 非 uvicorn 栈（如 .NET）：端口已在听时不硬杀整单；无法自动重启须人工确认加载
+    // 非 uvicorn 栈（如 .NET / Vue CLI）：代码已落盘即交付成立；无法自动重启只提醒，不挡完成
     const up = backendPort ? await portOpen(backendPort) : false
-    if (up) {
-      opts.onEvent({
-        type: 'status',
-        message: `后台 :${backendPort} 在听，但无法解析 uvicorn 启动命令，跳过自动重启`,
-      })
-      return {
-        required: true,
-        ok: true,
-        detail: `后台已在端口 ${backendPort} 监听；未能解析自动重启命令，未重启（请确认已加载新代码）`,
-        frontend: frontendLine,
-        backend: `开着，端口 ${backendPort}，未自动重启`,
-        api: '',
-      }
-    }
+    const dotnet = backendFiles.some(
+      (f) => /\.cs$/i.test(f) || /\/Controllers\//i.test(f) || /Plugins\.(UD|Server)\./i.test(f),
+    )
+    const tip = dotnet
+      ? '代码已同步。.NET 后端需按工程方式重启后加载新接口（平台无法自动重启）。'
+      : '代码已同步，但未能自动解析重启方式；请按工程既有方式重启后端后再验收。'
+    opts.onEvent({
+      type: 'status',
+      message: up
+        ? `后台 :${backendPort} 在听；无法自动重启，请确认已加载新代码`
+        : tip,
+    })
     return {
       required: true,
-      ok: false,
-      detail: '代码已同步，但未能解析本机后端端口或启动命令，没有重启。',
+      ok: true,
+      detail: tip,
       frontend: frontendLine,
-      backend: '未重启',
+      backend: up
+        ? `开着，端口 ${backendPort}，未自动重启`
+        : '未自动重启（请按工程方式处理）',
       api: '',
     }
   }

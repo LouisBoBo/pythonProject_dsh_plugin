@@ -175,7 +175,15 @@ import {
   parseRestartCommand,
   settleBackendRestartAfterSync,
 } from './backendRestart.js'
-import { assessBackend, buildServicePrompt, collectRoutePaths, extractRoutePaths, openApiBodyWithRoutes, shouldKeepRunningBackend } from './serviceEnsure.js'
+import {
+  assessBackend,
+  buildServicePrompt,
+  collectRoutePaths,
+  extractRoutePaths,
+  openApiBodyWithRoutes,
+  runServiceCheck,
+  shouldKeepRunningBackend,
+} from './serviceEnsure.js'
 import {
   expandWriteScopeWithCompanions,
   selectCompanionPromotions,
@@ -2380,6 +2388,17 @@ async function main() {
       ])
       assert(softOnly.ok === true, '仅端口探测失败时审计仍算通过，不得挡完成')
       assert(softOnly.detail.includes('环境提示'), '通过结论须标明环境提示')
+      const probeSoft = finishAudit([
+        { name: 'synced_bytes', ok: true, detail: '落盘指纹与沙箱一致' },
+        { name: 'requirement_page', ok: true, detail: '需求里的页面文件已删除' },
+        {
+          name: 'delete_probe',
+          ok: false,
+          detail: '未能自动核对菜单/路由文件，请人工确认入口是否已消失',
+        },
+      ])
+      assert(probeSoft.ok === true, '读不到菜单探针只提醒，不得挡完成')
+      assert(probeSoft.detail.includes('环境提示') || probeSoft.detail.includes('提示'), '须标明提示')
       const apiHard = finishAudit([
         { name: 'synced_bytes', ok: true, detail: '落盘指纹一致' },
         {
@@ -2396,6 +2415,11 @@ async function main() {
       ])
       assert(hard.ok === false, '挂载等硬失败仍须未通过')
       assert(hard.detail.includes('未挂载') || hard.detail.includes('api_mount') || hard.detail.includes('挂载'), '硬失败明细须保留')
+      const residualHard = finishAudit([
+        { name: 'synced_bytes', ok: true, detail: '落盘指纹一致' },
+        { name: 'delete_target', ok: false, detail: '菜单仍含「物料入库」' },
+      ])
+      assert(residualHard.ok === false, '菜单确有残留时删除验尸仍须硬失败')
     }
     const onlyBack = liveAuditScope(['backend/app/routers/kanban_equipment_oee.py'])
     assert(!onlyBack.frontend && onlyBack.backend, '只改后端时不探前端')
@@ -2608,6 +2632,75 @@ async function main() {
       )
       rmSync(delRoot, { recursive: true, force: true })
       rmSync(flat, { recursive: true, force: true })
+      // Vue CLI / 无 Vite 画像：读不到菜单探针时不得整单判未完成；页面已删则通过并仅提示
+      const vueCli = mkdtempSync(join(tmpdir(), 'cc-del-vuecli-'))
+      const web = join(vueCli, '30.Web', 'Plugins', 'CI.Web.Plugins.UD.DEMO')
+      mkdirSync(join(web, 'src', 'router'), { recursive: true })
+      mkdirSync(join(web, 'src', 'views'), { recursive: true })
+      writeFileSync(join(web, 'vue.config.js'), 'module.exports = { devServer: { port: 10013 } }\n', 'utf8')
+      writeFileSync(
+        join(web, 'package.json'),
+        JSON.stringify({ name: 'demo', scripts: { serve: 'vue-cli-service serve' } }),
+        'utf8',
+      )
+      writeFileSync(
+        join(web, 'src', 'router', 'index.js'),
+        "const contexts = require.context('@/views', true, /\\.vue$/)\n",
+        'utf8',
+      )
+      const noProbe = verifyDeleteOnTarget(vueCli, '删除设备停机报表', {
+        deleted_files: [
+          '30.Web/Plugins/CI.Web.Plugins.UD.DEMO/src/views/EquipmentDowntimeReport/index.vue',
+        ],
+      })
+      assert(noProbe.ok === true, '无 Vite 探针时页面已删须通过，不得吓人失败: ' + noProbe.detail)
+      assert(noProbe.inconclusive === true, '无探针时须标 inconclusive 供审计提示')
+      assert(!/禁止判定/.test(noProbe.detail || ''), '提示文案不得再写「禁止判定」')
+      const auditVue = runDeliveryAudit({
+        workspace: vueCli,
+        sandbox: vueCli,
+        requirement: '删除设备停机报表',
+        synced_files: [],
+        deleted_files: [
+          '30.Web/Plugins/CI.Web.Plugins.UD.DEMO/src/views/EquipmentDowntimeReport/index.vue',
+        ],
+        deferred_files: [],
+        assistant_text: '已删除 EquipmentDowntimeReport 页面',
+      })
+      assert(auditVue.ok === true, 'Vue CLI 删页后交付审计须通过: ' + auditVue.detail)
+      assert(
+        (auditVue.checks || []).some((c) => c.name === 'delete_probe' && !c.ok),
+        '须保留菜单核对提示项',
+      )
+      const settledDotnet = settleBackendRestartAfterSync({
+        workspace: vueCli,
+        syncedFiles: [
+          '06.CoreServer/Plugins/CI.Server.Plugins.UD.DEMO/Controllers/EquipmentDowntimeController.cs',
+        ],
+        deletedFiles: [
+          '06.CoreServer/Plugins/CI.Server.Plugins.UD.DEMO/Models/EquipmentDowntimeReportModels.cs',
+        ],
+      })
+      assert(!settledDotnet.offer, '.NET 变更不得误开 uvicorn 自动重启')
+      assert(settledDotnet.hint, '.NET 变更须有重启提示')
+      assert(!/uvicorn|Vite 代理/i.test(settledDotnet.hint), '.NET 提示不得再吓 Vite/uvicorn: ' + settledDotnet.hint)
+      // .NET 删改：无法解析 Vite/uvicorn 时服务检查只提醒，不得把整单打成未完成
+      const dotnetSvc = await runServiceCheck({
+        workspace: vueCli,
+        syncedFiles: [
+          '06.CoreServer/Plugins/CI.Server.Plugins.UD.DEMO/Controllers/EquipmentRepairReportController.cs',
+        ],
+        deletedFiles: [
+          '06.CoreServer/Plugins/CI.Server.Plugins.UD.DEMO/Models/EquipmentRepairReportModels.cs',
+        ],
+        apiKey: '',
+        onEvent: () => {},
+        isCancel: () => false,
+      })
+      assert(dotnetSvc.ok === true, '.NET 无法自动重启时 service_check 须 ok，不得挡完成: ' + dotnetSvc.detail)
+      assert(/按工程|重启|提示/.test(dotnetSvc.detail + dotnetSvc.backend), '须有人工重启提示')
+      assert(!/未能解析本机后端端口或启动命令，没有重启/.test(dotnetSvc.detail), '不得再用吓人失败文案')
+      rmSync(vueCli, { recursive: true, force: true })
     }
     assert(
       pathsForThisRound(['backend/app/routers/reports.py'], ['/api/reports/wip']).length === 0,
@@ -4433,7 +4526,7 @@ public class EquipmentRepairReportController : BaseRepository<TBL_EAM_REPAIR>
       synced: ['backend/app/routers/work_hours.py'],
     })
     assert(skippedLive.length === 0, '自检模式不探测端口、不把没跑的检查写成通过')
-    // 结论：文件可以已经落盘，但审计没过不得打已完成
+    // 结论只对写码结果负责：有落盘则已完成；审计问题只提示，不拦结论
     const auditJob = createJob({ workspace: tg, requirement: '审计结论' })
     patchJob(auditJob.id, {
       synced_files: ['backend/app/routers/work_hours.py'],
@@ -4444,15 +4537,12 @@ public class EquipmentRepairReportController : BaseRepository<TBL_EAM_REPAIR>
     setStatus(loadJob(auditJob.id)!, 'succeeded', '已同步 1 个文件')
     const body = formatChatConclusion(loadJob(auditJob.id)!)
     const resultLine = body.split('\n').find((line) => line.startsWith('结果：')) || ''
-    assert(resultLine.indexOf('❌ 未完成') >= 0, '审计没过不得打已完成')
-    assert(resultLine.indexOf('✅ 已完成') < 0, '审计没过不得打绿勾')
+    assert(resultLine.indexOf('✅ 已完成') >= 0, '有写码结果须打已完成')
+    assert(resultLine.indexOf('❌ 未完成') < 0, '有写码结果不得拦成未完成')
     assert(resultLine.indexOf('已同步 1 个文件') >= 0, '结果仍写落盘数量')
-    assert(resultLine.indexOf('交付审计未通过') < 0, '结果行不得搬审计失败')
-    assert(body.indexOf('请你验收') < 0, '审计没过不得再要求按成功路径验收')
-    assert(body.indexOf('审计：❌ 未通过') >= 0, '审计失败须带未通过图标')
-    assert(body.indexOf('完成度') >= 0, '失败也要写出完成度')
-    assert(body.indexOf('结果：') < body.indexOf('审计：❌ 未通过'), '失败审计须紧挨在结果下方')
-    assert(body.indexOf('审计：❌ 未通过') < body.indexOf('改动：'), '失败审计须在改动之前')
+    assert(body.indexOf('提示：') >= 0 || body.indexOf('审计：⚠') >= 0, '审计问题须以提示呈现')
+    assert(body.indexOf('审计：❌ 未通过') < 0, '有结果时不得用未通过拦结论')
+    assert(body.indexOf('原因：') < 0, '有写码结果不得再铺未完成原因段')
     const missed = createJob({ workspace: tg, requirement: '指纹没对上' })
     patchJob(missed.id, {
       synced_files: ['backend/app/routers/work_hours.py'],

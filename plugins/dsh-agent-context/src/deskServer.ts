@@ -9,7 +9,8 @@ import { ensureDeployTarget, probeDeployTargets } from './threeEnd/deployTargets
 import { portraitDocHtml, portraitDocMeta } from './threeEnd/portraitDoc.js'
 
 /** 只服务项目管理页。不占用写码端口 18791，也不注册对话工具。 */
-export const PROJECT_DESK_PORT = 18794
+/** 与设备分析 :18794 错开；两插件同机装时不能抢同一口。 */
+export const PROJECT_DESK_PORT = 18795
 
 const SHELL_ORIGIN = 'dsh-app://app'
 

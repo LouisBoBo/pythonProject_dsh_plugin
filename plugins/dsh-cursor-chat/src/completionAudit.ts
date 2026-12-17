@@ -28,9 +28,10 @@ export type CompletionScore = { passed: number; total: number; percent: number }
  * 运行环境探测：前后端端口单独失败只作提示，不挡「需求已落盘」完成态。
  * requirement_api（本轮改了后端且核对运行中 OpenAPI）仍属硬失败；
  * 纯前端 mock 字面量已由 shouldCheckLiveOpenApi 跳过，不会误入此项。
- * 落盘指纹、删除验尸、页面/挂载/契约/库表/测试仍属硬失败。
+ * 落盘指纹、删除验尸（确有残留）、页面/挂载/契约/库表/测试仍属硬失败。
+ * delete_probe：读不到菜单/路由探针时只提醒人工确认，不挡完成。
  */
-export const ADVISORY_AUDIT = new Set(['frontend_service', 'backend_service'])
+export const ADVISORY_AUDIT = new Set(['frontend_service', 'backend_service', 'delete_probe'])
 
 export function isAdvisoryAuditName(name: string): boolean {
   return ADVISORY_AUDIT.has(String(name || ''))

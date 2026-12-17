@@ -41,8 +41,11 @@ export type DeliveryAuditInput = {
   assistant_text?: string
 }
 
-/** 只有落盘/删除验尸没对上时，结果才算未完成（修不了只能失败）。 */
-const LANDING_CHECK = new Set(['synced_bytes', 'delete_target'])
+/**
+ * 只有「声称落盘但指纹对不上」才算没有写码结果，可拦结论。
+ * 删除残留/挂载/菜单/服务等一律提示，不因有结果而拦结论（产品口径 2026-12-17）。
+ */
+const LANDING_CHECK = new Set(['synced_bytes'])
 
 /**
  * 可交给 Cursor 续修的审计项。
@@ -100,8 +103,8 @@ export function buildAuditRepairPrompt(
 
 /**
  * 同步后交付审计。无同步且无删除时跳过（空跑闸门另管）。
- * 硬失败（落盘/删除/页面/挂载/契约/库表/测试/运行中 OpenAPI）→ ok=false，不得标已完成。
- * 环境探测类（前后端端口）单独失败只作提示，见 completionAudit.ADVISORY_AUDIT。
+ * 检查项仍写入账本供提示/续修；结论是否「已完成」只认有无写码结果（见 conclusion / sealWithServices）。
+ * 仅 synced_bytes 失败视为无落盘结果（auditBlocksDelivery）。
  */
 export function runDeliveryAudit(input: DeliveryAuditInput): DeliveryAuditResult {
   const synced = Array.isArray(input.synced_files) ? input.synced_files : []
@@ -171,11 +174,27 @@ export function runDeliveryAudit(input: DeliveryAuditInput): DeliveryAuditResult
       synced_files: synced,
       deleted_files: deleted,
     })
-    checks.push({
-      name: 'delete_target',
-      ok: del.ok,
-      detail: del.detail || (del.ok ? '删除验尸通过' : '删除验尸失败'),
-    })
+    // 确有残留 → delete_target 硬失败；仅读不到探针 → delete_probe 提示，不挡完成
+    if (del.inconclusive) {
+      checks.push({
+        name: 'delete_probe',
+        ok: false,
+        detail: del.detail || '未能自动核对菜单/路由文件，请人工确认入口是否已消失',
+      })
+      if (!del.ok) {
+        checks.push({
+          name: 'delete_target',
+          ok: false,
+          detail: del.detail || '删除验尸失败',
+        })
+      }
+    } else {
+      checks.push({
+        name: 'delete_target',
+        ok: del.ok,
+        detail: del.detail || (del.ok ? '删除验尸通过' : '删除验尸失败'),
+      })
+    }
     const claimErr = validateDeleteCompletion(
       requirement,
       String(input.assistant_text || ''),

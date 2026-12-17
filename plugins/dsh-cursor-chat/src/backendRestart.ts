@@ -445,10 +445,16 @@ export function executeBackendRestart(offer: {
 export function backendRestartHintText(hits: string[]): string {
   if (!hits.length) return ''
   const sample = hits.slice(0, 4).join('、')
+  const dotnet = hits.some((h) => /\.cs$/i.test(h) || /\/Controllers\//i.test(h) || /Plugins\.UD\./i.test(h))
+  if (dotnet) {
+    return (
+      `【后端重启提示】本轮已改 .NET 后端代码（${sample}${hits.length > 4 ? '…' : ''}）。` +
+      `平台暂不能自动重启该类服务，请按工程既有方式重启后再验收。`
+    )
+  }
   return (
-    `【后端重启】本轮已改后端运行时代码（${sample}${hits.length > 4 ? '…' : ''}），` +
-    `但未能解析本机 Vite 代理端口或 uvicorn 启动命令，平台无法自动重启。` +
-    `请在工程目录按既有方式重启后端后再验收，否则接口仍可能 Not Found / 旧逻辑。`
+    `【后端重启提示】本轮已改后端运行时代码（${sample}${hits.length > 4 ? '…' : ''}）。` +
+    `本机未能自动解析启动方式，请按工程既有方式重启后再验收。`
   )
 }
 

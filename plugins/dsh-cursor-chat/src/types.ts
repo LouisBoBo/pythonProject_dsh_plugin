@@ -179,8 +179,8 @@ export type CursorCodingJob = {
    */
   backend_restart_hint?: string | null
   /**
-   * 同步后由 Cursor SDK 在真实项目终端里确认前后端。
-   * ok=false 时不得写成「已完成、可以看页面」。
+   * 同步后确认前后端。uvicorn 可重启失败 → ok=false 可挡完成；
+   * .NET 等无法自动重启 → ok=true + 提示，不挡完成。
    */
   service_check?: {
     required: boolean

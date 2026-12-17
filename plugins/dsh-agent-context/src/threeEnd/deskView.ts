@@ -166,7 +166,7 @@ export function projectDeskView(workspace: string, options: DeskOptions = {}): D
         ...EMPTY,
         ok: true,
         code: 'not_matched',
-        status: '这个项目还不能部署',
+        status: '只有复合三端插件项目才有项目管理',
       }
     }
     const lanes = lanesOf(ensured.portrait)
@@ -506,6 +506,19 @@ function pluginForFile(
       return { end: 'Server', name: plugin.assembly, artifact: plugin.artifact }
     }
   }
+  // 编译产出在 Release Assemblies/Plugins/{assembly}.dll，也算改到了对应 Server 插件
+  const releaseHit = path.match(/(?:^|\/)Release Assemblies\/Plugins\/([^/]+)\.(dll|pdb|xml)$/i)
+  if (releaseHit) {
+    const stem = String(releaseHit[1] || '')
+    // 与打包侧一致：拒绝 . / .. 等非法程序集名
+    if (stem && !stem.startsWith('.') && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(stem)) {
+      for (const plugin of portrait.server.plugins) {
+        if (plugin.assembly === stem || plugin.artifact === `${stem}.dll`) {
+          return { end: 'Server', name: plugin.assembly, artifact: plugin.artifact }
+        }
+      }
+    }
+  }
   for (const plugin of portrait.web.plugins) {
     if (path.startsWith(`${plugin.directory}/`) || path === plugin.directory) {
       return { end: 'Web', name: plugin.subapp, artifact: '页面目录' }
@@ -524,6 +537,23 @@ function changedFiles(workspace: string, options: DeskOptions): string[] {
   return filesFromLatestJob(workspace, options.sessionId || '', options.jobsDir)
 }
 
+/** 写码任务里真正动过的路径：同步 + 删除都算（删除页面也要重新部署 Web） */
+function jobCodingFiles(row: Record<string, unknown>): string[] {
+  return [
+    ...new Set([
+      ...fileList(row.synced_files),
+      ...fileList(row.last_synced_files),
+      ...fileList(row.deleted_files),
+    ]),
+  ]
+}
+
+/**
+ * 取本会话（或无会话时全工程）最近一轮「有写码结果」的改动文件。
+ * - succeeded：正常
+ * - failed 但仍有同步/删除：兼容旧审计误杀，仍可部署已落盘改动
+ * - cancelled / running 等：忽略
+ */
 function filesFromLatestJob(workspace: string, sessionId: string, jobsDir?: string): string[] {
   const dir = String(jobsDir || '').trim() || join(homedir(), '.zhongruan', 'cursor-chat', 'jobs')
   if (!existsSync(dir)) return []
@@ -544,12 +574,13 @@ function filesFromLatestJob(workspace: string, sessionId: string, jobsDir?: stri
     } catch {
       continue
     }
-    if (row.status !== 'succeeded') continue
+    const status = String(row.status || '')
+    if (status !== 'succeeded' && status !== 'failed') continue
     const jobWorkspace = workspaceKey(String(row.workspace || ''))
     if (!jobWorkspace || jobWorkspace !== want) continue
-    // 有 session_id 时只认本会话；禁止回退到同工程其它会话的最新成功任务
+    // 有 session_id 时只认本会话；禁止回退到同工程其它会话的最新任务
     if (session && String(row.dsh_session_id || '') !== session) continue
-    const files = fileList(row.synced_files).concat(fileList(row.last_synced_files))
+    const files = jobCodingFiles(row)
     if (!files.length) continue
     hits.push({
       at: String(row.updated_at || row.created_at || ''),

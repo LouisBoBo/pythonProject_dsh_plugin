@@ -1,6 +1,6 @@
 /**
  * 任务上下文右侧栏：只读聚合写码 Job / Git 摘要 / ESC 状态；提交走 begin-ui → 对话确认卡。
- * BUILD_MARK: acontext-0.1.105-review-harden
+ * BUILD_MARK: acontext-0.1.108-desk-three-end-only
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-agent-context',
@@ -1907,7 +1907,7 @@ window.__ModuleLoader__.load({
 
             if (ws) {
               fetch(
-                'http://127.0.0.1:18794/api/project-desk/portrait-meta?workspace=' +
+                'http://127.0.0.1:18795/api/project-desk/portrait-meta?workspace=' +
                   encodeURIComponent(ws),
                 { cache: 'no-store' },
               )
@@ -1921,7 +1921,7 @@ window.__ModuleLoader__.load({
                       name: String(d.name || '项目画像.html'),
                       title: String(d.title || '项目画像'),
                       href:
-                        'http://127.0.0.1:18794/api/project-desk/portrait-doc?workspace=' +
+                        'http://127.0.0.1:18795/api/project-desk/portrait-doc?workspace=' +
                         encodeURIComponent(ws),
                     })
                   } else {
@@ -2617,15 +2617,18 @@ window.__ModuleLoader__.load({
             : h(
                 React.Fragment,
                 null,
-                itemRow({
-                  ico: IcoFile(''),
-                  label: '项目管理',
-                  chevron: IcoChevronRight(),
-                  title: '打开当前工作区的项目管理页',
-                  onClick: function () {
-                    openProjectDesk(workspace, sessionId)
-                  },
-                }),
+                // 仅复合三端插件画像匹配的工作区才有项目管理；否则点进去也是空壳错页
+                portraitOut
+                  ? itemRow({
+                      ico: IcoFile(''),
+                      label: '项目管理',
+                      chevron: IcoChevronRight(),
+                      title: '打开当前工作区的项目管理页',
+                      onClick: function () {
+                        openProjectDesk(workspace, sessionId)
+                      },
+                    })
+                  : null,
                 itemRow({
                   ico: IcoGit(),
                   label: changeLabel,
@@ -2769,7 +2772,7 @@ window.__ModuleLoader__.load({
     }
 
     var DESK_PANEL = 'agent-context-project-desk'
-    var DESK_API = 'http://127.0.0.1:18794/api/project-desk'
+    var DESK_API = 'http://127.0.0.1:18795/api/project-desk'
     var deskBus = { workspace: '', sessionId: '', listeners: [] }
     var deskRemoves = []
 
@@ -3170,16 +3173,19 @@ window.__ModuleLoader__.load({
         releasePageSafe * RELEASE_PAGE_SIZE + RELEASE_PAGE_SIZE,
       )
       var formal = production && environments.some(function (item) { return item.name === '正式' })
+      var notMatched = !!(view && view.code === 'not_matched')
       return h('div', { className: 'acx-desk' },
         h('div', { className: 'acx-desk-bar' },
           h('button', { type: 'button', className: 'acx-desk-back', onClick: closeProjectDesk }, '返回'),
           h('div', { className: 'acx-desk-title' },
             h('h1', null, (view && view.name) || '项目管理'),
             h('p', { className: 'acx-desk-status' },
-              !workspace ? '当前会话还没有工作区' : (viewState.error || (view && view.status) || ''),
+              !workspace
+                ? '当前会话还没有工作区'
+                : (viewState.error || (view && view.status) || ''),
             ),
           ),
-          view && view.portrait_doc && view.portrait_doc.available
+          !notMatched && view && view.portrait_doc && view.portrait_doc.available
             ? h('button', {
                 type: 'button',
                 className: 'acx-desk-back',
@@ -3196,7 +3202,14 @@ window.__ModuleLoader__.load({
             : null,
         ),
         viewState.loading ? h('p', { className: 'acx-desk-loading' }, '正在读取项目') : null,
-        view ? deskCard(
+        notMatched
+          ? h(
+              'div',
+              { className: 'acx-desk-empty' },
+              (view && view.status) || '只有复合三端插件项目才有项目管理',
+            )
+          : null,
+        !notMatched && view ? deskCard(
           '项目画像',
           portraitRows.length
             ? deskTable(['端', '插件', '产物', '状态'], portraitRows.map(function (row) {
@@ -3213,7 +3226,7 @@ window.__ModuleLoader__.load({
             .filter(Boolean)
             .join(' · '),
         ) : null,
-        view ? h('div', { className: 'acx-desk-grid' },
+        !notMatched && view ? h('div', { className: 'acx-desk-grid' },
           deskCard('环境', environments.length
             ? deskTable(['环境', '服务器', '项目端口'], environments.map(function (row) {
                 var picked = (production && environments.some(function (item) { return item.name === '正式' }) ? '正式' : '开发')
@@ -3256,7 +3269,7 @@ window.__ModuleLoader__.load({
               }))
             : h('div', { className: 'acx-desk-empty' }, '还没有登记数据库')),
         ) : null,
-        view ? deskCard('本次可部署', h('div', null,
+        !notMatched && view ? deskCard('本次可部署', h('div', null,
               h('div', { className: 'acx-desk-target-box' },
                 h('div', { className: 'acx-desk-target-head' },
                   h('span', { className: 'acx-desk-target-title' }, '部署标准（本机一套）'),
@@ -3467,7 +3480,7 @@ window.__ModuleLoader__.load({
               }), true)
                 : h('div', { className: 'acx-desk-empty' }, '这次还没有改到可部署的插件'),
             )) : null,
-        view ? deskCard('发布记录', releases.length
+        !notMatched && view ? deskCard('发布记录', releases.length
           ? h('div', null,
               deskTable(['时间', '环境', '插件', '结果', '操作者', '操作'], releasePageRows.map(function (item, index) {
                 var rid = String(item.release_id || '')

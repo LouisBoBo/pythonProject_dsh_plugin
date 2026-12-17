@@ -140,6 +140,88 @@ async function main(): Promise<void> {
     }, { dataRoot, run: async () => { nameMismatchRuns += 1; return 0 } })
     assert(nameMismatch.result === '不能部署' && nameMismatchRuns === 0, 'name must match plugin folder')
 
+    // Release Assemblies 产物 + 源码混列、或仅有 dll：须能钉到 Plugins/{name} 并打包，不得「不能部署」
+    const idReleaseMix = 'rel_' + '77'.repeat(8)
+    let releaseMixCalls = 0
+    const releaseMix = await packageProjectRelease(
+      {
+        release_id: idReleaseMix,
+        workspace,
+        end: 'Server',
+        name: 'Demo',
+        files: [
+          '06.CoreServer/Release Assemblies/Plugins/Demo.dll',
+          '06.CoreServer/Release Assemblies/Plugins/Demo.pdb',
+          '06.CoreServer/Plugins/Demo/A.cs',
+        ],
+      },
+      {
+        dataRoot,
+        run: async (command, args, cwd) => {
+          releaseMixCalls += 1
+          assert(command === 'dotnet', 'mixed release still builds with dotnet')
+          assert(cwd === serverDir, 'mixed release builds in Plugins/Demo')
+          const output = String(args[4] || '')
+          const dir = output.slice('-p:OutputPath='.length)
+          mkdirSync(dir, { recursive: true })
+          writeFileSync(join(dir, 'Demo.dll'), 'dll-mix')
+          return 0
+        },
+      },
+    )
+    assert(releaseMix.result === '已打包', 'mixed Release Assemblies + Plugins must pack: ' + releaseMix.result)
+    assert(releaseMixCalls === 1, 'mixed release builds once')
+
+    const idReleaseOnly = 'rel_' + '88'.repeat(8)
+    let releaseOnlyCalls = 0
+    const releaseOnly = await packageProjectRelease(
+      {
+        release_id: idReleaseOnly,
+        workspace,
+        end: 'Server',
+        name: 'Demo',
+        files: [
+          '06.CoreServer/Release Assemblies/Plugins/Demo.dll',
+          '06.CoreServer/Release Assemblies/Plugins/Demo.pdb',
+        ],
+      },
+      {
+        dataRoot,
+        run: async (_command, args, cwd) => {
+          releaseOnlyCalls += 1
+          assert(cwd === serverDir, 'dll-only maps to Plugins/Demo')
+          const output = String(args[4] || '')
+          const dir = output.slice('-p:OutputPath='.length)
+          mkdirSync(dir, { recursive: true })
+          writeFileSync(join(dir, 'Demo.dll'), 'dll-only')
+          return 0
+        },
+      },
+    )
+    assert(releaseOnly.result === '已打包', 'Release Assemblies only must pack: ' + releaseOnly.result)
+    assert(releaseOnlyCalls === 1, 'dll-only builds once')
+
+    // 恶意/穿越 stem（如 ..dll）不得映射到 Plugins 以外并触发构建
+    let traversalCalls = 0
+    const traversal = await packageProjectRelease(
+      {
+        release_id: 'rel_' + '99'.repeat(8),
+        workspace,
+        end: 'Server',
+        name: 'Demo',
+        files: ['06.CoreServer/Release Assemblies/Plugins/..dll'],
+      },
+      {
+        dataRoot,
+        run: async () => {
+          traversalCalls += 1
+          return 0
+        },
+      },
+    )
+    assert(traversal.result === '不能部署', 'path-traversal stem must refuse')
+    assert(traversalCalls === 0, 'path-traversal stem must not run build')
+
     const packId = 'rel_' + 'ab'.repeat(8)
     mkdirSync(join(dataRoot, 'project-releases', packId), { recursive: true })
     writeFileSync(join(dataRoot, 'project-releases', packId, 'dist.zip'), 'zip')

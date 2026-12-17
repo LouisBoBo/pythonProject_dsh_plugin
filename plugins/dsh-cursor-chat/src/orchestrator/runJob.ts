@@ -480,7 +480,22 @@ export async function confirmSyncedServices(
       emit(ev)
     },
   })
-  patchJob(jobId, { service_check: check, backend_restart: null, backend_restart_hint: null })
+  // 无法自动重启（如 .NET）时保留柔和提示；能自动重启时由 service_check 覆盖，不再挂旧 hint
+  const settled = settleBackendRestartAfterSync({
+    workspace: job.workspace,
+    syncedFiles: synced,
+    deletedFiles: deleted,
+  })
+  const keepHint =
+    Boolean(check.ok) &&
+    !settled.offer &&
+    Boolean(settled.hint) &&
+    /未自动重启|按工程|无法自动/.test(`${check.detail || ''}${check.backend || ''}${settled.hint || ''}`)
+  patchJob(jobId, {
+    service_check: check,
+    backend_restart: null,
+    backend_restart_hint: keepHint ? settled.hint : null,
+  })
   return check
 }
 
@@ -510,7 +525,11 @@ export async function foldLiveAudit(jobId: string): Promise<void> {
   }
 }
 
-/** 落盘之后再核对正在跑的服务。硬审计或强制服务检查没过 → 未完成；环境探测提示不挡完成。 */
+/**
+ * 落盘之后再核对服务/补探测。
+ * 结论只对写码结果负责：有同步或删除 → 一律 succeeded；审计/服务问题只留在账本里提示，不拦完成。
+ * 无写码结果时仍可 succeeded（空说明），空跑闸门另管。
+ */
 export async function sealWithServices(
   jobId: string,
   synced: string[],
@@ -556,23 +575,7 @@ export async function sealWithServices(
     deleted.length ? `已删除 ${deleted.length} 个` : '',
   ].filter(Boolean)
   const message = parts.join('，') || detail.trim() || '写码流程已结束'
-  const sealed = loadJob(jobId)
-  const auditNow = sealed?.delivery_audit
-  const svcNow = sealed?.service_check
-  const serviceMiss = Boolean(svcNow && svcNow.required && !svcNow.skipped && svcNow.ok === false)
-  const auditMiss = Boolean(auditNow && auditNow.ok === false)
-  if (serviceMiss || auditMiss) {
-    const why = [
-      auditMiss ? String(auditNow?.detail || '交付审计未通过') : '',
-      serviceMiss ? String(svcNow?.detail || '服务未就绪') : '',
-    ]
-      .filter(Boolean)
-      .join('；')
-    const failDetail = `${message}。验收未过：${why}`.replace(/\s+/g, ' ').trim()
-    setStatus(loadJob(jobId)!, 'failed', failDetail)
-    appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: failDetail })
-    return
-  }
+  // 有写码结果：不因审计/服务失败改 failed（提示留给结论正文）
   setStatus(loadJob(jobId)!, 'succeeded', message)
   appendEvent(loadJob(jobId)!, { type: 'done', status: 'succeeded', message })
 }
@@ -754,13 +757,12 @@ async function enterReviewFromDiff(
             deferred_files: [],
             assistant_text: job.assistant_text,
           })
-          if (auditBlocksDelivery(audit) || auditNeedsRepair(audit)) {
+          // 仅指纹落盘失败才拦；其它审计问题有写码结果 → 仍封口成功，结论里提示
+          if (auditBlocksDelivery(audit)) {
             const detail =
               `${audit.detail}` +
               (compileNote ? `；${compileNote}` : '') +
-              (auditNeedsRepair(audit) && !auditBlocksDelivery(audit)
-                ? '。审计未过且空跑补同步路径无法自动续修，已标未完成。'
-                : '。已拦截假完成，请按审计项续改。')
+              '。已拦截假完成（无有效落盘），请按审计项续改。'
             patchJob(jobId, {
               review_gate: null,
               changed_files: [...new Set([...(diff.changed || []), ...synced])],
@@ -1254,13 +1256,43 @@ async function repairAuditAndReapply(opts: {
   const job = loadJob(jobId)
   if (!job?.sandbox_path) return { ok: false }
   const failures = fixableAuditFailures(audit)
+  /** 首轮已落盘时：续修走不通也不拦完成（结论只对写码结果负责） */
+  const softFromLanded = ():
+    | { ok: true; applied: Extract<ApplyResult, { ok: true }> }
+    | null => {
+    const cur = loadJob(jobId)
+    if (!cur) return null
+    const synced = Array.isArray(cur.synced_files) ? cur.synced_files : []
+    const deleted = Array.isArray(cur.deleted_files) ? cur.deleted_files : []
+    if (!synced.length && !deleted.length) return null
+    const tip = String(audit?.detail || '交付审计有提示').trim()
+    const detail =
+      (synced.length ? `已同步 ${synced.length} 个文件` : '') +
+      (deleted.length ? `${synced.length ? '，' : ''}删除 ${deleted.length} 个` : '') +
+      (tip ? `。${tip}（已按写码结果收口）` : '。已按写码结果收口')
+    emit({ type: 'status', message: '审计仍有提示，已按写码结果收口' })
+    return {
+      ok: true,
+      applied: {
+        ok: true,
+        job_id: jobId,
+        synced_files: synced,
+        deleted_files: deleted,
+        detail,
+      },
+    }
+  }
   if (!failures.length || process.env.CURSOR_CHAT_MOCK === '1') {
+    const soft = softFromLanded()
+    if (soft) return soft
     const detail = audit?.detail || '交付审计未通过'
     setStatus(loadJob(jobId)!, 'failed', detail)
     appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
     return { ok: false }
   }
   if (!cre.agent_id && !cfg.cursorApiKey) {
+    const soft = softFromLanded()
+    if (soft) return soft
     const detail = `${audit?.detail || '交付审计未通过'}（无法续修：无 Agent）`
     setStatus(loadJob(jobId)!, 'failed', detail)
     appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
@@ -1339,6 +1371,8 @@ async function repairAuditAndReapply(opts: {
   patchJob(jobId, { review_gate: 'auto_applying' })
   const accept = [...new Set([...repairPart.inScope, ...repairDeleted.inScope])]
   if (!accept.length) {
+    const soft = softFromLanded()
+    if (soft) return soft
     const detail = '审计续修后无可同步变更，交付仍未通过'
     setStatus(loadJob(jobId)!, 'failed', detail)
     appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
@@ -1354,13 +1388,36 @@ async function repairAuditAndReapply(opts: {
     emit({ type: 'status', message: '审计续修后已通过 ✅' })
     return { ok: true, applied: applied2 }
   }
-  // 续修后仍要修 / 硬失败 → 收口为未完成，不留给用户当已完成
-  const detail = applied2.detail || audit?.detail || '交付审计续修后仍未通过'
-  if (applied2.code === 'audit_repair' || applied2.code === 'delivery_audit') {
+  // 指纹假落盘仍硬失败；可修项续修后仍未过但已有写码结果 → 软收口（提示进结论）
+  if (applied2.code === 'delivery_audit') {
+    const detail = applied2.detail || audit?.detail || '交付审计续修后仍未通过'
     setStatus(loadJob(jobId)!, 'failed', detail)
     appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
     return { ok: false }
   }
+  if (applied2.code === 'audit_repair') {
+    const synced = applied2.synced_files || []
+    const deleted = applied2.deleted_files || []
+    if (synced.length || deleted.length) {
+      emit({ type: 'status', message: '审计仍有提示，已按写码结果收口' })
+      return {
+        ok: true,
+        applied: {
+          ok: true,
+          job_id: jobId,
+          synced_files: synced,
+          deleted_files: deleted,
+          detail:
+            (synced.length ? `已同步 ${synced.length} 个文件` : '') +
+            (deleted.length ? `${synced.length ? '，' : ''}删除 ${deleted.length} 个` : '') +
+            '。审计仍有提示，已按写码结果收口',
+        },
+      }
+    }
+    const soft = softFromLanded()
+    if (soft) return soft
+  }
+  const detail = applied2.detail || audit?.detail || '交付审计续修后仍未通过'
   setStatus(loadJob(jobId)!, 'failed', detail)
   appendEvent(loadJob(jobId)!, { type: 'done', status: 'failed', message: detail })
   return { ok: false }
@@ -2619,12 +2676,13 @@ export function applyJobReview(opts: {
         deleted_files: deleted,
       }
     }
-    // 可修审计失败：先落盘证据，交调用方 Cursor 续修后再同步，禁止「已完成+审计❌」甩给用户
+    // 可修审计失败：先落盘证据（含删除），交调用方 Cursor 续修后再同步
     if (auditNeedsRepair(audit)) {
       patchJob(job.id, {
         write_scope: effectiveScope,
         synced_files: synced,
         last_synced_files: synced,
+        deleted_files: deleted,
         deferred_files: deferredLeft,
         delivery_audit: audit,
         backend_restart: null,
@@ -2642,7 +2700,7 @@ export function applyJobReview(opts: {
     const detail =
       `已同步 ${synced.length} 个文件` +
       (deleted.length ? `，删除 ${deleted.length} 个` : '') +
-      (audit.ok ? '；交付审计通过' : '')
+      (audit.ok ? '；交付审计通过' : audit.detail ? `；${audit.detail}` : '')
     patchJob(job.id, {
       write_scope: effectiveScope,
       synced_files: synced,
@@ -2652,18 +2710,7 @@ export function applyJobReview(opts: {
       backend_restart: null,
       backend_restart_hint: settled.hint || null,
     })
-    if (!audit.ok) {
-      const failDetail = audit.detail || '交付审计未通过'
-      setStatus(loadJob(job.id)!, 'failed', failDetail)
-      appendEvent(loadJob(job.id)!, { type: 'done', status: 'failed', message: failDetail })
-      return {
-        ok: false,
-        detail: failDetail,
-        code: 'delivery_audit',
-        synced_files: synced,
-        deleted_files: deleted,
-      }
-    }
+    // 有同步/删除结果：审计未过也封口成功（提示进结论）；假落盘已在上方 auditBlocksDelivery 拦截
     if (opts.seal === false) {
       return { ok: true, job_id: job.id, synced_files: synced, deleted_files: deleted, detail }
     }

@@ -286,7 +286,7 @@ function testDeskView(): void {
       write(join(plain, 'README.md'), 'hello')
       const none = projectDeskView(plain, { dataRoot })
       assert(none.code === 'not_matched', 'plain tree')
-      assert(none.status === '这个项目还不能部署', 'plain status')
+      assert(none.status === '只有复合三端插件项目才有项目管理', 'plain status')
       assert(none.lanes.length === 0, 'no lanes')
     } finally {
       rmSync(plain, { recursive: true, force: true })
@@ -576,6 +576,45 @@ function testSessionBoundFiles(): void {
       any.deployable.length === 1 && any.deployable[0]!.name === 'CI.Server.Plugins.UD.JYDZ',
       'no session_id still uses latest succeeded job',
     )
+    // failed 但仍有删除/同步：须进可部署（旧审计误杀兼容）；纯删除 Web 也要列出
+    writeFileSync(
+      join(jobsDir, 'job-failed-delete.json'),
+      JSON.stringify({
+        status: 'failed',
+        workspace: root,
+        dsh_session_id: 'sess-del',
+        updated_at: '2026-12-17T09:00:00.000Z',
+        synced_files: [
+          '06.CoreServer/Release Assemblies/Plugins/CI.Server.Plugins.UD.JYDZ.dll',
+          '06.CoreServer/Plugins/CI.Server.Plugins.UD.JYDZ/Controllers/X.cs',
+        ],
+        deleted_files: [
+          '30.Web/Plugins/CI.Web.Plugins.UD.JYDZ/src/views/EquipmentRepairReport/index.vue',
+        ],
+      }),
+    )
+    const failedDel = projectDeskView(root, { dataRoot, sessionId: 'sess-del', jobsDir })
+    assert(failedDel.deployable.length >= 2, 'failed+有写码结果须列出 Server/Web: ' + failedDel.deployable.map((d) => d.name).join(','))
+    assert(
+      failedDel.deployable.some((d) => d.end === 'Server' && d.name === 'CI.Server.Plugins.UD.JYDZ'),
+      'Release Assemblies dll 与 Controllers 须命中 Server JYDZ',
+    )
+    assert(
+      failedDel.deployable.some((d) => d.end === 'Web' && d.name === 'JYDZ'),
+      'deleted 页面须命中 Web JYDZ',
+    )
+    writeFileSync(
+      join(jobsDir, 'job-cancelled.json'),
+      JSON.stringify({
+        status: 'cancelled',
+        workspace: root,
+        dsh_session_id: 'sess-cancel',
+        updated_at: '2026-12-17T10:00:00.000Z',
+        synced_files: otherFiles,
+      }),
+    )
+    const cancelled = projectDeskView(root, { dataRoot, sessionId: 'sess-cancel', jobsDir })
+    assert(cancelled.deployable.length === 0, 'cancelled 不得进可部署')
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(dataRoot, { recursive: true, force: true })
