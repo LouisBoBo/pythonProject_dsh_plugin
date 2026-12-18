@@ -1,0 +1,8 @@
+{
+  "id": "pcb-equipment-brief",
+  "title": "设备晨会简报（领导演示）",
+  "description": "此刻 OEE 快照 + 今日非计划停机 + 近7天维修热度；专为领导演示，不承诺近N天 OEE/停机曲线。",
+  "expertId": "pcb-equipment-analyst",
+  "skillIds": ["equipment-morning-brief"],
+  "connectorIds": ["mes", "mcp-chart"]
+}

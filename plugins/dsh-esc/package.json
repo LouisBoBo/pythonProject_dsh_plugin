@@ -1,11 +1,12 @@
 {
   "name": "@zhongruan/dsh-esc",
-  "version": "0.1.70",
-  "description": "DSH 专家·技能·连接器：PCB 数据分析师、MES 运营分析、AntV 图表与 Excel 出图",
+  "version": "0.1.93",
+  "description": "DSH 专家·技能·连接器：晨会+设备故障分析双场景",
   "dshMarket": {
-    "zh": "专家·技能·连接器：岗位人设、公司 SOP，并对接 SkillHub 公开技能目录；MES 取数、AntV 与 Excel 出图",
-    "en": "Experts, skills and connectors: PCB analyst, MES ops SOP, AntV and Excel charts"
+    "zh": "专家·技能·连接器：设备晨会完整包（OEE+停机+维修+决策）、AntV 出图",
+    "en": "Experts, skills and connectors: full equipment morning pack with real data"
   },
+
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -19,7 +20,7 @@
     "assets"
   ],
   "scripts": {
-    "build": "tsc && cp src/client.js lib/client.js",
+    "build": "tsc && node -e \"require('node:fs').copyFileSync('src/client.js','lib/client.js')\"",
     "self-test": "node lib/self-test.js"
   },
   "publishConfig": {

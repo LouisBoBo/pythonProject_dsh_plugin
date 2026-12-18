@@ -6,6 +6,11 @@
  */
 import { normalizeMaintTaskRows } from './adapters/mes_maintain.js'
 import {
+  DOWNTIME_DAILY_MAX_DAYS,
+  queryEapDailyUnplannedStop,
+  type DailyUnplannedResult,
+} from './adapters/mes_downtime_daily.js'
+import {
   mesGetPdmContext,
   mesStopHoursState,
   normalizeMesStatus,
@@ -50,6 +55,7 @@ export type AskSource = {
   stopHours: () => { pending: boolean; source: string }
   listPdmItems: () => Promise<{ items: PdmScheduleItem[]; total: number }>
   queryRepairs: (from: string, to: string) => Promise<RepairRangeResult>
+  queryDowntimeDaily: (from: string, to: string) => Promise<DailyUnplannedResult>
 }
 
 export class AskExecError extends Error {
@@ -83,6 +89,7 @@ export function createMesAskSource(): AskSource {
         pageSize: 100,
         maxPages: 3,
       }),
+    queryDowntimeDaily: (from, to) => queryEapDailyUnplannedStop({ from, to }),
   }
 }
 
@@ -326,6 +333,51 @@ async function buildFactsForMetric(
       freshness: { ...fresh, pending },
       time: { preset: 'today' },
       timeRange: resolveAskTimeRange({ preset: 'today' }, source.now),
+    }
+  }
+
+  if (metricId === 'downtime_daily_nonplan') {
+    const metric = getAskMetric(metricId)!
+    const time = plan.time || metric.defaultTime || { preset: 'last10d' as const }
+    const range = resolveAskTimeRange(time, source.now)
+    if (!Number.isFinite(range.days) || range.days < 1) {
+      throw new AskExecError('invalid_plan', '按日停机需要合法时间窗')
+    }
+    if (range.days > DOWNTIME_DAILY_MAX_DAYS) {
+      throw new AskExecError(
+        'over_limit',
+        `按日非计划停机最长 ${DOWNTIME_DAILY_MAX_DAYS} 天，当前 ${range.days} 天`,
+        '请改用近 10 天或更短自定义窗口',
+      )
+    }
+    const daily = await source.queryDowntimeDaily(range.from, range.to)
+    const facts: AskFact[] = []
+    for (const row of daily.rows) {
+      if (row.hours <= 0) continue
+      facts.push({
+        dims: { date: row.date, workshop: row.workshop, equipment: row.equipment },
+        matchText: { workshop: row.workshop, equipment: row.equipment },
+        equipName: row.equipment,
+        value: row.hours,
+        ref: `${row.date}:${row.equipment}`,
+        title: `${row.equipment} · ${row.date}`,
+        snippet: `${row.date} · ${row.equipment} · 非计划 ${row.hours}h（EAP_RECORD）`,
+      })
+    }
+    const gaps = [...daily.gaps]
+    // 有据日数 < 窗口日数时，结论侧已有 gaps；此处不再补 0 行
+    return {
+      facts,
+      gaps,
+      agg: 'sum',
+      freshness: { cached: false, ageSec: 0 },
+      time,
+      timeRange: range,
+      extraEvidence: daily.endpoints.slice(0, 2).map((p, i) => ({
+        ref: `eap-daily-${i}`,
+        title: 'EAP_RECORD 按日停机',
+        snippet: p,
+      })),
     }
   }
 

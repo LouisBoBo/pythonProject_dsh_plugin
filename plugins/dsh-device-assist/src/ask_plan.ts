@@ -54,6 +54,7 @@ const TIME_PRESETS = [
   'today',
   'yesterday',
   'last7d',
+  'last10d',
   'last30d',
   'thisMonth',
   'custom',
@@ -159,7 +160,7 @@ function normalizeTime(
         ok: false,
         code: 'over_limit',
         message: `时间跨度 ${days} 天超过上限 ${ASK_LIMITS.historyMaxDays} 天`,
-        hint: '请缩小时间窗（如近 7 天 / 近 30 天）',
+        hint: '请缩小时间窗（如近 7 天 / 近 10 天 / 近 30 天）',
       }
     }
     return { ok: true, time: { preset: 'custom', from, to } }

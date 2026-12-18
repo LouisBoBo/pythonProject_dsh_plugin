@@ -604,7 +604,13 @@ export type MaintTaskRow = {
 }
 
 /** 问数：时间窗（上海时区，custom 含首尾） */
-export type AskTimePreset = 'today' | 'yesterday' | 'last7d' | 'last30d' | 'thisMonth'
+export type AskTimePreset =
+  | 'today'
+  | 'yesterday'
+  | 'last7d'
+  | 'last10d'
+  | 'last30d'
+  | 'thisMonth'
 
 export type AskTime =
   | { preset: AskTimePreset }

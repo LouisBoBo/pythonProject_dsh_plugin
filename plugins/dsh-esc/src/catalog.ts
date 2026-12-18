@@ -82,7 +82,15 @@ function loadScenes(root: string): SceneMeta[] {
     const raw = JSON.parse(readFileSync(join(dir, name), 'utf8')) as SceneMeta
     if (raw?.id) out.push(raw)
   }
-  const order = ['pcb-ops-analysis', 'after-sales-ticket', 'test-case-gen', 'pcb-process-qa']
+  const order = [
+    'pcb-ops-analysis',
+    'pcb-equipment-brief',
+    'pcb-equipment-loss',
+    'pcb-equipment-oee',
+    'after-sales-ticket',
+    'test-case-gen',
+    'pcb-process-qa',
+  ]
   return out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id) || a.id.localeCompare(b.id))
 }
 

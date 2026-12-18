@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const PLUGIN_ID = '@zhongruan/dsh-esc'
-const EXPECT_MARK = 'esc-0.1.70-mes-cred-samefile'
+const EXPECT_MARK = 'esc-0.1.93-csrf-url'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const pluginRoot = join(__dirname, '..')
 const localAppData = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')

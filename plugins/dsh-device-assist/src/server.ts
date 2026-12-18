@@ -19,6 +19,8 @@ import { MesHttpError } from './adapters/mes_http.js'
 import { loadConfig, publicConfigView, saveConfig } from './config.js'
 import { buildAskCatalogPayload, runAskPlan, runAskQuestion } from './ask_narrate.js'
 import { buildLeadershipBrief } from './brief.js'
+import { buildMorningMeetingPack } from './morning_meeting.js'
+import { buildLossReviewPack } from './loss_review.js'
 import { runDiagnose } from './diagnose.js'
 import { runRepairDiagnose } from './repair_diagnose.js'
 import { listOpenRepairs, getRepairTicket } from './repair_tickets.js'
@@ -511,6 +513,46 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const question = body.question != null ? String(body.question) : ''
       const out = await runAskPlan(body.plan, question)
       send(res, 200, out, req)
+      return
+    }
+
+    if (method === 'GET' && path === '/api/morning-brief') {
+      try {
+        const pack = await buildMorningMeetingPack()
+        send(res, 200, pack, req)
+      } catch (e) {
+        fail(res, req, e)
+      }
+      return
+    }
+
+    if (method === 'POST' && path === '/api/morning-brief') {
+      try {
+        const pack = await buildMorningMeetingPack()
+        send(res, 200, pack, req)
+      } catch (e) {
+        fail(res, req, e)
+      }
+      return
+    }
+
+    if (method === 'GET' && path === '/api/loss-review') {
+      try {
+        const pack = await buildLossReviewPack()
+        send(res, 200, pack, req)
+      } catch (e) {
+        fail(res, req, e)
+      }
+      return
+    }
+
+    if (method === 'POST' && path === '/api/loss-review') {
+      try {
+        const pack = await buildLossReviewPack()
+        send(res, 200, pack, req)
+      } catch (e) {
+        fail(res, req, e)
+      }
       return
     }
 

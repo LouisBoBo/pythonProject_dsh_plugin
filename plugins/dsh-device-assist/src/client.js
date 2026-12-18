@@ -1,6 +1,6 @@
 /**
  * 左侧栏「AI 设备分析助手」：紧扣实时采集 / 健康诊断 / 根因研判 / 预测维护 / 停机损失
- * BUILD_MARK: device-assist-0.4.1-chart-label
+ * BUILD_MARK: device-assist-0.4.16-common-phrase
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-device-assist',

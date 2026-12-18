@@ -1,0 +1,8 @@
+{
+  "id": "pcb-equipment-oee",
+  "title": "PCB 设备稼动与 OEE（联机快照）",
+  "description": "设备分析大师按鼎泰 MONITOR 快照：唯一厂均、车间对比、各车间 OEE 末档与报警清单；不承诺近N天趋势或三率。",
+  "expertId": "pcb-equipment-analyst",
+  "skillIds": ["mes-oee-capacity"],
+  "connectorIds": ["mes", "mcp-chart"]
+}

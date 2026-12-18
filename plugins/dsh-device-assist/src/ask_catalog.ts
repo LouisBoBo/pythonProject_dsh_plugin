@@ -277,6 +277,31 @@ export const ASK_METRICS: AskCatalogMetric[] = [
     endpoints: STOP_EP_ENDPOINTS,
   },
   {
+    id: 'downtime_daily_nonplan',
+    label: '按日非计划停机时长',
+    description:
+      '近 N 日（默认近 10 天，最长 10 天）联机非计划停机按日小时；缺日不造 0；当日与总览停机账本对齐',
+    calibre:
+      '仅 CX/ZK 联机。历史日：稼动小时表（TBL_EAP_OEE）按机过滤后的 CSTOP+COFFLINE+CALARM 按日合计；' +
+      '当日：总览非计划停机账本（与「今日非计划停机」同数），不用稀疏 EAP 重算。' +
+      '单机单日≤24h（今日≤已过秒数）。某日无有据行 → 不产出该日数值（禁止写成停机 0）。' +
+      'EAP_RECORD 近实时通常无历史日，不能单独支撑多日趋势。不是 OEE 趋势。',
+    unit: '小时',
+    valueLabel: '非计划停机时长',
+    timeMode: 'range',
+    defaultTime: { preset: 'last10d' },
+    defaultLimit: 10,
+    defaultGroupBy: ['date'],
+    dimensions: ['date', 'workshop', 'equipment'],
+    filters: ['workshop', 'equipment'],
+    filterValues: {},
+    sourceLabel: '鼎泰 MES 稼动小时表 + 当日停机账本（只读）',
+    endpoints: [
+      'POST /api/md/formdata/Page Pid=234748346933318（按机+日期）',
+      '总览停机账本 stopByCode',
+    ],
+  },
+  {
     id: 'repair_count',
     label: '维修单量',
     description: '按报修时间（CAPPLY_DATE）统计的维修单数量，可按车间/状态/故障类型/设备/日期分组',
@@ -383,7 +408,11 @@ export const ASK_DIMENSIONS: AskCatalogDimension[] = [
   { id: 'kind', label: '排程类型', description: '保养/点检/维修风险' },
   { id: 'priority', label: '优先级', description: '高/中/低' },
   { id: 'template', label: '模板', description: '保养/点检模板名称或编号' },
-  { id: 'date', label: '日期', description: '报修日期（YYYY-MM-DD，上海时区）' },
+  {
+    id: 'date',
+    label: '日期',
+    description: '自然日（YYYY-MM-DD，上海时区；维修=报修日，按日停机=EAP 轨迹日）',
+  },
 ]
 
 export const ASK_CHIPS: AskChip[] = [
@@ -415,6 +444,18 @@ export const ASK_CHIPS: AskChip[] = [
     label: '今日停机原因占比',
     question: '今日非计划停机原因占比',
     plan: { metric: 'downtime_today_nonplan', groupBy: ['reason'] },
+  },
+  {
+    id: 'stop-daily-10d',
+    label: '近10天停机趋势',
+    question: '近 10 天非计划停机趋势',
+    plan: {
+      metric: 'downtime_daily_nonplan',
+      time: { preset: 'last10d' },
+      groupBy: ['date'],
+      sort: { field: 'dim', dir: 'asc' },
+      limit: 10,
+    },
   },
   {
     id: 'repair-7d-workshop',
@@ -532,6 +573,7 @@ export function askTimeLabel(time: AskTime): string {
   if (preset === 'today') return '今日'
   if (preset === 'yesterday') return '昨日'
   if (preset === 'last7d') return '近 7 天'
+  if (preset === 'last10d') return '近 10 天'
   if (preset === 'last30d') return '近 30 天'
   if (preset === 'thisMonth') return '本月'
   if (preset === 'custom' && 'from' in time) return `${time.from} 至 ${time.to}`
@@ -559,6 +601,9 @@ export function resolveAskTimeRange(raw: AskTime, now: Date = new Date()): AskTi
     to = from
   } else if (preset === 'last7d') {
     from = addDaysYmd(today, -6)
+    to = today
+  } else if (preset === 'last10d') {
+    from = addDaysYmd(today, -9)
     to = today
   } else if (preset === 'last30d') {
     from = addDaysYmd(today, -29)

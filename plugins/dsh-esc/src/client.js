@@ -1,7 +1,7 @@
 /**
  * 左侧栏「专家·技能·连接器」：DSH 0.2.1+ 用 sidebar.panellist（与知识库同槽）；
  * 无 docked panel 时回退 sidebar.footer.action。
- * BUILD_MARK: esc-0.1.70-mes-cred-samefile
+ * BUILD_MARK: esc-0.1.93-csrf-url
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-esc',
@@ -112,6 +112,8 @@ window.__ModuleLoader__.load({
       Object.keys(opts).forEach(function (k) {
         if (k !== 'timeoutMs') rest[k] = opts[k]
       })
+      var headers = Object.assign({ 'X-DSH-Esc': '1' }, rest.headers || {})
+      rest.headers = headers
       return fetch(url, Object.assign({ cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) }, rest)).then(function (r) {
         return r.text().then(function (text) {
           var d = {}
@@ -161,12 +163,19 @@ window.__ModuleLoader__.load({
       '.esc-card-scene{height:176px;box-sizing:border-box;overflow:hidden;cursor:pointer}' +
       '.esc-card-scene h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
       '.esc-card-scene .esc-desc{min-height:38px}' +
-      '.esc-card-scene .esc-tags{margin-top:auto;flex-wrap:nowrap}' +
+      '.esc-card-scene .esc-tags{margin-top:auto;flex-wrap:nowrap;overflow:hidden}' +
       '.esc-card-scene .esc-actions{margin-top:0;flex-shrink:0}' +
-      '.esc-card-conn{height:200px;box-sizing:border-box;gap:6px}' +
-      '.esc-card-conn.esc-card-conn-wide{height:auto;min-height:200px}' +
+      /* 专家卡：保持原先自然高度，不锁死 height；标签单行，过多用 … */
+      '.esc-card-expert h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}' +
+      '.esc-card-expert .esc-tags{flex-wrap:nowrap;overflow:hidden;flex-shrink:0}' +
+      '.esc-card-expert .esc-tag{flex:0 0 auto;white-space:nowrap}' +
+      '.esc-card-expert .esc-tag.esc-tag-more{flex:0 0 auto}' +
+      '.esc-card-expert .esc-actions{flex-shrink:0}' +
+      '.esc-card-conn{height:200px;box-sizing:border-box;gap:6px;overflow:hidden}' +
+      '.esc-card-conn.esc-card-conn-wide{height:auto;min-height:200px;overflow:visible}' +
       '.esc-card-extra{flex:1;min-height:0;overflow:hidden}' +
       '.esc-card-conn-wide .esc-card-extra{overflow:visible}' +
+      '.esc-conn-fold{margin:0;color:var(--esc-text3);font-size:12px;line-height:1.45}' +
       '.esc-field-2{display:grid;grid-template-columns:1fr 1fr;gap:4px}' +
       '.esc-field-2 input{min-width:0}' +
       '.esc-card-conn .esc-hint{margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}' +
@@ -223,6 +232,8 @@ window.__ModuleLoader__.load({
       '.esc-detail h2{margin:0;font-size:22px;font-weight:700}' +
       '.esc-detail-install{margin:14px 0 0;border:0;border-radius:22px;padding:8px 18px;background:#111827;color:#fff;cursor:pointer;font:inherit;font-size:14px;font-weight:650}' +
       '.esc-detail-install.on{background:#dcfce7;color:#166534}' +
+      '.esc-detail-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0 0}' +
+      '.esc-detail-note{margin:10px 0 0;color:#9ca3af;font-size:12px;line-height:1.5}' +
       '.esc-detail-lead{margin:14px 0 0;color:#4b5563;font-size:14px;line-height:1.65}' +
       '.esc-detail-sec{margin:22px 0 8px;display:flex;align-items:center;gap:8px;color:#6b7280;font-size:13px;font-weight:600}' +
       '.esc-detail-pill{margin:0;padding:10px 14px;border-radius:12px;background:#f3f4f6;color:#111827;font-size:13px}' +
@@ -416,6 +427,9 @@ window.__ModuleLoader__.load({
       var reviewState = useState(null)
       var liveReview = reviewState[0]
       var setLiveReview = reviewState[1]
+      var connOpenState = useState({})
+      var connOpen = connOpenState[0]
+      var setConnOpen = connOpenState[1]
 
       function toastMsg(ok, text) {
         setToast({ ok: ok, text: text })
@@ -464,6 +478,7 @@ window.__ModuleLoader__.load({
               expertId: create.expertId,
               skillIds: create.skillIds,
               connectorIds: create.connectorIds,
+              ignoreSceneId: create.mode === 'edit' && create.id ? create.id : undefined,
             }),
           }).then(function (r) {
             if (!cancelled) setLiveReview(r.d.review || null)
@@ -472,7 +487,13 @@ window.__ModuleLoader__.load({
             cancelled = true
           }
         },
-        [create && create.expertId, create && (create.skillIds || []).join(','), create && (create.connectorIds || []).join(',')],
+        [
+          create && create.mode,
+          create && create.id,
+          create && create.expertId,
+          create && (create.skillIds || []).join(','),
+          create && (create.connectorIds || []).join(','),
+        ],
       )
 
       useEffect(
@@ -786,36 +807,79 @@ window.__ModuleLoader__.load({
       }
 
       function openCreate(prefill) {
+        setLiveReview(null)
         setCreate({
+          id: (prefill && prefill.id) || null,
           title: (prefill && prefill.title) || '',
+          description: (prefill && prefill.description) || '',
           expertId: (prefill && prefill.expertId) || expertId || ((catalog.experts[0] && catalog.experts[0].id) || ''),
-          skillIds: (prefill && prefill.skillIds) || [],
-          connectorIds: (prefill && prefill.connectorIds) || [],
+          skillIds: ((prefill && prefill.skillIds) || []).slice(),
+          connectorIds: ((prefill && prefill.connectorIds) || []).slice(),
+          mode: (prefill && prefill.mode) || (prefill && prefill.id ? 'edit' : 'create'),
+        })
+      }
+
+      function openEditScene(scene) {
+        if (!scene || scene.source !== 'user' || String(scene.id || '').indexOf('user-') !== 0) return
+        openCreate({
+          id: scene.id,
+          title: scene.title,
+          description: scene.description || '',
+          expertId: scene.expertId,
+          skillIds: scene.skillIds || [],
+          connectorIds: scene.connectorIds || [],
+          mode: 'edit',
+        })
+      }
+
+      /** 预制卡不可改绑；复制成自建后再自由改专家/技能/连接器 */
+      function openCloneScene(scene) {
+        if (!scene) return
+        openCreate({
+          id: null,
+          title: (scene.title || '场景卡') + '（我的）',
+          description: scene.description || '',
+          expertId: scene.expertId,
+          skillIds: scene.skillIds || [],
+          connectorIds: scene.connectorIds || [],
+          mode: 'clone',
         })
       }
 
       function saveCreate() {
         if (!create) return
+        var editing = create.mode === 'edit' && create.id
+        var url = editing
+          ? serviceBase() + '/api/scenes/' + encodeURIComponent(create.id)
+          : serviceBase() + '/api/scenes'
         run(function () {
-          return fetchJson(serviceBase() + '/api/scenes', {
-            method: 'POST',
+          return fetchJson(url, {
+            method: editing ? 'PUT' : 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(create),
+            body: JSON.stringify({
+              title: create.title,
+              description: create.description || '',
+              expertId: create.expertId,
+              skillIds: create.skillIds,
+              connectorIds: create.connectorIds,
+            }),
           }).then(function (r) {
             if (!r.ok) {
               setLiveReview(r.d.review || null)
-              throw new Error(r.d.detail || '创建失败')
+              throw new Error(r.d.detail || (editing ? '保存失败' : '创建失败'))
             }
             setCreate(null)
+            setSceneDetailId(null)
           })
-        }, '已保存场景卡')
+        }, editing ? '已更新场景卡（对话中请重新选用后生效）' : '已保存场景卡')
       }
 
       function removeScene(id) {
-        if (!window.confirm('删除这张自建场景卡？')) return
+        if (!window.confirm('删除这张自建场景卡？删除后不可恢复。')) return
         run(function () {
           return fetchJson(serviceBase() + '/api/scenes/' + encodeURIComponent(id), { method: 'DELETE' }).then(function (r) {
             if (!r.ok) throw new Error(r.d.detail || '删除失败')
+            if (sceneDetailId === id) setSceneDetailId(null)
           })
         }, '已删除')
       }
@@ -979,7 +1043,7 @@ window.__ModuleLoader__.load({
       if (tab === 'scenes') {
         body = h('div', null, [
           h('div', { className: 'esc-toolbar' }, [
-            h('p', { className: 'esc-hint', style: { margin: 0 } }, '点卡片看详情（能处理什么、专家、技能、连接器）。可以同时召唤多张，再点一次「已召唤」即可取消。对话输入框旁从已召唤的里面选用。'),
+            h('p', { className: 'esc-hint', style: { margin: 0 } }, '点卡片看详情。自建卡可改专家/技能/连接器或删除；公司预制卡请「复制为自建」后再改。可同时召唤多张，对话输入框旁选用。'),
             h('button', { type: 'button', className: 'esc-btn primary', disabled: busy, onClick: function () { openCreate(null) } }, '创建场景卡'),
           ]),
           h(
@@ -1019,6 +1083,34 @@ window.__ModuleLoader__.load({
                       h('span', { className: 'esc-tag' }, (s.connectorIds || []).length + ' 连接器'),
                     ]),
                     h('div', { className: 'esc-actions' }, [
+                      userCard
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'esc-btn',
+                              disabled: busy,
+                              onClick: function (ev) {
+                                ev.stopPropagation()
+                                openEditScene(s)
+                              },
+                            },
+                            '编辑',
+                          )
+                        : h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'esc-btn',
+                              disabled: busy,
+                              title: '复制成自建卡后可改专家/技能/连接器',
+                              onClick: function (ev) {
+                                ev.stopPropagation()
+                                openCloneScene(s)
+                              },
+                            },
+                            '复制',
+                          ),
                       userCard
                         ? h(
                             'button',
@@ -1118,10 +1210,14 @@ window.__ModuleLoader__.load({
                 expertRows.map(function (x) {
                   var summoned = summonedExpertIds.indexOf(x.id) >= 0
                   var isUser = x.source === 'user'
-                  return h('div', { key: x.id, className: 'esc-card' + (summoned ? ' summoned' : '') }, [
+                  var tags = x.tags || []
+                  var tagCap = 4
+                  var tagShown = tags.slice(0, tagCap)
+                  var tagMore = tags.length > tagCap
+                  return h('div', { key: x.id, className: 'esc-card esc-card-expert' + (summoned ? ' summoned' : '') }, [
                     h('div', { className: 'esc-card-hd' }, [
                       Avatar(x.avatar, (x.title || '?').slice(0, 1), false),
-                      h('div', null, [
+                      h('div', { style: { minWidth: 0, flex: 1 } }, [
                         h('h3', null, x.title + (isUser ? ' · 自建' : '')),
                         h('p', { className: 'esc-muted' }, (x.author || x.role || '公司预制') + (x.role ? ' · ' + x.role : '')),
                       ]),
@@ -1129,10 +1225,26 @@ window.__ModuleLoader__.load({
                     h('p', { className: 'esc-desc' }, x.preview || ''),
                     h(
                       'div',
-                      { className: 'esc-tags' },
-                      (x.tags || []).map(function (t) {
-                        return h('span', { key: t, className: 'esc-tag' }, t)
-                      }),
+                      { className: 'esc-tags', title: tags.join('、') },
+                      tagShown
+                        .map(function (t) {
+                          return h('span', { key: t, className: 'esc-tag', title: t }, t)
+                        })
+                        .concat(
+                          tagMore
+                            ? [
+                                h(
+                                  'span',
+                                  {
+                                    key: '__more',
+                                    className: 'esc-tag esc-tag-more',
+                                    title: tags.slice(tagCap).join('、'),
+                                  },
+                                  '…',
+                                ),
+                              ]
+                            : [],
+                        ),
                     ),
                     h('div', { className: 'esc-actions' }, [
                       h(
@@ -1561,7 +1673,17 @@ window.__ModuleLoader__.load({
                 var live = connectors[c.id] || {}
                 var draft = drafts[c.id] || {}
                 var on = !!live.enabled
-                return h('div', { key: c.id, className: 'esc-card esc-card-conn' + (c.id === 'mcp-lexiang' ? ' esc-card-conn-wide' : '') }, [
+                var lexiangOpen = c.id === 'mcp-lexiang' && !!connOpen[c.id]
+                var lexiangReady =
+                  c.id === 'mcp-lexiang' &&
+                  !!(live.apiKeyConfigured && live.passwordConfigured && live.tokenConfigured)
+                return h(
+                  'div',
+                  {
+                    key: c.id,
+                    className: 'esc-card esc-card-conn' + (lexiangOpen ? ' esc-card-conn-wide' : ''),
+                  },
+                  [
                   h('div', { className: 'esc-card-hd' }, [
                     Avatar(c.avatar, (c.title || '?').slice(0, 1), true),
                     h('div', { style: { flex: 1, minWidth: 0 } }, [
@@ -1623,51 +1745,59 @@ window.__ModuleLoader__.load({
                             ),
                           ])
                         : c.id === 'mcp-lexiang'
-                          ? h('div', { className: 'esc-field' }, [
-                              h('div', { className: 'esc-field-2' }, [
-                                h('input', {
-                                  value: draft.apiKey || '',
-                                  placeholder: live.apiKeyConfigured ? 'AppKey 已保存' : 'AppKey',
-                                  onChange: function (ev) {
-                                    setDrafts(Object.assign({}, drafts, { [c.id]: Object.assign({}, draft, { apiKey: ev.target.value }) }))
-                                  },
-                                }),
-                                h('input', {
-                                  type: 'password',
-                                  value: draft.password || '',
-                                  placeholder: live.passwordConfigured ? 'AppSecret 已保存' : 'AppSecret',
-                                  onChange: function (ev) {
-                                    setDrafts(Object.assign({}, drafts, { [c.id]: Object.assign({}, draft, { password: ev.target.value }) }))
-                                  },
-                                }),
-                                h('input', {
-                                  value: draft.token || '',
-                                  placeholder: live.tokenConfigured ? '成员帐号已保存' : '成员帐号',
-                                  onChange: function (ev) {
-                                    setDrafts(Object.assign({}, drafts, { [c.id]: Object.assign({}, draft, { token: ev.target.value }) }))
-                                  },
-                                }),
-                                h('input', {
-                                  value: draft.docTarget || '',
-                                  placeholder: '知识库空间 ID / 链接',
-                                  onChange: function (ev) {
-                                    setDrafts(Object.assign({}, drafts, { [c.id]: Object.assign({}, draft, { docTarget: ev.target.value }) }))
-                                  },
-                                }),
-                              ]),
-                              h(
+                          ? lexiangOpen
+                            ? h('div', { className: 'esc-field' }, [
+                                h('div', { className: 'esc-field-2' }, [
+                                  h('input', {
+                                    value: draft.apiKey || '',
+                                    placeholder: live.apiKeyConfigured ? 'AppKey 已保存' : 'AppKey',
+                                    onChange: function (ev) {
+                                      setDrafts(Object.assign({}, drafts, { [c.id]: Object.assign({}, draft, { apiKey: ev.target.value }) }))
+                                    },
+                                  }),
+                                  h('input', {
+                                    type: 'password',
+                                    value: draft.password || '',
+                                    placeholder: live.passwordConfigured ? 'AppSecret 已保存' : 'AppSecret',
+                                    onChange: function (ev) {
+                                      setDrafts(Object.assign({}, drafts, { [c.id]: Object.assign({}, draft, { password: ev.target.value }) }))
+                                    },
+                                  }),
+                                  h('input', {
+                                    value: draft.token || '',
+                                    placeholder: live.tokenConfigured ? '成员帐号已保存' : '成员帐号',
+                                    onChange: function (ev) {
+                                      setDrafts(Object.assign({}, drafts, { [c.id]: Object.assign({}, draft, { token: ev.target.value }) }))
+                                    },
+                                  }),
+                                  h('input', {
+                                    value: draft.docTarget || '',
+                                    placeholder: '知识库空间 ID / 链接',
+                                    onChange: function (ev) {
+                                      setDrafts(Object.assign({}, drafts, { [c.id]: Object.assign({}, draft, { docTarget: ev.target.value }) }))
+                                    },
+                                  }),
+                                ]),
+                                h(
+                                  'p',
+                                  { className: 'esc-hint' },
+                                  '凭证在乐享后台【开发 → 接口凭证管理】，不读系统配置。',
+                                ),
+                              ])
+                            : h(
                                 'p',
-                                { className: 'esc-hint' },
-                                '凭证在乐享后台【开发 → 接口凭证管理】，不读系统配置。',
-                              ),
-                            ])
+                                { className: 'esc-conn-fold' },
+                                lexiangReady
+                                  ? '凭证已保存。点「展开」可改 AppKey / 空间。'
+                                  : '点「展开」填写 AppKey、AppSecret、成员帐号与空间。',
+                              )
                         : h(
                             'p',
                             { className: 'esc-hint' },
                             c.id === 'mes'
                               ? live.mesFromWorkbuddy
-                                ? '已从系统配置读取 MES ' + (live.mesWorkbuddyBaseUrl || '')
-                                : '未读到系统配置 MES。可 mock 演示，或到 WorkBuddy 系统配置填写访问地址。'
+                                ? '已从「系统设置 → 设备MES」读取鼎泰 MES ' + (live.mesWorkbuddyBaseUrl || '') + '（与设备分析同一配置；http 取 OEE/稼动）'
+                                : '未读到系统配置 MES。可 mock 演示，或到「系统设置 → 设备MES」填写（需已装设备分析插件）。'
                               : c.id === 'mcp-chart'
                                 ? '默认对接 AntV GPT-Vis，不必再填密钥。'
                                 : c.id === 'excel'
@@ -1682,12 +1812,27 @@ window.__ModuleLoader__.load({
                           ),
                   ),
                   h('div', { className: 'esc-actions' }, [
-                    c.id === 'dify' || c.id === 'mcp-feishu' || c.id === 'mcp-lexiang'
+                    c.id === 'mcp-lexiang'
+                      ? h(
+                          'button',
+                          {
+                            type: 'button',
+                            className: 'esc-btn',
+                            disabled: busy,
+                            onClick: function () {
+                              setConnOpen(Object.assign({}, connOpen, { [c.id]: !lexiangOpen }))
+                            },
+                          },
+                          lexiangOpen ? '收起' : '展开',
+                        )
+                      : null,
+                    c.id === 'dify' || c.id === 'mcp-feishu' || (c.id === 'mcp-lexiang' && lexiangOpen)
                       ? h('button', { type: 'button', className: 'esc-btn primary', disabled: busy, onClick: function () { saveConnector(c.id) } }, '保存')
                       : null,
                     h('button', { type: 'button', className: 'esc-btn', disabled: busy, onClick: function () { testConnector(c.id) } }, '测通'),
                   ]),
-                ])
+                ],
+                )
               }),
           ),
         ])
@@ -1756,8 +1901,23 @@ window.__ModuleLoader__.load({
                   },
                 },
                 [
-                  h('h3', { style: { marginTop: 0 } }, '创建场景卡'),
-                  h('p', { className: 'esc-hint' }, '必须 1 位专家；技能、连接器各最多 ' + limits.maxSkills + ' 个。缺必选连接器不能保存。'),
+                  h(
+                    'h3',
+                    { style: { marginTop: 0 } },
+                    create.mode === 'edit' ? '编辑场景卡' : create.mode === 'clone' ? '复制为自建场景卡' : '创建场景卡',
+                  ),
+                  h(
+                    'p',
+                    { className: 'esc-hint' },
+                    (create.mode === 'edit'
+                      ? '可改名称、专家、技能、连接器。保存后若对话已选用该卡，请重新选用一次。'
+                      : create.mode === 'clone'
+                        ? '将按当前组合新建一张自建卡，原公司预制卡保留不动。'
+                        : '必须 1 位专家；') +
+                      '技能、连接器各最多 ' +
+                      limits.maxSkills +
+                      ' 个。缺必选连接器不能保存。',
+                  ),
                   h('div', { className: 'esc-field' }, [
                     h('label', null, '名称'),
                     h('input', {
@@ -2287,18 +2447,69 @@ window.__ModuleLoader__.load({
                   Avatar(expert && expert.avatar, (scene.title || '?').slice(0, 1), true),
                   h('h2', null, scene.title + (userCard ? ' · 自建' : '')),
                 ]),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'esc-detail-install' + (summoned ? ' on' : ''),
-                    disabled: busy,
-                    onClick: function () {
-                      toggleSummon(scene.id, scene.title, summoned)
+                h('div', { className: 'esc-detail-actions' }, [
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'esc-detail-install' + (summoned ? ' on' : ''),
+                      disabled: busy,
+                      onClick: function () {
+                        toggleSummon(scene.id, scene.title, summoned)
+                      },
                     },
-                  },
-                  summoned ? '已召唤' : '召唤',
-                ),
+                    summoned ? '已召唤' : '召唤',
+                  ),
+                  userCard
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'esc-btn',
+                          disabled: busy,
+                          onClick: function () {
+                            setSceneDetailId(null)
+                            openEditScene(scene)
+                          },
+                        },
+                        '编辑搭配',
+                      )
+                    : h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'esc-btn',
+                          disabled: busy,
+                          title: '公司预制不能直接改；复制成自建后可自由改专家/技能/连接器',
+                          onClick: function () {
+                            setSceneDetailId(null)
+                            openCloneScene(scene)
+                          },
+                        },
+                        '复制为自建',
+                      ),
+                  userCard
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'esc-btn',
+                          disabled: busy,
+                          onClick: function () {
+                            removeScene(scene.id)
+                          },
+                        },
+                        '删除',
+                      )
+                    : null,
+                ]),
+                userCard
+                  ? null
+                  : h(
+                      'p',
+                      { className: 'esc-detail-note' },
+                      '公司预制卡不能删除或直接改绑定。需要换专家/技能/连接器时，点「复制为自建」。',
+                    ),
                 h('div', { className: 'esc-detail-sec' }, '能处理什么'),
                 h('p', { className: 'esc-detail-lead', style: { marginTop: 0 } }, scene.description || '未填写场景说明'),
                 handleLines.length

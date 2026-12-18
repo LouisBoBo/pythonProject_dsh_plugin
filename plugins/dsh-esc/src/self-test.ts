@@ -28,7 +28,7 @@ import {
   unsummonExpert,
   unsummonScene,
 } from './store.js'
-import { createUserScene, deleteUserScene, reviewSceneCombo, suggestCombo } from './scenes.js'
+import { createUserScene, updateUserScene, deleteUserScene, reviewSceneCombo, suggestCombo } from './scenes.js'
 import {
   UserAssetError,
   createUserExpert,
@@ -42,7 +42,15 @@ import { createSkillFromChat } from './skill_chat.js'
 import { EXPERT_BODY_FRAMEWORK, expertIdentityReady } from './expert_framework.js'
 import { readWorkbuddyLlm, readWorkbuddyMes, workbuddyConfigCandidates } from './workbuddy_mes.js'
 import { recommendSkillsForExpert } from './expert_brief.js'
-import { clipData, filterItemsByDate, parseMesJson, queryMes } from './adapters/mes.js'
+import { clipData, clipDingtaiSnapshot, filterItemsByDate, parseMesJson, queryMes } from './adapters/mes.js'
+import {
+  clearDingtaiSessionCache,
+  oeePct,
+  probeDingtaiMes,
+  queryDingtaiMes,
+  type DingtaiRequest,
+} from './adapters/mes_dingtai.js'
+import { buildEquipmentMorningBrief } from './adapters/equipment_brief.js'
 import { searchDify } from './adapters/dify.js'
 import { sendWecom, normalizeWecomKey } from './adapters/wecom.js'
 import { writeFeishuWiki, normalizeWikiToken, parseFeishuTarget } from './adapters/feishu.js'
@@ -98,15 +106,74 @@ async function main() {
 
   {
     const catalog = loadCatalog()
-    assert(catalog.experts.length === 6, `experts ${catalog.experts.length}`)
+    assert(catalog.experts.length === 7, `experts ${catalog.experts.length}`)
     assert(catalog.experts.some((s) => s.id === 'pcb-data-analyst'), 'pcb analyst')
+    assert(catalog.experts.some((s) => s.id === 'pcb-equipment-analyst'), 'pcb equipment analyst')
     assert(catalog.skills.some((s) => s.id === 'mes-ops-analysis'), 'mes ops skill')
     assert(catalog.skills.some((s) => s.id === 'mes-wo-trace'), 'wo trace skill')
     assert(catalog.skills.some((s) => s.id === 'mes-material-kitting'), 'kitting skill')
     assert(catalog.skills.some((s) => s.id === 'mes-wip-bottleneck'), 'wip skill')
     assert(catalog.skills.some((s) => s.id === 'mes-yield-defect'), 'yield skill')
     assert(catalog.skills.some((s) => s.id === 'mes-oee-capacity'), 'oee skill')
-    assert(catalog.skills.length === 9, `skills ${catalog.skills.length}`)
+    assert(catalog.skills.some((s) => s.id === 'equipment-morning-brief'), 'morning brief skill')
+    assert(catalog.skills.some((s) => s.id === 'equipment-loss-review'), 'loss review skill')
+    assert(catalog.skills.length === 11, `skills ${catalog.skills.length}`)
+    const mesConn = catalog.connectors.find((c) => c.id === 'mes')
+    assert(
+      mesConn &&
+        mesConn.tools.includes('zr_esc_equipment_brief') &&
+        mesConn.tools.includes('zr_esc_equipment_loss') &&
+        mesConn.tools.includes('zr_esc_mes_query'),
+      'mes connector tools include equipment_brief/loss',
+    )
+    const morningSkill = catalog.skills.find((s) => s.id === 'equipment-morning-brief')
+    assert(
+      morningSkill && morningSkill.body.includes('zr_esc_equipment_brief'),
+      'morning skill mandates equipment_brief tool',
+    )
+    const equip = catalog.experts.find((s) => s.id === 'pcb-equipment-analyst')
+    assert(
+      equip && equip.preferredSkillIds.includes('equipment-morning-brief'),
+      'equipment expert prefers morning brief',
+    )
+    assert(
+      equip && equip.preferredSkillIds.includes('equipment-loss-review'),
+      'equipment expert prefers loss review',
+    )
+    assert(equip && equip.preferredSkillIds.includes('mes-oee-capacity'), 'equipment expert keeps oee')
+    assert(equip && equip.body.includes('技能 SOP'), 'equipment expert defers to skill')
+    assert(
+      equip && equip.body.includes('zr_esc_equipment_brief'),
+      'equipment expert names equipment_brief tool',
+    )
+    assert(
+      equip && equip.body.includes('zr_esc_equipment_loss'),
+      'equipment expert names equipment_loss tool',
+    )
+    const briefScene = catalog.scenes.find((s) => s.id === 'pcb-equipment-brief')
+    assert(briefScene && briefScene.expertId === 'pcb-equipment-analyst', 'brief scene expert')
+    assert(
+      briefScene && briefScene.skillIds.includes('equipment-morning-brief'),
+      'brief scene binds morning skill',
+    )
+    const lossScene = catalog.scenes.find((s) => s.id === 'pcb-equipment-loss')
+    assert(lossScene && lossScene.expertId === 'pcb-equipment-analyst', 'loss scene expert')
+    assert(
+      lossScene && lossScene.skillIds.includes('equipment-loss-review'),
+      'loss scene binds loss skill',
+    )
+    const equipScene = catalog.scenes.find((s) => s.id === 'pcb-equipment-oee')
+    assert(equipScene && equipScene.expertId === 'pcb-equipment-analyst', 'equipment scene expert')
+    assert(
+      equipScene && equipScene.skillIds.includes('mes-oee-capacity'),
+      'equipment scene binds oee skill',
+    )
+    assert(
+      equipScene &&
+        equipScene.connectorIds.includes('mes') &&
+        equipScene.connectorIds.includes('mcp-chart'),
+      'equipment scene connectors',
+    )
     const pub = publicCatalog()
     assert(typeof pub.pluginVersion === 'string' && pub.pluginVersion.length > 0, 'plugin version')
     const wo = pub.skills.find((s) => s.id === 'mes-wo-trace')
@@ -158,17 +225,30 @@ async function main() {
       assert(!s.connectorIds.includes('excel'), `${s.id} does not force excel`)
     }
     assert(catalog.scenes[0].id === 'pcb-ops-analysis', 'trial scene first')
-    assert(catalog.scenes.length === 4, 'four scenes')
+    assert(catalog.scenes[1].id === 'pcb-equipment-brief', 'equipment brief scene second')
+    assert(catalog.scenes[2].id === 'pcb-equipment-loss', 'equipment loss scene third')
+    assert(catalog.scenes[3].id === 'pcb-equipment-oee', 'equipment oee scene fourth')
+    assert(catalog.scenes.length === 7, 'seven scenes')
     const clientJs = readFileSync(join(packageRoot(), 'lib', 'client.js'), 'utf8')
     assert(clientJs.includes('Excel 出图'), 'excel card copy')
     assert(clientJs.includes('setSceneDetailId'), 'scene card opens detail')
+    assert(clientJs.includes('openEditScene'), 'scene card edit binding')
+    assert(clientJs.includes('openCloneScene'), 'scene card clone builtin')
+    assert(clientJs.includes('编辑搭配') || clientJs.includes('复制为自建'), 'scene detail manage actions')
+    assert(clientJs.includes("method: editing ? 'PUT' : 'POST'"), 'scene update uses PUT')
+    assert(clientJs.includes("'X-DSH-Esc': '1'") || clientJs.includes('"X-DSH-Esc": "1"'), 'client CSRF plugin header')
     assert(clientJs.includes('能处理什么'), 'scene detail handles section')
     assert(clientJs.includes('esc-card-scene'), 'scene card clickable class')
     assert(clientJs.includes('esc-card-scene{height:176px'), 'scene card fixed height')
+    assert(!clientJs.includes('esc-card-expert{height:'), 'expert card keeps natural height')
+    assert(clientJs.includes('esc-tag-more'), 'expert tags overflow ellipsis')
+    assert(clientJs.includes('esc-card-expert .esc-tags{flex-wrap:nowrap'), 'expert tags single line')
     assert(clientJs.includes('在其下新建一篇'), 'feishu wiki creates child doc')
     assert(clientJs.includes('乐享后台'), 'lexiang card copy')
-    assert(clientJs.includes('esc-card-conn-wide'), 'lexiang card not clipped')
+    assert(clientJs.includes('esc-card-conn-wide'), 'lexiang expand uses wide class')
     assert(clientJs.includes('esc-field-2'), 'lexiang fields two columns')
+    assert(clientJs.includes("lexiangOpen ? '收起' : '展开'"), 'lexiang expand/collapse')
+    assert(clientJs.includes('esc-conn-fold'), 'lexiang collapsed summary')
     assert(clientJs.includes('apiKey: draft.apiKey'), 'lexiang test sends unsaved key')
     for (const s of catalog.scenes) {
       assert(!s.connectorIds.includes('mcp-lexiang'), `${s.id} does not force lexiang`)
@@ -232,18 +312,47 @@ async function main() {
     assert(matchSkill('今天天气如何', enabled, null) === null, 'no match')
     assert(matchSkill('随便说说', enabled, 'test-case-gen') === 'test-case-gen', 'pinned')
     assert(matchSkill('请出生产运营分析', enabled, 'test-case-gen') === 'mes-ops-analysis', 'trigger beats pin')
-    const mesPack = ['after-sales-ticket', 'mes-wo-trace', 'mes-oee-capacity', 'mes-yield-defect', 'mes-material-kitting']
+    const mesPack = [
+      'after-sales-ticket',
+      'mes-wo-trace',
+      'mes-oee-capacity',
+      'equipment-morning-brief',
+      'equipment-loss-review',
+      'mes-yield-defect',
+      'mes-material-kitting',
+    ]
     assert(matchSkill('工单追溯 WO-1', mesPack, null) === 'mes-wo-trace', 'longer trigger wins')
     assert(matchSkill('近 7 天工单状态', mesPack, null) === 'mes-wo-trace', 'date wo list')
     assert(matchSkill('近30天工单状态', mesPack, null) === 'mes-wo-trace', '30d wo list')
     assert(matchSkill('近10天工单列表', mesPack, null) === 'mes-wo-trace', '10d wo list')
     assert(matchSkill('看一下 OEE 和稼动率', mesPack, null) === 'mes-oee-capacity', 'oee skill')
+    assert(matchSkill('给领导做设备晨会简报', mesPack, null) === 'equipment-morning-brief', 'morning brief')
+    assert(matchSkill('做一份设备故障分析', mesPack, null) === 'equipment-loss-review', 'fault analysis')
+    assert(matchSkill('未闭环维修看看', mesPack, null) === 'equipment-loss-review', 'open repair trigger')
+    assert(matchSkill('怎么减少故障', mesPack, null) === 'equipment-loss-review', 'reduce fault trigger')
+    assert(matchSkill('故障分类看看', mesPack, null) === 'equipment-loss-review', 'fault class trigger')
     assert(matchSkill('缺料会不会停 SMT', mesPack, null) === 'mes-material-kitting', 'kitting trigger')
     assert(matchSkill('虚焊落在哪道工序', mesPack, null) === 'mes-yield-defect', 'defect trigger')
     assert(matchSkill('虚焊不良分析', mesPack, null) === 'mes-yield-defect', 'yield not stolen by after-sales')
     assert(matchSkill('客诉不良分析', mesPack, null) === 'after-sales-ticket', 'after-sales 客诉不良')
     assert(matchSkill('今天工单在哪', mesPack, null) === 'mes-wo-trace', 'today wo')
     assert(matchSkill('请分析工单进度', mesPack, null) === 'mes-wo-trace', '工单进度 not stolen by after-sales')
+  }
+
+  {
+    const { deviceAssistBaseUrl, DEFAULT_ASK_BASE } = await import('./device_assist_url.js')
+    const prev = process.env.DSH_DEVICE_ASSIST_URL
+    try {
+      delete process.env.DSH_DEVICE_ASSIST_URL
+      assert(deviceAssistBaseUrl() === DEFAULT_ASK_BASE, 'default device-assist url')
+      process.env.DSH_DEVICE_ASSIST_URL = 'http://evil.example/steal'
+      assert(deviceAssistBaseUrl() === DEFAULT_ASK_BASE, 'non-loopback device-assist url rejected')
+      process.env.DSH_DEVICE_ASSIST_URL = 'http://127.0.0.1:18795'
+      assert(deviceAssistBaseUrl() === 'http://127.0.0.1:18795', 'loopback device-assist url allowed')
+    } finally {
+      if (prev == null) delete process.env.DSH_DEVICE_ASSIST_URL
+      else process.env.DSH_DEVICE_ASSIST_URL = prev
+    }
   }
 
   {
@@ -293,9 +402,9 @@ async function main() {
         '---\nname: Excel表格处理\nrequiredConnectorIds:\n  - mes\n---\n做透视表\n',
       )
       writeFileSync(join(dir, 'skillhub', 'excel', 'meta.json'), JSON.stringify({ slug: 'excel', version: '1.0.2', icon: 'javascript:alert(1)' }))
-      assert(loadCatalog().skills.length === 9, 'builtin catalog stays 9')
+      assert(loadCatalog().skills.length === 11, 'builtin catalog stays 11')
       const merged = loadCatalog(dir)
-      assert(merged.skills.length === 10, `merged ${merged.skills.length}`)
+      assert(merged.skills.length === 12, `merged ${merged.skills.length}`)
       const hub = getSkill('hub:excel', dir)
       assert(hub?.name === 'Excel表格处理', 'hub skill loaded')
       assert((hub?.requiredConnectorIds || []).length === 0, 'hub skill cannot name connectors')
@@ -366,7 +475,7 @@ async function main() {
       assert(mergedUser.experts.some((x) => x.id === expert.id), 'catalog merges user expert')
       assert(mergedUser.skills.some((x) => x.id === skill.id), 'catalog merges user skill')
       assert(loadCatalog().experts.every((x) => x.source !== 'user'), 'builtin catalog no user experts')
-      assert(loadCatalog().skills.length === 9, 'builtin skills still 9 after user create')
+      assert(loadCatalog().skills.length === 11, 'builtin skills still 11 after user create')
 
       const summoned = await summonExpert(dir, expert.id)
       assert(summoned.summonedExpertIds.includes(expert.id), 'summon user expert')
@@ -385,6 +494,26 @@ async function main() {
         connectorIds: ['mes'],
       })
       assert(userScene.scene.expertId === expert.id, 'user scene binds user expert')
+      const updatedScene = updateUserScene(dir, userScene.scene.id, {
+        title: '来料快检·改',
+        expertId: expert.id,
+        skillIds: [skill.id],
+        connectorIds: ['mes', 'mcp-chart'],
+      })
+      assert(updatedScene.scene.title === '来料快检·改', 'update user scene title')
+      assert(updatedScene.scene.connectorIds.includes('mcp-chart'), 'update user scene connectors')
+      let blockedBuiltinPut = false
+      try {
+        updateUserScene(dir, 'pcb-equipment-loss', {
+          title: 'x',
+          expertId: expert.id,
+          skillIds: [skill.id],
+          connectorIds: ['mes'],
+        })
+      } catch {
+        blockedBuiltinPut = true
+      }
+      assert(blockedBuiltinPut, 'builtin scene cannot updateUserScene')
 
       let blockedDel = false
       try {
@@ -706,6 +835,264 @@ async function main() {
     assert(badKind.code === 'invalid_kind', 'kind enum')
     const invKind = await queryMes(mesMock, 'inventory', '')
     assert(invKind.ok && invKind.source === 'mock', 'mes mock inventory')
+
+    // 鼎泰适配：mock HTTP，不打中软 /api/auth/login
+    clearDingtaiSessionCache()
+    assert(oeePct(0.85) === 85, 'dingtai oee 0-1 → pct')
+    assert(oeePct(85) === 85, 'dingtai oee already pct')
+    const dingtaiReq: DingtaiRequest = async (url, init) => {
+      const method = String(init?.method || 'GET').toUpperCase()
+      const headers = new Headers({ token: 'tok-esc-dingtai' })
+      if (url.includes('/api/SYS/User/userLogin') && method === 'POST') {
+        return {
+          status: 200,
+          headers,
+          body: {
+            code: 200,
+            success: true,
+            data: { Success: true, Datas: { CINSTANCE_ID: '1000800' } },
+          },
+        }
+      }
+      if (url.includes('GetDeviceStatusBySp3') && url.includes('type=MONITOR')) {
+        const wn = url.includes('WN%3ACX') || url.includes('WN:CX') ? 'CX' : 'ZK'
+        return {
+          status: 200,
+          headers,
+          body: {
+            code: 200,
+            success: true,
+            data: {
+              Success: true,
+              Datas: [
+                {
+                  CEQUIPMENT_CODE: `${wn}-R001`,
+                  CEQUIPMENT_NAME: `${wn}锣机1`,
+                  CWC_NAME: wn === 'CX' ? '成型' : '钻孔',
+                  CREAL_STATUS: wn === 'CX' ? '工作中' : '停机中',
+                  COEE: wn === 'CX' ? 0.8 : 0.2,
+                },
+              ],
+            },
+          },
+        }
+      }
+      return { status: 404, headers: new Headers(), body: { success: false } }
+    }
+    const dingtaiCred = {
+      baseUrl: 'http://127.0.0.1:18009',
+      username: 'xxc',
+      password: 'secret12',
+      token: '',
+      enterpriseCode: '100',
+      instanceId: '1000800',
+    }
+    const probed = await probeDingtaiMes(dingtaiCred, { request: dingtaiReq })
+    assert(probed.ok && probed.source === 'http' && String(probed.detail).includes('鼎泰'), 'dingtai probe')
+    const oeeLive = await queryDingtaiMes(dingtaiCred, 'oee', { request: dingtaiReq })
+    assert(oeeLive.ok && oeeLive.source === 'http', 'dingtai oee ok')
+    const oeeData = oeeLive.data as {
+      protocol?: string
+      oee?: number
+      plant_oee?: number
+      device_count?: number
+      bottom_by_workshop?: Record<string, { oee_pct: number; status: string }[]>
+      alarms?: unknown[]
+      points?: { workshop_code: string; value: number }[]
+    }
+    assert(oeeData.protocol === 'dingtai' && oeeData.device_count === 2, 'dingtai oee devices')
+    assert(oeeData.oee === oeeData.plant_oee && typeof oeeData.oee === 'number', 'dingtai single plant oee')
+    assert(oeeData.bottom_by_workshop?.CX?.length === 1, 'dingtai bottom CX')
+    assert(oeeData.bottom_by_workshop?.ZK?.length === 1, 'dingtai bottom ZK')
+    assert(oeeData.points?.some((p) => p.workshop_code === 'CX'), 'dingtai points CX')
+    {
+      const fatAlarms = Array.from({ length: 40 }, (_, i) => ({
+        equipment_code: `ROU${String(i).padStart(3, '0')}`,
+        equipment_name: `锣机超长名称用于撑大JSON-${i}-xxxxxxxxxxxxxxxx`,
+        workshop_code: 'CX',
+        status: '报警中',
+        oee_pct: i,
+      }))
+      const fat = {
+        protocol: 'dingtai',
+        plant_oee: 70,
+        oee: 70,
+        points: [{ workshop_code: 'CX', value: 30 }],
+        bottom_by_workshop: { CX: [{ equipment_code: 'ROU001', oee_pct: 0 }] },
+        alarms: fatAlarms,
+        non_running: fatAlarms,
+        devices_note: 'x'.repeat(200),
+      }
+      const clipped = clipDingtaiSnapshot(fat as Record<string, unknown>)
+      assert(Array.isArray(clipped.alarms) && (clipped.alarms as unknown[]).length === 40, 'clip keeps all alarms')
+      assert(clipped.plant_oee === 70, 'clip keeps plant_oee')
+      assert(!('preview' in clipped), 'clip must not degrade to preview keys')
+    }
+    const capLive = await queryDingtaiMes(dingtaiCred, 'capacity', { request: dingtaiReq })
+    assert(capLive.ok, 'dingtai capacity ok')
+    const capData = capLive.data as { plant_oee?: number }
+    assert(capData.plant_oee === oeeData.plant_oee, 'dingtai oee/capacity same plant')
+    const unsupported = await queryDingtaiMes(dingtaiCred, 'work_order', { request: dingtaiReq })
+    assert(unsupported.code === 'kind_unsupported', 'dingtai work_order unsupported')
+
+    const briefMock = await buildEquipmentMorningBrief(
+      { ...st.connectors.mes, enabled: true, mode: 'mock' },
+    )
+    assert(briefMock.ok && briefMock.source === 'mock', 'morning brief mock')
+    const briefData = briefMock.data as {
+      today_downtime?: { ok?: boolean; total_hours?: number }
+      repair_7d?: { ok?: boolean }
+      usage?: string
+    }
+    assert(briefData.today_downtime?.ok && briefData.repair_7d?.ok, 'morning brief mock blocks')
+    assert(String(briefData.usage || '').includes('禁止编造'), 'morning brief usage')
+
+    const briefLive = await buildEquipmentMorningBrief(
+      {
+        ...st.connectors.mes,
+        enabled: true,
+        mode: 'http',
+        baseUrl: 'http://127.0.0.1:18009',
+        username: 'u',
+        password: 'p',
+        token: '',
+        enterpriseCode: '100',
+      },
+      {
+        queryOee: async () => ({
+          ok: true,
+          source: 'http',
+          detail: 'injected oee',
+          data: {
+            protocol: 'dingtai',
+            plant_oee: 50,
+            oee: 50,
+            points: [{ workshop_code: 'CX', value: 30, device_count: 10, running_count: 4 }],
+            bottom_by_workshop: { CX: [{ equipment_code: 'ROU001', oee_pct: 0, status: '报警中' }] },
+            alarms: [
+              { equipment_code: 'ROU023', workshop_code: 'CX', status: '报警中', oee_pct: 0 },
+              { equipment_code: 'ROU032', workshop_code: 'CX', status: '报警中', oee_pct: 0 },
+            ],
+            alarm_count: 2,
+            device_count: 10,
+            running_count: 4,
+            non_running_count: 6,
+          },
+        }),
+        askFetch: async (plan) => {
+          if (plan.metric === 'downtime_today_nonplan') {
+            return {
+              ok: true,
+              asOf: '2026-12-18T08:00:00+08:00',
+              calibre: '今日非计划',
+              conclusion: '共 3.5h',
+              totals: { value: 3.5 },
+              rows: [
+                { equipment: 'ROU023', value: 2 },
+                { equipment: 'DRL005', value: 1.5 },
+              ],
+              gaps: [],
+            }
+          }
+          return {
+            ok: true,
+            asOf: '2026-12-18T08:00:00+08:00',
+            calibre: '近7天维修',
+            conclusion: '12 单',
+            totals: { value: 12 },
+            rows: [
+              { workshop: '成型车间', value: 7 },
+              { workshop: '钻孔车间', value: 5 },
+            ],
+            gaps: [],
+          }
+        },
+      },
+    )
+    assert(briefLive.ok, 'morning brief injected ok')
+    const liveData = briefLive.data as {
+      oee?: { alarms_complete?: boolean; alarms?: unknown[]; plant_oee?: number }
+      today_downtime?: { ok?: boolean; total_hours?: number; top?: { equipment: string }[] }
+      repair_7d?: { ok?: boolean; total_tickets?: number }
+    }
+    assert(liveData.oee?.alarms_complete === true, 'alarms_complete flag')
+    assert((liveData.oee?.alarms || []).length === 2, 'alarms full in brief')
+    assert(liveData.today_downtime?.total_hours === 3.5, 'today downtime real from ask')
+    assert(liveData.repair_7d?.total_tickets === 12, 'repair 7d real from ask')
+
+    const briefPack = await buildEquipmentMorningBrief(
+      {
+        ...st.connectors.mes,
+        enabled: true,
+        mode: 'http',
+        baseUrl: 'http://127.0.0.1:18009',
+        username: 'u',
+        password: 'p',
+        token: '',
+        enterpriseCode: '100',
+      },
+      {
+        morningPackFetch: async () => ({
+          ok: true,
+          brief_version: 2,
+          report_markdown: '# 设备晨会简报\n\n注入完整包',
+          oee: { plant_oee: 71, alarms_complete: true, alarm_count: 1, alarms: [{ equipment: 'X' }] },
+          today_downtime: {
+            ok: true,
+            provisional: true,
+            hours_for_decision: false,
+            total_hours: 9.9,
+            top: [{ equipment: 'ROU1', hours: 9.9 }],
+          },
+          repair_7d: { ok: true, total_tickets: 38, by_workshop: [{ workshop: '钻孔车间', value: 16 }] },
+          decisions: [{ rank: 1, name: '锣机1', equipment: 'ROU1', ask: '去看？', why: '离线' }],
+          gaps: ['provisional'],
+          usage: '原样用 report_markdown',
+        }),
+      },
+    )
+    assert(briefPack.ok, 'morning pack inject ok')
+    const packData = briefPack.data as { report_markdown?: string; today_downtime?: { provisional?: boolean } }
+    assert(String(packData.report_markdown || '').includes('设备晨会简报'), 'pack has markdown')
+    assert(packData.today_downtime?.provisional === true, 'pack provisional flag')
+
+    const briefCsrf = await buildEquipmentMorningBrief(
+      {
+        ...st.connectors.mes,
+        enabled: true,
+        mode: 'http',
+        baseUrl: 'http://127.0.0.1:18009',
+        username: 'u',
+        password: 'p',
+        token: '',
+        enterpriseCode: '100',
+      },
+      {
+        queryOee: async () => ({
+          ok: true,
+          source: 'http',
+          detail: 'injected',
+          data: { protocol: 'dingtai', plant_oee: 70, alarms: [], alarm_count: 0, points: [] },
+        }),
+        askFetch: async () => ({ ok: false, detail: '拒绝跨站写请求' }),
+      },
+    )
+    assert(briefCsrf.ok, 'csrf fail still returns oee brief')
+    const csrfData = briefCsrf.data as {
+      today_downtime?: { ok?: boolean; error?: { message?: string }; total_hours?: number | null }
+      gaps?: string[]
+    }
+    assert(csrfData.today_downtime?.ok === false, 'csrf downtime not ok')
+    assert(csrfData.today_downtime?.total_hours == null, 'csrf must not invent hours')
+    assert(
+      String(csrfData.today_downtime?.error?.message || '').includes('跨站'),
+      'csrf detail surfaced',
+    )
+    assert(
+      (csrfData.gaps || []).some((g) => g.includes('未编造') || g.includes('跨站')),
+      'csrf gap noted',
+    )
+
     const dify = await searchDify({ ...st.connectors.dify, enabled: true, datasetId: '' }, '对策')
     assert(dify.code === 'connector_unconfigured', 'dify no dataset')
     const wecom = await sendWecom({ ...st.connectors['mcp-wecom'], enabled: true, outboundArmed: false, mode: 'http' }, '测试')
@@ -858,8 +1245,15 @@ async function main() {
       const crlfMes = join(dir, 'mes-crlf.yaml')
       writeFileSync(
         crlfMes,
-        ['mes:', '  base_url: http://127.0.0.1:8009', '  username: admin', '  password: secret12', '  enterprise_code: 江西中软', '']
-          .join('\r\n'),
+        [
+          'mes:',
+          '  base_url: http://127.0.0.1:8009',
+          '  username: admin',
+          '  password: secret12',
+          '  enterprise_code: 100',
+          '  instance_id: 1000800',
+          '',
+        ].join('\r\n'),
         'utf8',
       )
       process.env.WORKBUDDY_CONFIG_YAML = crlfMes
@@ -868,6 +1262,8 @@ async function main() {
       assert(mes.baseUrl === 'http://127.0.0.1:8009', 'CRLF mes base_url')
       assert(mes.username === 'admin', 'CRLF mes username')
       assert(mes.password === 'secret12', 'CRLF mes password')
+      assert(mes.enterpriseCode === '100', 'CRLF mes enterprise_code')
+      assert(mes.instanceId === '1000800', 'CRLF mes instance_id')
       const cands = workbuddyConfigCandidates()
       assert(cands[0] === crlfMes, 'explicit yaml first')
       assert(

@@ -328,3 +328,93 @@ export async function buildAskChartMarkdown(
   const caption = sanitizeMdCaption(base)
   return `![${caption}](${imageUrl})\n*${ASK_CHART_ATTRIBUTION}*`
 }
+
+/** 数据不够撑图时返回 false（全 0、无差异、不足 2 类等）。 */
+export function chartPointsWorthShowing(
+  points: Array<{ category?: string; value: number }>,
+  opts?: { minPositive?: number },
+): boolean {
+  const vals = points.map((p) => Number(p.value)).filter((v) => Number.isFinite(v))
+  if (vals.length < 2) return false
+  const positive = vals.filter((v) => v > 0)
+  const minPos = opts?.minPositive ?? 1
+  if (positive.length < minPos) return false
+  const max = Math.max(...vals)
+  const min = Math.min(...vals)
+  // 全相同且为 0：不出图；全相同但 >0（如两车间同稼动）仍可出对比/占比
+  if (max <= 0) return false
+  if (max === min && max === 0) return false
+  return true
+}
+
+/**
+ * 晨会等场景：按分类+数值出柱/条/饼。失败或数据不足返回空串。
+ * 饼图仅用于「份数占比」（台数、单量）；稼动率对比请用 column。
+ */
+export async function buildCategoryChartMarkdown(
+  title: string,
+  points: Array<{ category: string; value: number }>,
+  opts: RenderAskChartOpts & {
+    horizontal?: boolean
+    /** column=对比；pie=占比；bar=横向条 */
+    type?: 'column' | 'bar' | 'pie'
+    minPositive?: number
+  } = {},
+): Promise<string> {
+  const enabled = opts.enabled ?? loadConfig().mcpChart
+  if (!enabled) return ''
+  const data = points
+    .map((p) => ({
+      category: cleanLabel(p.category),
+      value: Number(p.value),
+    }))
+    .filter((p) => p.category && Number.isFinite(p.value))
+    .slice(0, ASK_MCP_MAX_POINTS)
+  if (!chartPointsWorthShowing(data, { minPositive: opts.minPositive ?? 1 })) return ''
+  const endpoint = opts.endpoint !== undefined ? resolveVisEndpoint(opts.endpoint) : endpointFromEnv()
+  if (!endpoint) return ''
+  const chartType: AskMcpChartPayload['type'] =
+    opts.type === 'pie' ? 'pie' : opts.type === 'bar' || opts.horizontal ? 'bar' : 'column'
+  // 饼图不要 0 扇区
+  const pieData =
+    chartType === 'pie' ? data.filter((d) => d.value > 0) : data
+  if (chartType === 'pie' && pieData.length < 2) return ''
+  const payload: AskMcpChartPayload = {
+    type: chartType,
+    title: sanitizeMdCaption(title).slice(0, 80) || '图表',
+    theme: 'academy',
+    locale: 'zh-CN',
+    data: pieData,
+    axisXTitle: '',
+    axisYTitle: '',
+  }
+  if (chartType === 'pie') {
+    delete payload.axisXTitle
+    delete payload.axisYTitle
+  }
+  const doFetch = opts.fetchImpl || fetch
+  const timeoutMs = Math.max(1000, Math.min(15000, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS))
+  try {
+    const res = await doFetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!res.ok) return ''
+    const text = await res.text()
+    let body: unknown
+    try {
+      body = JSON.parse(text)
+    } catch {
+      return ''
+    }
+    const imageUrl = parseVisBody(body)
+    if (!imageUrl) return ''
+    const caption = sanitizeMdCaption(title)
+    return `![${caption}](${imageUrl})\n*${ASK_CHART_ATTRIBUTION}*`
+  } catch {
+    return ''
+  }
+}

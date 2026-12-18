@@ -1,10 +1,10 @@
 {
   "name": "@zhongruan/dsh-device-assist",
-  "version": "0.4.1",
-  "description": "AI 设备分析助手：总览驾驶舱 / 根因研判 / 预测维护（健康画像在矩阵侧栏；MES 只读）",
+  "version": "0.4.16",
+  "description": "AI 设备分析助手：晨会+设备故障分析双场景",
   "dshMarket": {
-    "zh": "AI 设备分析：总览驾驶舱、根因研判、预测维护——矩阵侧栏含健康画像，MES 证据减非计划停机",
-    "en": "Device analysis: cockpit, RCA, predictive maintenance (health portrait in matrix drawer; MES read-only)"
+    "zh": "AI 设备分析：晨会简报、设备故障分析、驾驶舱、问数真账",
+    "en": "Device analysis: morning brief, fault analysis, cockpit, ask-data"
   },
   "type": "module",
   "main": "lib/index.js",

@@ -19,6 +19,7 @@ import {
 } from './store.js'
 import {
   createUserScene,
+  updateUserScene,
   deleteUserScene,
   publicScenes,
   reviewSceneCombo,
@@ -84,17 +85,33 @@ function isTrustedBrowserOrigin(origin: string): boolean {
   }
 }
 
+/** 插件页必须带此头；防本机其它页对写接口 CSRF（删改场景卡 / 连接器凭证等） */
+const PLUGIN_REQ_HEADER = 'x-dsh-esc'
+const PLUGIN_REQ_VALUE = '1'
+
 function corsHeaders(req?: IncomingMessage): Record<string, string> {
   const origin = req ? requestOrigin(req) : ''
   if (origin && isTrustedBrowserOrigin(origin)) {
     return {
       'Access-Control-Allow-Origin': origin,
-      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Headers': 'Content-Type, X-DSH-Esc',
       'Access-Control-Allow-Methods': 'GET,POST,PATCH,PUT,DELETE,OPTIONS',
       Vary: 'Origin',
     }
   }
   return {}
+}
+
+/** POST/PUT/PATCH/DELETE 须带插件头；简单跨站表单无法自定义头 */
+function rejectUnsafeMutation(req: IncomingMessage, res: ServerResponse): boolean {
+  const m = (req.method || 'GET').toUpperCase()
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return false
+  const h = String(req.headers[PLUGIN_REQ_HEADER] || '').trim()
+  if (h !== PLUGIN_REQ_VALUE) {
+    send(res, 403, { ok: false, detail: '拒绝跨站写请求' }, req)
+    return true
+  }
+  return false
 }
 
 function send(res: ServerResponse, status: number, body: unknown, req?: IncomingMessage): void {
@@ -225,6 +242,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
 
   if (rejectNonLoopback(req, res)) return
+  if (rejectUnsafeMutation(req, res)) return
 
   // 预制专家 / 技能 / 连接器 / 场景列表（含本机自建卡、自建专家/技能与已安装 SkillHub）
   if (method === 'GET' && path === '/api/catalog') {
@@ -621,11 +639,29 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return
   }
 
-  const delScene = path.match(/^\/api\/scenes\/([^/]+)$/)
-  if (delScene && method === 'DELETE') {
+  const sceneOne = path.match(/^\/api\/scenes\/([^/]+)$/)
+  if (sceneOne && method === 'PUT') {
     try {
-      deleteUserScene(cfg.dataRoot, decodeURIComponent(delScene[1]))
-      await unsummonScene(cfg.dataRoot, decodeURIComponent(delScene[1]))
+      const body = await readJson(req)
+      const updated = updateUserScene(cfg.dataRoot, decodeURIComponent(sceneOne[1]), {
+        title: String(body.title || ''),
+        description: String(body.description || ''),
+        expertId: String(body.expertId || ''),
+        skillIds: Array.isArray(body.skillIds) ? body.skillIds.map((x) => String(x)) : [],
+        connectorIds: Array.isArray(body.connectorIds) ? body.connectorIds.map((x) => String(x)) : [],
+      })
+      notify()
+      send(res, 200, { ok: true, scene: updated.scene, review: updated.review }, req)
+    } catch (e) {
+      const review = reviewFromError(e)
+      send(res, 400, { ok: false, detail: e instanceof Error ? e.message : String(e), review }, req)
+    }
+    return
+  }
+  if (sceneOne && method === 'DELETE') {
+    try {
+      deleteUserScene(cfg.dataRoot, decodeURIComponent(sceneOne[1]))
+      await unsummonScene(cfg.dataRoot, decodeURIComponent(sceneOne[1]))
       notify()
       send(res, 200, { ok: true }, req)
     } catch (e) {

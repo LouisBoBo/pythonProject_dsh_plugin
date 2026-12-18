@@ -20,6 +20,8 @@ import {
 } from './store.js'
 import { getAnyScene, publicScenes } from './scenes.js'
 import { queryMes, MES_KIND_HELP } from './adapters/mes.js'
+import { buildEquipmentMorningBrief } from './adapters/equipment_brief.js'
+import { buildEquipmentLossReview } from './adapters/equipment_loss.js'
 import { searchDify } from './adapters/dify.js'
 import { renderChart } from './adapters/mcp_chart.js'
 import { excelToChart } from './adapters/excel.js'
@@ -133,19 +135,22 @@ function syncConnectorTools(ctx: Context): void {
   const difyOn = Boolean(state.connectors.dify?.enabled)
 
   if (mesOn && !disposeMes) {
-    disposeMes = ctx.tools.register(
+    const disposeQuery = ctx.tools.register(
       defineTool({
         name: 'zr_esc_mes_query',
         description:
           '【ESC·MES 结构化取数】仅在「专家·技能·连接器」面板已启用公司 MES 连接器时调用。' +
-          `kind 必须是 ${MES_KIND_HELP}，禁止用用户原话当 kind。` +
-          '自然语言产量分析若未启用本连接器，继续用现网 mes_ask。',
+          '凭证只读「系统设置 → 设备MES」（鼎泰 workbuddy-mes.yaml），与设备分析同一数据源。' +
+          `kind 必须是 ${MES_KIND_HELP}；http 下鼎泰当前仅 oee/capacity 有数，其它 kind 会 kind_unsupported。` +
+          '设备晨会/领导简报请改用 zr_esc_equipment_brief（一次取 OEE+今日停机+近7天维修）。' +
+          '禁止用用户原话当 kind。',
         parameters: {
           kind: {
             type: 'string',
             required: true,
             description:
-              'work_order=工单；wip=在制；output=日产出；capacity=稼动/利用率；oee=OEE；yield=良率；scrap=报废；inventory=物料库存',
+              '鼎泰 http：优先 oee=联机OEE、capacity=车间稼动快照。' +
+              'work_order/wip/output/yield/scrap/inventory 在鼎泰协议下暂不支持（会 kind_unsupported）；mock 演示仍可用全量 kind',
           },
           keyword: {
             type: 'string',
@@ -187,6 +192,110 @@ function syncConnectorTools(ctx: Context): void {
         },
       }),
     )
+    const disposeBrief = ctx.tools.register(
+      defineTool({
+        name: 'zr_esc_equipment_brief',
+        description:
+          '【ESC·设备晨会完整包】一次取齐 OEE/报警/末档/今日停机/近7天维修/决策表；优先返回设备分析正本 report_markdown。' +
+          '领导演示/设备晨会必须优先调本工具；有 report_markdown 则原样采用，禁止改数字。' +
+          'today_downtime.provisional=true 时只报停机名单，不把小时当正式损失。',
+        parameters: {
+          note: {
+            type: 'string',
+            required: true,
+            description: '可传空字符串；保留字段仅为兼容工具协议',
+          },
+        },
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { summary: { type: 'string' } },
+          },
+          render: (_args, value) => textBlocks(value.summary),
+        },
+        async execute(_args, exec?: ExecCtx) {
+          const blocked = sceneBlocksConnector(exec, 'mes')
+          if (blocked) return { summary: blocked }
+          noteConnectorUse(exec, 'mes')
+          const row = loadState(loadConfig().dataRoot).connectors.mes
+          const result = await buildEquipmentMorningBrief(row)
+          const head = `${result.ok ? '成功' : '失败'} · ${result.source}${result.code ? ` · ${result.code}` : ''}\n${result.detail}`
+          if (!result.data) return { summary: head }
+          const data = result.data as Record<string, unknown>
+          const md = typeof data.report_markdown === 'string' ? data.report_markdown : ''
+          if (md) {
+            const meta = JSON.stringify({
+              usage: data.usage,
+              gaps: data.gaps,
+              today_downtime: data.today_downtime,
+              repair_7d: data.repair_7d,
+              decisions: data.decisions,
+              oee: data.oee
+                ? {
+                    plant_oee: (data.oee as Record<string, unknown>).plant_oee,
+                    alarm_count: (data.oee as Record<string, unknown>).alarm_count,
+                    alarms_complete: (data.oee as Record<string, unknown>).alarms_complete,
+                    by_workshop: (data.oee as Record<string, unknown>).by_workshop,
+                  }
+                : undefined,
+            })
+            return {
+              summary: `${head}\n${data.usage || ''}\n\n${md}\n\n---\n${meta}`.slice(0, 16000),
+            }
+          }
+          return {
+            summary: `${head}\n${JSON.stringify(data)}`.slice(0, 16000),
+          }
+        },
+      }),
+    )
+    const disposeLoss = ctx.tools.register(
+      defineTool({
+        name: 'zr_esc_equipment_loss',
+        description:
+          '【ESC·设备故障分析】近30天故障分类（描述再拆）/复发/未闭环 + 本班必断 + 停机旁证；优先返回 report_markdown。' +
+          '设备故障分析/故障分类/怎么减少故障/未闭环维修时调本工具；晨会请用 zr_esc_equipment_brief。' +
+          '停机旁证缺日不补 0、不编造；有 markdown 则原样采用；单机细因指引侧栏根因研判。',
+        parameters: {
+          note: {
+            type: 'string',
+            required: true,
+            description: '可传空字符串',
+          },
+        },
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: { summary: { type: 'string' } },
+          },
+          render: (_args, value) => textBlocks(value.summary),
+        },
+        async execute(_args, exec?: ExecCtx) {
+          const blocked = sceneBlocksConnector(exec, 'mes')
+          if (blocked) return { summary: blocked }
+          noteConnectorUse(exec, 'mes')
+          const row = loadState(loadConfig().dataRoot).connectors.mes
+          const result = await buildEquipmentLossReview(row)
+          const head = `${result.ok ? '成功' : '失败'} · ${result.source}${result.code ? ` · ${result.code}` : ''}\n${result.detail}`
+          if (!result.data) return { summary: head }
+          const data = result.data as Record<string, unknown>
+          const md = typeof data.report_markdown === 'string' ? data.report_markdown : ''
+          if (md) {
+            return {
+              summary: `${head}\n${data.usage || ''}\n\n${md}`.slice(0, 16000),
+            }
+          }
+          return { summary: `${head}\n${JSON.stringify(data)}`.slice(0, 16000) }
+        },
+      }),
+    )
+    disposeMes = () => {
+      disposeQuery()
+      disposeBrief()
+      disposeLoss()
+    }
   }
   if (!mesOn && disposeMes) {
     disposeMes()

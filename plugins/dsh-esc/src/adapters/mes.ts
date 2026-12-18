@@ -1,5 +1,6 @@
 import type { ConnectorConfig, MesKind, QueryResult } from '../types.js'
 import { mockQuery } from './mock-data.js'
+import { probeDingtaiMes, queryDingtaiMes } from './mes_dingtai.js'
 import { readWorkbuddyMes } from '../workbuddy_mes.js'
 
 const KINDS = new Set<MesKind>([
@@ -13,13 +14,12 @@ const KINDS = new Set<MesKind>([
   'output',
 ])
 
+/** http（鼎泰）当前可取 oee/capacity；其余 kind 会返回 kind_unsupported。mock 仍可演示全量。 */
 export const MES_KIND_HELP =
   'work_order | yield | scrap | wip | oee | inventory | capacity | output'
 
 const CLIP_CHARS = 8000
 const CLIP_ITEMS = 40
-const LIST_PAGE_SIZE = 100
-const LIST_MAX_PAGES = 10
 
 const STATUS_LABELS: Record<string, string> = {
   pending: '待生产',
@@ -49,7 +49,7 @@ export function normalizeMesKind(raw: string): MesKind | null {
   return KINDS.has(s) ? s : null
 }
 
-/** mock 用面板开关；http 时只读系统配置，不采用插件账本里的密钥。 */
+/** mock 用面板开关；http 时只读系统配置（设备MES / workbuddy-mes.yaml），不采用插件账本密钥。 */
 export function resolveMesConnector(cfg: ConnectorConfig): ConnectorConfig {
   if (cfg.mode === 'mock') return cfg
   const wb = readWorkbuddyMes()
@@ -59,13 +59,10 @@ export function resolveMesConnector(cfg: ConnectorConfig): ConnectorConfig {
     username: wb.username,
     password: wb.password,
     token: wb.token,
-    enterpriseCode: wb.enterpriseCode || cfg.enterpriseCode.trim() || '江西中软',
+    // 鼎泰企业码以系统配置为准；勿默认成「江西中软」以免登错租户
+    enterpriseCode: wb.enterpriseCode || cfg.enterpriseCode.trim() || '',
   }
 }
-
-type TokenCache = { token: string; at: number; baseUrl: string }
-
-let tokenCache: TokenCache | null = null
 
 function mesError(code: string, message: string): Error {
   const err = new Error(message)
@@ -200,6 +197,54 @@ function clipListEnvelope(rec: Record<string, unknown>, items: unknown[]): Recor
 }
 
 /**
+ * 鼎泰 MONITOR 快照：宁可丢掉 non_running，也要保住 plant_oee / points / bottom / alarms。
+ * 禁止落成 { truncated, preview, keys } 把报警清单砍没。
+ */
+export function clipDingtaiSnapshot(data: Record<string, unknown>): Record<string, unknown> {
+  const core = (): Record<string, unknown> => ({
+    protocol: data.protocol,
+    period: data.period,
+    source_api: data.source_api,
+    oee: data.oee,
+    plant_oee: data.plant_oee,
+    plant_oee_rule: data.plant_oee_rule,
+    availability: data.availability ?? null,
+    performance: data.performance ?? null,
+    quality: data.quality ?? null,
+    rates_note: data.rates_note,
+    device_count: data.device_count,
+    running_count: data.running_count,
+    non_running_count: data.non_running_count,
+    alarm_count: data.alarm_count,
+    points: data.points,
+    bottom_by_workshop: data.bottom_by_workshop,
+    alarms: data.alarms,
+    devices_note: data.devices_note,
+  })
+  let out: Record<string, unknown> = { ...core(), non_running: data.non_running }
+  if (JSON.stringify(out).length <= CLIP_CHARS) return out
+  out = {
+    ...core(),
+    non_running: Array.isArray(data.non_running) ? (data.non_running as unknown[]).slice(0, 12) : [],
+    clip_note: 'non_running 已裁到 12 台，alarms/bottom 保留',
+  }
+  if (JSON.stringify(out).length <= CLIP_CHARS) return out
+  out = { ...core(), clip_note: '已省略 non_running，alarms/bottom/points 保留' }
+  if (JSON.stringify(out).length <= CLIP_CHARS) return out
+  const alarms = Array.isArray(data.alarms) ? (data.alarms as Record<string, unknown>[]) : []
+  return {
+    ...core(),
+    alarms: alarms.map((a) => ({
+      equipment_code: a.equipment_code,
+      workshop_code: a.workshop_code,
+      status: a.status,
+      oee_pct: a.oee_pct,
+    })),
+    clip_note: 'alarms 已精简字段；清单条数未砍',
+  }
+}
+
+/**
  * 超长 MES 结果按列表结构裁剪，禁止 JSON.parse(截断字符串)。
  * 旧实现 truncate 到 7988 再插入换行，会在 position 7988 报 Bad control character。
  */
@@ -210,6 +255,9 @@ export function clipData(data: unknown): unknown {
     if (Array.isArray(data)) return clipListEnvelope({ items: data, total: data.length }, data)
     if (data && typeof data === 'object') {
       const rec = data as Record<string, unknown>
+      if (rec.protocol === 'dingtai' && (rec.bottom_by_workshop || rec.alarms || rec.points)) {
+        return clipDingtaiSnapshot(rec)
+      }
       const items = Array.isArray(rec.items) ? rec.items : null
       if (items) return clipListEnvelope(rec, items)
       return { truncated: true, preview: text.slice(0, 4000), keys: Object.keys(rec) }
@@ -220,91 +268,15 @@ export function clipData(data: unknown): unknown {
   }
 }
 
-async function login(cfg: ConnectorConfig): Promise<string> {
-  if (cfg.token.trim()) return cfg.token.trim()
-  const base = cfg.baseUrl.trim().replace(/\/+$/, '')
-  if (!base) throw mesError('connector_unconfigured', '未配置 MES 地址')
-  if (tokenCache && tokenCache.baseUrl === base && Date.now() - tokenCache.at < 25 * 60 * 1000) {
-    return tokenCache.token
-  }
-  const res = await fetch(`${base}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      username: cfg.username,
-      password: cfg.password,
-      enterprise_code: cfg.enterpriseCode || '江西中软',
-    }),
-    signal: AbortSignal.timeout(15000),
-  })
-  const text = await res.text()
-  if (!res.ok) {
-    throw mesError('connect_failed', `MES 登录失败 HTTP ${res.status}：${text.slice(0, 180)}`)
-  }
-  let data: Record<string, unknown> = {}
-  try {
-    data = asRecord(parseMesJson(text))
-  } catch {
-    data = {}
-  }
-  const token = String(data.access_token || data.token || '').trim()
-  if (!token) throw mesError('connect_failed', 'MES 登录响应缺少 token')
-  tokenCache = { token, at: Date.now(), baseUrl: base }
-  return token
-}
-
-async function mesGet(cfg: ConnectorConfig, path: string, params?: Record<string, string>): Promise<unknown> {
-  const base = cfg.baseUrl.trim().replace(/\/+$/, '')
-  const token = await login(cfg)
-  const url = new URL(base + path)
-  for (const [k, v] of Object.entries(params || {})) {
-    if (v) url.searchParams.set(k, v)
-  }
-  const doGet = async (bearer: string) =>
-    fetch(url, {
-      headers: { Authorization: `Bearer ${bearer}` },
-      signal: AbortSignal.timeout(20000),
-    })
-  let res = await doGet(token)
-  if (res.status === 401) {
-    tokenCache = null
-    res = await doGet(await login(cfg))
-  }
-  const text = await res.text()
-  if (!res.ok) {
-    throw mesError('mes_failed', `GET ${path} 失败 HTTP ${res.status}：${text.slice(0, 180)}`)
-  }
-  return parseMesJson(text)
-}
-
-async function fetchWorkOrderPages(
-  live: ConnectorConfig,
-  extra: Record<string, string>,
-): Promise<Record<string, unknown>> {
-  const items: unknown[] = []
-  let total: unknown
-  let pages = 0
-  for (let page = 1; page <= LIST_MAX_PAGES; page += 1) {
-    const data = await mesGet(live, '/api/work-orders', {
-      page: String(page),
-      page_size: String(LIST_PAGE_SIZE),
-      ...extra,
-    })
-    pages = page
-    const rec = asRecord(data)
-    const chunk = itemsOf(data)
-    items.push(...chunk)
-    if (typeof rec.total === 'number') total = rec.total
-    if (chunk.length < LIST_PAGE_SIZE) break
-    if (typeof rec.total === 'number' && items.length >= rec.total) break
-  }
+function dingtaiCredFrom(cfg: ConnectorConfig) {
+  const wb = readWorkbuddyMes()
   return {
-    items,
-    total: typeof total === 'number' ? total : items.length,
-    pages_fetched: pages,
-    page_size: LIST_PAGE_SIZE,
-    statusCounts: countByStatus(items),
-    statusLabels: STATUS_LABELS,
+    baseUrl: cfg.baseUrl,
+    username: cfg.username,
+    password: cfg.password,
+    token: cfg.token,
+    enterpriseCode: cfg.enterpriseCode || wb.enterpriseCode,
+    instanceId: wb.instanceId,
   }
 }
 
@@ -313,13 +285,15 @@ export async function probeMes(cfg: ConnectorConfig): Promise<QueryResult> {
   if (live.mode === 'mock') {
     return { ok: true, source: 'mock', detail: 'mock 模式无需连真实 MES，演示工单 WO-20260918-01 可用' }
   }
-  try {
-    await login(live)
-    return { ok: true, source: 'http', detail: '已登录 MES（凭证来自系统配置或本连接器已填项）' }
-  } catch (e) {
-    const err = e as Error & { code?: string }
-    return { ok: false, source: 'http', code: err.code || 'connect_failed', detail: err.message }
+  if (!live.baseUrl.trim()) {
+    return {
+      ok: false,
+      source: 'none',
+      code: 'connector_unconfigured',
+      detail: '未配置 MES。请到「系统设置 → 设备MES」填写访问地址（与设备分析同一份配置）',
+    }
   }
+  return probeDingtaiMes(dingtaiCredFrom(live))
 }
 
 export async function queryMes(
@@ -329,6 +303,8 @@ export async function queryMes(
   from = '',
   to = '',
 ): Promise<QueryResult> {
+  void from
+  void to
   if (!cfg || !cfg.enabled) {
     return {
       ok: false,
@@ -354,86 +330,15 @@ export async function queryMes(
       ok: false,
       source: 'none',
       code: 'connector_unconfigured',
-      detail: '未配置 MES。请到 WorkBuddy「系统配置」填写 MES 访问地址，或本连接器改用 mock 演示。',
+      detail:
+        '未配置 MES。请到「系统设置 → 设备MES」填写访问地址（与设备分析同一份 workbuddy-mes.yaml），或本连接器改用 mock 演示。',
     }
   }
 
-  const windowHint = from || to ? `（窗口 ${from || '…'}～${to || '…'}）` : ''
-
-  try {
-    if (kind === 'work_order') {
-      const key = keyword.trim()
-      if (key && !key.includes(' ')) {
-        try {
-          const one = await mesGet(live, `/api/work-orders/${encodeURIComponent(key)}`)
-          return { ok: true, source: 'http', detail: `已取工单 ${key}`, data: clipData(one) }
-        } catch {
-          /* 回落到列表 */
-        }
-      }
-      const extra: Record<string, string> = {}
-      if (key) {
-        extra.keyword = key
-        extra.search = key
-      }
-      const data = filterItemsByDate(await fetchWorkOrderPages(live, extra), from, to)
-      const n = itemsOf(data).length
-      return {
-        ok: true,
-        source: 'http',
-        detail: key ? `已查询工单关键词 ${key}${windowHint}` : `已查询工单列表${windowHint}，窗口内 ${n} 条`,
-        data: clipData(data),
-      }
-    }
-    if (kind === 'wip') {
-      const data = filterItemsByDate(
-        await fetchWorkOrderPages(live, { status: 'in_progress' }),
-        from,
-        to,
-      )
-      const n = itemsOf(data).length
-      return {
-        ok: true,
-        source: 'http',
-        detail: `已查询在制工单${windowHint}，窗口内 ${n} 条`,
-        data: clipData(data),
-      }
-    }
-    if (kind === 'yield') {
-      const kpi = await mesGet(live, '/api/quality/kpi', { date_from: from, date_to: to })
-      const process = await mesGet(live, '/api/quality/process-yield', { date_from: from, date_to: to })
-      return { ok: true, source: 'http', detail: '已查询良率 KPI / 工序良率', data: clipData({ kpi, process }) }
-    }
-    if (kind === 'scrap') {
-      const defects = await mesGet(live, '/api/quality/top-defects', { date_from: from, date_to: to })
-      const dist = await mesGet(live, '/api/quality/defect-distribution', { date_from: from, date_to: to })
-      return { ok: true, source: 'http', detail: '已查询报废/缺陷分布', data: clipData({ defects, dist }) }
-    }
-    if (kind === 'oee') {
-      const data = await mesGet(live, '/api/device/oee')
-      return { ok: true, source: 'http', detail: '已查询设备 OEE', data: clipData(data) }
-    }
-    if (kind === 'capacity') {
-      const data = await mesGet(live, '/api/device/utilization', { period: 'day' })
-      return { ok: true, source: 'http', detail: '已查询设备利用率/稼动', data: clipData(data) }
-    }
-    if (kind === 'output') {
-      const data = await mesGet(live, '/api/reports/daily-output', {
-        page: '1',
-        page_size: '100',
-        date_from: from,
-        date_to: to,
-      })
-      return { ok: true, source: 'http', detail: '已查询日产出', data: clipData(data) }
-    }
-    const data = await mesGet(live, '/api/warehouse/inventory-stock', {
-      page: '1',
-      page_size: '50',
-      keyword: keyword.trim(),
-    })
-    return { ok: true, source: 'http', detail: '已查询物料库存', data: clipData(data) }
-  } catch (e) {
-    const err = e as Error & { code?: string }
-    return { ok: false, source: 'http', code: err.code || 'mes_failed', detail: err.message }
+  // 系统配置现为鼎泰 MES：走鼎泰协议，不再打中软风格 /api/auth/login、/api/device/oee（会超时）。
+  const dingtai = await queryDingtaiMes(dingtaiCredFrom(live), kind)
+  if (dingtai.data !== undefined) {
+    return { ...dingtai, data: clipData(dingtai.data) }
   }
+  return dingtai
 }

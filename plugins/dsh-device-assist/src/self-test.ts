@@ -3,7 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildOverview, getTelemetry, listAlarms, resolveLiveSource } from './adapters/device_api.js'
 import { parseEquipmentId } from './adapters/mes_erp.js'
+import {
+  capDeviceDaySeconds,
+  integrateEapUnplannedByDay,
+  integrateOeeHourlyUnplannedByDay,
+} from './adapters/mes_downtime_daily.js'
 import { buildLeadershipBrief } from './brief.js'
+import { buildMorningDecisions, buildMorningMeetingPack } from './morning_meeting.js'
+import { buildLossReviewPack } from './loss_review.js'
 import { runDiagnose } from './diagnose.js'
 import { buildMustDecideToday } from './must_decide.js'
 import { buildKbMissGuide } from './repair_kb_miss.js'
@@ -63,6 +70,309 @@ async function testMockPath(): Promise<void> {
     throw new Error('brief missing 决策章节')
   }
   if (!brief.decisions[0].ask || !brief.decisions[0].ifIgnore) throw new Error('brief decision incomplete')
+
+  const morning = await buildMorningMeetingPack()
+  if (!morning.ok || !morning.report_markdown.includes('设备晨会简报')) {
+    throw new Error('morning pack markdown missing')
+  }
+  if (typeof morning.today_downtime.provisional !== 'boolean') {
+    throw new Error('morning pack missing provisional')
+  }
+  if (!morning.oee.alarms_complete) throw new Error('morning pack alarms_complete')
+  if (!morning.usage.includes('report_markdown')) throw new Error('morning pack usage')
+
+  const { clearLossReviewPackCache } = await import('./loss_review.js')
+  clearLossReviewPackCache()
+  const loss = await buildLossReviewPack()
+  if (!loss.ok || !loss.report_markdown.includes('设备故障分析')) {
+    throw new Error('fault analysis markdown missing')
+  }
+  if (!loss.window?.days || loss.window.days !== 30) {
+    throw new Error(`fault analysis window should be 30d, got ${JSON.stringify(loss.window)}`)
+  }
+  if (!loss.report_markdown.includes('故障分类')) {
+    throw new Error('fault analysis missing 故障分类 section')
+  }
+  if (!loss.report_markdown.includes('怎么减少故障')) {
+    throw new Error('fault analysis missing 怎么减少故障 section')
+  }
+  if (!loss.report_markdown.includes('旁证')) {
+    throw new Error('fault analysis missing 停机旁证 framing')
+  }
+  if (!loss.report_markdown.includes('本班必断') && !(loss.must_decide && loss.must_decide.length)) {
+    // mock 可能无复发/未闭环；至少结构字段存在
+    if (!Array.isArray(loss.must_decide)) throw new Error('fault analysis must_decide missing')
+  }
+  if (!Array.isArray(loss.actions) || !loss.actions.length) {
+    throw new Error('fault analysis actions empty')
+  }
+  if (!('desc_top' in loss.fault_class)) throw new Error('fault_class.desc_top missing')
+  if (!('common_phrases' in loss.fault_class)) throw new Error('fault_class.common_phrases missing')
+  if (!('desc_valid' in loss.fault_class)) throw new Error('fault_class.desc_valid missing')
+  if (
+    !loss.downtime_impact.ok &&
+    loss.report_markdown &&
+    !/联机覆盖不足|先拿维修账拍/.test(loss.report_markdown)
+  ) {
+    throw new Error('empty downtime note missing 联机覆盖/先拿维修账')
+  }
+
+  {
+    const {
+      shortEquipLabel,
+      buildFaultDescTop,
+      workshopFromEquipName,
+      resolveTicketWorkshop,
+      equipDisplayName,
+      isNoiseFaultDesc,
+    } = await import('./loss_review.js')
+    if (shortEquipLabel('1#涂布线', '88.397.000006/1-DT-NC-001') !== '1#涂布线（1-DT-NC-001）') {
+      throw new Error(`shortEquipLabel unexpected: ${shortEquipLabel('1#涂布线', '88.397.000006/1-DT-NC-001')}`)
+    }
+    if (workshopFromEquipName('内层车间--1#内层涂布线') !== '内层车间') {
+      throw new Error(`workshopFromEquipName failed: ${workshopFromEquipName('内层车间--1#内层涂布线')}`)
+    }
+    if (
+      resolveTicketWorkshop({
+        workshop: '',
+        equipmentName: '钻孔车间--钻针研磨机3#',
+        equipmentCode: 'x',
+      }) !== '钻孔车间'
+    ) {
+      throw new Error('resolveTicketWorkshop from name failed')
+    }
+    if (equipDisplayName('内层车间--1#内层涂布线', '88.397/1-DT-NC-001') !== '1#内层涂布线（1-DT-NC-001）') {
+      throw new Error(`equipDisplayName unexpected: ${equipDisplayName('内层车间--1#内层涂布线', '88.397/1-DT-NC-001')}`)
+    }
+    if (!isNoiseFaultDesc('重复开单', '机械故障') || !isNoiseFaultDesc('现场无异常', '机械故障')) {
+      throw new Error('noise desc not detected')
+    }
+    if (!isNoiseFaultDesc('非设备类目', '机械故障')) {
+      throw new Error('非设备类目 should be noise')
+    }
+    if (isNoiseFaultDesc('2A主轴异响', '机械故障')) {
+      throw new Error('real desc should not be noise')
+    }
+    const { buildCommonPhrases } = await import('./loss_review.js')
+    const phrases = buildCommonPhrases(
+      [
+        '故障现象：主轴异响夹刀无法加工',
+        '主轴异响停转需检修，原因：轴承磨损',
+        '水管断裂漏水',
+        '气缸漏气导致动作不到位',
+        '顶升气缸活塞腐蚀',
+      ],
+      2,
+      6,
+    )
+    if (!phrases.some((p) => p.phrase.includes('主轴') && p.value >= 2)) {
+      throw new Error(`common phrases missing 主轴: ${JSON.stringify(phrases)}`)
+    }
+    if (phrases.some((p) => /^(原因|现象|导致|动作|机异|常原)$/.test(p.phrase))) {
+      throw new Error(`common phrases should skip form/fragment junk: ${JSON.stringify(phrases)}`)
+    }
+    const frag = buildCommonPhrases(['2A主轴异响停机', '3B主轴异响过热', '钻机异响待修'], 2, 6)
+    if (frag.some((p) => p.phrase === '机异' || p.phrase === '轴异')) {
+      throw new Error(`fragment 机异/轴异 should be dropped: ${JSON.stringify(frag)}`)
+    }
+    if (!frag.some((p) => p.phrase.includes('异响') || p.phrase.includes('主轴'))) {
+      throw new Error(`expected 异响/主轴 in: ${JSON.stringify(frag)}`)
+    }
+    const desc = buildFaultDescTop(
+      [
+        {
+          id: '1',
+          repairId: 1,
+          repairCode: 'A',
+          equipmentCode: 'E1',
+          equipmentName: '机1',
+          faultCode: 'M',
+          faultName: '机械故障',
+          faultDesc: '主轴异响夹刀',
+          status: '1',
+          statusName: '关闭',
+          urgent: false,
+          affectProduct: false,
+          applyAt: '2026-12-01',
+          applyBy: '',
+          startAt: null,
+          endAt: '2026-12-02',
+          workshop: '内层',
+          diagnosable: true,
+        },
+        {
+          id: '2',
+          repairId: 2,
+          repairCode: 'B',
+          equipmentCode: 'E1',
+          equipmentName: '机1',
+          faultCode: 'M',
+          faultName: '机械故障',
+          faultDesc: '主轴异响夹刀',
+          status: '1',
+          statusName: '关闭',
+          urgent: false,
+          affectProduct: false,
+          applyAt: '2026-12-03',
+          applyBy: '',
+          startAt: null,
+          endAt: '2026-12-04',
+          workshop: '内层',
+          diagnosable: true,
+        },
+        {
+          id: '3',
+          repairId: 3,
+          repairCode: 'C',
+          equipmentCode: 'E2',
+          equipmentName: '机2',
+          faultCode: 'M',
+          faultName: '机械故障',
+          faultDesc: '重复开单',
+          status: '1',
+          statusName: '关闭',
+          urgent: false,
+          affectProduct: false,
+          applyAt: '2026-12-05',
+          applyBy: '',
+          startAt: null,
+          endAt: '2026-12-06',
+          workshop: '内层',
+          diagnosable: false,
+        },
+        {
+          id: '4',
+          repairId: 4,
+          repairCode: 'D',
+          equipmentCode: 'E3',
+          equipmentName: '机3',
+          faultCode: 'M',
+          faultName: '机械故障',
+          faultDesc: '',
+          status: '1',
+          statusName: '关闭',
+          urgent: false,
+          affectProduct: false,
+          applyAt: '2026-12-06',
+          applyBy: '',
+          startAt: null,
+          endAt: '2026-12-07',
+          workshop: '内层',
+          diagnosable: false,
+        },
+      ],
+      '机械故障',
+    )
+    if (desc.rows[0]?.desc !== '主轴异响夹刀' || desc.rows[0]?.value !== 2) {
+      throw new Error(`desc top unexpected: ${JSON.stringify(desc.rows)}`)
+    }
+    if (desc.noise !== 1) throw new Error(`desc noise expected 1 got ${desc.noise}`)
+    if (desc.valid !== 2) throw new Error(`desc valid expected 2 got ${desc.valid}`)
+    if (!desc.common?.some((p) => p.phrase.includes('主轴') && p.value >= 2)) {
+      throw new Error(`desc common unexpected: ${JSON.stringify(desc.common)}`)
+    }
+    if (!desc.gap || !/无效描述/.test(desc.gap) || !/空描述/.test(desc.gap)) {
+      throw new Error(`desc gap unexpected: ${desc.gap}`)
+    }
+  }
+
+  {
+    const mk = (
+      id: string,
+      name: string,
+      mesCode: string,
+      runStatus: string,
+      online: boolean,
+      oee: number,
+      line = '成型车间',
+    ) =>
+      ({
+        id,
+        name,
+        line,
+        assetCode: mesCode,
+        mesCode,
+        costCenter: '',
+        model: '',
+        vendor: '',
+        online,
+        updatedAt: '',
+        runStatus,
+        health: {
+          deviceId: id,
+          score: 50,
+          level: online ? 'ok' : 'offline',
+          confidence: 0.5,
+          oee,
+          availability: 0,
+          performance: 0,
+          quality: 0,
+          openAlarms: 0,
+          criticalAlarms: 0,
+          updatedAt: '',
+          reasons: [],
+          formulaNote: '',
+          downtimeRisk: 50,
+          degradeSlope: 0,
+          lossYuanPerShift: 0,
+          unplannedStopHours: 0,
+          pdmWindowDays: 0,
+          leaderHint: '',
+        },
+      }) as unknown as import('./types.js').OverviewPayload['devices'][number]
+    const ranked = buildMorningDecisions({
+      devices: [
+        mk('dt-pdm', '钻孔机067', '88.397/DRL067', '运行中', true, 80, '钻孔车间'),
+        mk('dt-off-drl', '钻孔机005', '88.397/DRL005', '离线', false, 0, '钻孔车间'),
+        mk('dt-off', '锣机046', '88.397/ROU046', '离线', false, 0, '成型车间'),
+        mk('dt-alm', '钻孔机161', '88.397/DRL161', '报警中', true, 0, '钻孔车间'),
+      ],
+      stopTop: [{ equipment: '88.397/ROU046', hours: 4.5 }],
+      bottomByWorkshop: {
+        成型车间: [{ equipment: '88.397/ROU046', status: '离线' }],
+        钻孔车间: [{ equipment: '88.397/DRL005', status: '离线' }],
+      },
+      mustDecide: [
+        {
+          rank: 1,
+          deviceId: 'dt-pdm',
+          name: '钻孔机067',
+          sources: ['pdm'],
+          ask: '点检？',
+          why: '点检今日到期',
+          ifIgnore: '',
+          action: '',
+          goto: 'reports',
+          openRepairTicketId: null,
+          pdmItemId: 'x',
+          downtimeRisk: 10,
+          pdmWindowDays: 0,
+        },
+      ],
+      limit: 5,
+    })
+    if (ranked[0]?.kind !== 'offline' || !String(ranked[0].equipment).includes('ROU046')) {
+      throw new Error(`morning decisions should prefer 成型末档离线, got ${JSON.stringify(ranked[0])}`)
+    }
+    if (String(ranked[0].why || '').includes('成型')) {
+      /* expected */
+    } else {
+      throw new Error(`forming offline should mention 成型, got ${ranked[0].why}`)
+    }
+    if (ranked[0].equipment.startsWith('dt-')) {
+      throw new Error('morning decisions must not show dt-uuid as equipment')
+    }
+    if (!ranked.some((r) => r.kind === 'alarm')) throw new Error('morning decisions missing alarm')
+    const kinds = ranked.map((r) => r.kind)
+    if (kinds.filter((k) => k === 'offline').length > 2) {
+      throw new Error('offline quota should be <=2 in morning decisions')
+    }
+    const pdmIdx = ranked.findIndex((r) => r.kind === 'pdm')
+    const offIdx = ranked.findIndex((r) => r.kind === 'offline')
+    if (pdmIdx >= 0 && offIdx >= 0 && pdmIdx < offIdx) {
+      throw new Error('pdm must not outrank offline')
+    }
+  }
 
   if (hashSeed('a') === hashSeed('b')) throw new Error('hashSeed collision trivial')
   if (parseEquipmentId('eq-12') !== 12) throw new Error('parseEquipmentId')
@@ -1537,8 +1847,50 @@ async function testAskPlanValidation(): Promise<void> {
   )
   const { LlmError } = await import('./llm.js')
 
-  if (ASK_METRICS.length !== 10) throw new Error(`metric catalog expected 10, got ${ASK_METRICS.length}`)
-  if (ASK_CHIPS.length !== 9) throw new Error(`chip catalog expected 9, got ${ASK_CHIPS.length}`)
+  if (ASK_METRICS.length !== 11) throw new Error(`metric catalog expected 11, got ${ASK_METRICS.length}`)
+  if (ASK_CHIPS.length !== 10) throw new Error(`chip catalog expected 10, got ${ASK_CHIPS.length}`)
+  if (!ASK_METRICS.some((m) => m.id === 'downtime_daily_nonplan')) {
+    throw new Error('missing downtime_daily_nonplan metric')
+  }
+  {
+    const byDay = integrateEapUnplannedByDay(
+      [
+        { CMACHINE_TIME: '2026-12-16 08:00:00', CREAL_STATUS: 'STOP' },
+        { CMACHINE_TIME: '2026-12-16 08:30:00', CREAL_STATUS: 'STOP' },
+        { CMACHINE_TIME: '2026-12-16 09:00:00', CREAL_STATUS: 'WORK' },
+        { CMACHINE_TIME: '2026-12-17 10:00:00', CREAL_STATUS: 'OFFLINE' },
+        { CMACHINE_TIME: '2026-12-17 10:30:00', CREAL_STATUS: 'OFFLINE' },
+      ],
+      '2026-12-16',
+      '2026-12-17',
+    )
+    // 与今日停机同规则：同状态长间隔可计满；变状态长间隔只计 60s → 16 日约 1800+60
+    if (Math.abs((byDay.get('2026-12-16') || 0) - 1860) > 1) {
+      throw new Error(`integrateEap day16 expected ~1860, got ${byDay.get('2026-12-16')}`)
+    }
+    if (Math.abs((byDay.get('2026-12-17') || 0) - 1860) > 1) {
+      throw new Error(`integrateEap day17 expected ~1860, got ${byDay.get('2026-12-17')}`)
+    }
+    if (byDay.has('2026-12-15')) throw new Error('integrateEap must not invent days outside points')
+    const oeeDays = integrateOeeHourlyUnplannedByDay(
+      [
+        { CMACHINE_NAME: 'ROU001', CDATE: '2026-12-16 08:00:00', CSTOP: 600, COFFLINE: 0, CALARM: 0 },
+        { CMACHINE_NAME: 'ROU001', CDATE: '2026-12-16 09:00:00', CSTOP: 120, COFFLINE: 60, CALARM: 0 },
+        { CMACHINE_NAME: 'ROU002', CDATE: '2026-12-16 08:00:00', CSTOP: 9999, COFFLINE: 0, CALARM: 0 },
+        { CMACHINE_NAME: 'ROU001', CDATE: '2026-12-15 08:00:00', CSTOP: 100, COFFLINE: 0, CALARM: 0 },
+      ],
+      'ROU001',
+      '2026-12-16',
+      '2026-12-17',
+    )
+    if (oeeDays.get('2026-12-16') !== 780) {
+      throw new Error(`oee hourly day16 expected 780, got ${oeeDays.get('2026-12-16')}`)
+    }
+    if (oeeDays.has('2026-12-15')) throw new Error('oee hourly must not keep out-of-window day')
+    if (capDeviceDaySeconds(90000, '2026-12-01', new Date('2026-12-18T00:00:00Z')) !== 86400) {
+      throw new Error('cap past day must be 24h')
+    }
+  }
   for (const chip of ASK_CHIPS) {
     const hit = findAskChip(chip.question)
     if (!hit || hit.id !== chip.id) throw new Error(`chip lookup failed: ${chip.id}`)
@@ -1808,6 +2160,36 @@ async function testAskExecuteInjected(): Promise<void> {
       lastRange = { from, to }
       return { items: repairItems, rowsFetched: 300, totalRows: 345, truncated: true, pages: 3 }
     },
+    queryDowntimeDaily: async (from, to) => ({
+      from,
+      to,
+      devicesQueried: 3,
+      devicesWithAnyData: 2,
+      rows: [
+        {
+          date: to,
+          equipment: 'ROU001',
+          workshop: '成型车间',
+          seconds: 3600,
+          hours: 1,
+          source: 'stop_ledger' as const,
+        },
+        {
+          date: to,
+          equipment: 'ROU002',
+          workshop: '成型车间',
+          seconds: 7200,
+          hours: 2,
+          source: 'stop_ledger' as const,
+        },
+      ],
+      dayCoverage: [{ date: to, devicesWithData: 2, hasData: true, plantSeconds: 10800 }],
+      gaps: [
+        `以下日期无可用停机时长，未计入（不是停机为 0）：${from}`,
+        '当日对齐总览停机账本',
+      ],
+      endpoints: ['总览停机账本 stopByCode'],
+    }),
   }
 
   const rowMap = (a: AskAnswerT, key: string): Record<string, number> => {
@@ -1889,6 +2271,39 @@ async function testAskExecuteInjected(): Promise<void> {
   stopState.pending = false
   if (!dtPending.ok || !dtPending.freshness.pending || !dtPending.gaps.some((g) => g.includes('停机汇总仍在补全中'))) {
     throw new Error('downtime pending flag/gap missing')
+  }
+
+  // 4b) 按日非计划停机：有据日合计；缺日只写 gaps 不造 0；>10 天拒绝
+  const daily = await runAskPlan(
+    {
+      metric: 'downtime_daily_nonplan',
+      time: { preset: 'last10d' },
+      groupBy: ['date'],
+      sort: { field: 'dim', dir: 'asc' },
+      limit: 10,
+    },
+    '',
+    src,
+  )
+  if (!daily.ok) throw new Error(`downtime_daily failed: ${daily.error?.message}`)
+  const dailyMap = rowMap(daily, 'date')
+  const todayYmd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(now)
+  if (dailyMap[todayYmd] !== 3) {
+    throw new Error(`downtime_daily plant day expected 3h, got ${JSON.stringify(dailyMap)}`)
+  }
+  if (!daily.gaps.some((g) => g.includes('不是停机为 0'))) {
+    throw new Error(`downtime_daily must gap missing days, not fabricate 0: ${JSON.stringify(daily.gaps)}`)
+  }
+  if (daily.chart && daily.chart.type !== 'line' && daily.chart.type !== 'bar') {
+    throw new Error(`downtime_daily chart unexpected: ${daily.chart?.type}`)
+  }
+  const dailyOver = await runAskPlan(
+    { metric: 'downtime_daily_nonplan', time: { preset: 'last30d' }, groupBy: ['date'] },
+    '',
+    src,
+  )
+  if (dailyOver.ok || dailyOver.error?.code !== 'over_limit') {
+    throw new Error(`downtime_daily last30d should over_limit, got ${JSON.stringify(dailyOver.error)}`)
   }
 
   // 5) 维修单：时间窗、未闭环过滤、截断缺口
@@ -2000,7 +2415,7 @@ async function testAskExecuteInjected(): Promise<void> {
   const mdBad = formatAskAnswerMarkdown(bad)
   if (!mdBad.includes('失败 · invalid_plan')) throw new Error('error markdown mismatch')
   const cat = buildAskCatalogPayload()
-  if (!cat.ok || cat.metrics.length !== 10 || cat.chips.length !== 9) throw new Error('catalog payload mismatch')
+  if (!cat.ok || cat.metrics.length !== 11 || cat.chips.length !== 10) throw new Error('catalog payload mismatch')
   if (cat.limits.maxRows !== 50 || cat.limits.historyMaxDays !== 31) throw new Error('catalog limits mismatch')
   if ('password' in (cat as unknown as Record<string, unknown>) || 'apiKey' in (cat as unknown as Record<string, unknown>)) {
     throw new Error('catalog must not expose credentials')
@@ -2013,12 +2428,33 @@ async function testAskChartMcp(): Promise<void> {
   const {
     buildAskMcpChart,
     buildAskChartMarkdown,
+    buildCategoryChartMarkdown,
+    chartPointsWorthShowing,
     cleanLabel,
     parseVisBody,
     sanitizeMdImageUrl,
     sanitizeMdCaption,
     resolveVisEndpoint,
   } = await import('./ask_chart_mcp.js')
+  if (chartPointsWorthShowing([{ value: 0 }, { value: 0 }])) {
+    throw new Error('all-zero chart must be skipped')
+  }
+  if (!chartPointsWorthShowing([{ value: 26 }, { value: 82 }])) {
+    throw new Error('oee contrast chart must be allowed')
+  }
+  if (
+    await buildCategoryChartMarkdown(
+      '成型最差机台稼动',
+      [
+        { category: '锣机044', value: 0 },
+        { category: '锣机045', value: 0 },
+      ],
+      { enabled: true, type: 'bar', fetchImpl: async () => ({ ok: true, text: async () => '{}' }) as Response },
+    )
+  ) {
+    throw new Error('all-zero category chart must return empty')
+  }
+  void cleanLabel
   const { formatAskAnswerMarkdown } = await import('./ask_narrate.js')
   type AskAnswerT = import('./types.js').AskAnswer
 
@@ -2054,8 +2490,11 @@ async function testAskChartMcp(): Promise<void> {
   if (cleanLabel(codeA, 24) === cleanLabel(codeB, 24)) {
     throw new Error('cleanLabel(max=24) must still distinguish DT-NC-001 vs DT-NC-002 by tail')
   }
-  if (codeA.slice(0, 24) !== '88.397.000006/1-DT-NC-00' || codeA.slice(0, 24) === codeB.slice(0, 24)) {
+  if (codeA.slice(0, 24) !== codeB.slice(0, 24)) {
     throw new Error('fixture assumption broken: naive prefix slice should collide')
+  }
+  if (codeA.slice(0, 24) !== '88.397.000006/1-DT-NC-00') {
+    throw new Error(`fixture assumption broken: unexpected prefix ${codeA.slice(0, 24)}`)
   }
   const equipPayload = buildAskMcpChart(
     mkAnswer(

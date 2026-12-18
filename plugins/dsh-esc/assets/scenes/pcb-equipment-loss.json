@@ -1,0 +1,8 @@
+{
+  "id": "pcb-equipment-loss",
+  "title": "设备故障分析",
+  "description": "近30天故障分类/集中与复发/未闭环 + 近10天停机旁证 + 有据减故障动作；与晨会「此刻」互补，单机细因走侧栏根因研判。",
+  "expertId": "pcb-equipment-analyst",
+  "skillIds": ["equipment-loss-review"],
+  "connectorIds": ["mes", "mcp-chart"]
+}

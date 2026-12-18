@@ -273,9 +273,56 @@ export function createUserScene(
   return { scene, review }
 }
 
+export function updateUserScene(
+  dataRoot: string,
+  id: string,
+  input: { title: string; description?: string; expertId: string; skillIds: string[]; connectorIds: string[] },
+): { scene: SceneMeta; review: SceneReview } {
+  const key = String(id || '').trim()
+  if (!key.startsWith('user-')) throw new Error('公司预制场景卡不能直接改绑定；请先「复制为自建」')
+  const users = loadUserScenes(dataRoot)
+  const idx = users.findIndex((s) => s.id === key)
+  if (idx < 0) throw new Error('未找到该自建场景卡')
+  const title = String(input.title || '').trim()
+  const expertId = String(input.expertId || '').trim()
+  const skillIds = unique(input.skillIds)
+  const connectorIds = unique(input.connectorIds)
+  const catalog = loadCatalog(dataRoot)
+  const existing = listScenes(dataRoot)
+  const review = reviewSceneCombo(expertId, skillIds, connectorIds, {
+    catalog,
+    existing,
+    ignoreSceneId: key,
+  })
+  if (!title) {
+    review.ok = false
+    review.errors.unshift(issue('error', 'empty_title', '请填写场景卡名称。'))
+  }
+  if (!review.ok) {
+    throw Object.assign(new Error(review.errors.map((e) => e.message).join('；')), { review })
+  }
+  const expert = catalog.experts.find((x) => x.id === expertId) || null
+  const description =
+    String(input.description || '').trim() ||
+    `召唤${expert?.title || expertId}，搭配 ${skillIds.map((id) => catalog.skills.find((s) => s.id === id)?.name || id).join('、') || '无人手册'}，连接 ${connectorIds.join('、') || '无'}。`
+  const scene: SceneMeta = {
+    ...users[idx],
+    title,
+    description,
+    expertId,
+    skillIds,
+    connectorIds,
+    source: 'user',
+  }
+  const next = users.slice()
+  next[idx] = scene
+  persistUserScenes(dataRoot, next)
+  return { scene, review }
+}
+
 export function deleteUserScene(dataRoot: string, id: string): boolean {
   const key = String(id || '').trim()
-  if (!key.startsWith('user-')) throw new Error('公司预制场景卡不能删除')
+  if (!key.startsWith('user-')) throw new Error('公司预制场景卡不能删除；可「复制为自建」后再删自建卡')
   const users = loadUserScenes(dataRoot)
   const next = users.filter((s) => s.id !== key)
   if (next.length === users.length) throw new Error('未找到该自建场景卡')

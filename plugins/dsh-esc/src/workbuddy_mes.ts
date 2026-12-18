@@ -12,6 +12,7 @@ export type WorkbuddyMesCreds = {
   password: string
   token: string
   enterpriseCode: string
+  instanceId: string
 }
 
 export type WorkbuddyLlmCreds = {
@@ -248,6 +249,7 @@ export function readWorkbuddyMes(): WorkbuddyMesCreds {
     password: '',
     token: '',
     enterpriseCode: '',
+    instanceId: '',
   }
   for (const path of candidates()) {
     const yaml = readYamlFile(path)
@@ -262,6 +264,7 @@ export function readWorkbuddyMes(): WorkbuddyMesCreds {
       password: mes.password || '',
       token: mes.token || '',
       enterpriseCode: mes.enterprise_code || '',
+      instanceId: mes.instance_id || '',
     }
   }
   return empty
