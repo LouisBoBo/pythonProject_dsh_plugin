@@ -10,7 +10,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PLUGINS_DIR="$ROOT/plugins"
-REG_DIR="$ROOT/company-registry"
+# 允许 REG_DIR / REGISTRY_CONFIG 覆盖，便于鼎泰市场（dsh-plugins-jxdt）与中软市场隔离
+REG_DIR="${REG_DIR:-$ROOT/company-registry}"
 CONFIG="${REGISTRY_CONFIG:-$REG_DIR/config.env}"
 
 if [[ ! -f "$CONFIG" ]]; then
@@ -26,6 +27,7 @@ source "$CONFIG"
 
 export ROOT PLUGINS_DIR REG_DIR BASE_URL OWNER REGISTRY_NAME
 export TODAY
+export MARKET_ALLOWLIST="${MARKET_ALLOWLIST:-}"
 TODAY="$(date +%Y-%m-%d)"
 
 python3 <<'PY'
@@ -41,6 +43,9 @@ REGISTRY_NAME = os.environ["REGISTRY_NAME"]
 TODAY = os.environ["TODAY"]
 NPM_BASE = f"{BASE_URL}/npm"
 ARTIFACTS = REG_DIR / "artifacts"
+ALLOWLIST = {x.strip() for x in (os.environ.get("MARKET_ALLOWLIST") or "").split(",") if x.strip()}
+if ALLOWLIST:
+    print(f"MARKET_ALLOWLIST={', '.join(sorted(ALLOWLIST))}", flush=True)
 
 def tarball_name(name: str, version: str) -> str:
     return name.replace("@", "").replace("/", "-") + f"-{version}.tgz"
@@ -143,6 +148,8 @@ built = {}
 
 for plugin_dir, src_meta in discover_plugin_dirs():
     name = src_meta["name"]
+    if ALLOWLIST and name not in ALLOWLIST:
+        continue
     want_ver = str(src_meta.get("version") or "")
     artifact = find_artifact(name, want_ver) or find_artifact(
         name, str((prev_by_name.get(name) or {}).get("version") or "") or None
@@ -309,6 +316,16 @@ doc = {
     },
     "plugins": ordered,
 }
+title_zh = (os.environ.get("REGISTRY_TITLE_ZH") or "").strip()
+title_en = (os.environ.get("REGISTRY_TITLE_EN") or "").strip()
+if title_zh or title_en:
+    doc["title"] = {
+        "zh": title_zh or title_en,
+        "en": title_en or title_zh,
+    }
+# 保留上一版 title（鼎泰市场等）
+elif isinstance(prev_doc.get("title"), dict) and prev_doc.get("title"):
+    doc["title"] = prev_doc["title"]
 (REG_DIR / "plugins.json").write_text(
     json.dumps(doc, ensure_ascii=False, indent=2) + "\n",
     encoding="utf-8",

@@ -6,12 +6,19 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-REG_DIR="$ROOT/company-registry"
+# 允许 REG_DIR / REMOTE_ROOT / DSHM_REGISTRY_URL 覆盖：
+#   中软默认 company-registry → /www/wwwroot/dsh-plugins
+#   鼎泰：REG_DIR=…/company-registry-jxdt REMOTE_ROOT=…/dsh-plugins-jxdt
+REG_DIR="${REG_DIR:-$ROOT/company-registry}"
 KEY="${SSH_KEY:-$HOME/.ssh/tc_staging_deploy}"
 HOST="${SSH_HOST:-root@175.178.238.31}"
 REMOTE_ROOT="${REMOTE_ROOT:-/www/wwwroot/dsh-plugins}"
 MARKET_URL="${DSHM_REGISTRY_URL:-http://175.178.238.31/dsh-plugins/plugins.json}"
 FORCE="${FORCE:-0}"
+
+echo "==> 上传目标 REG_DIR=$REG_DIR"
+echo "==> 上传目标 REMOTE_ROOT=$REMOTE_ROOT"
+echo "==> 上传目标 MARKET_URL=$MARKET_URL"
 
 [[ -f "$REG_DIR/plugins.json" ]] || { echo "请先运行 pack.sh" >&2; exit 1; }
 [[ -d "$REG_DIR/npm" ]] || { echo "请先运行 pack.sh（需生成 npm/）" >&2; exit 1; }
@@ -69,8 +76,13 @@ rsync -az -e "ssh -i $KEY" "$HOST:$REMOTE_ROOT/npm/" "$REG_DIR/npm/"
 
 # 本机 Profile 钉了私服上没有的版本时拒绝上传。
 # 源码版本还没 pack 只提示，市场继续用已有制品。
-echo "==> 核对源码版本与本机 Profile 钉死版本…"
-ROOT="$ROOT" REG_DIR="$REG_DIR" python3 "$ROOT/scripts/internal-market/check-pins.py"
+# 鼎泰独立市场（仅 2 包）可 SKIP_PIN_CHECK=1，避免被中软 Profile 钉死版本拦住。
+if [[ "${SKIP_PIN_CHECK:-0}" == "1" ]]; then
+  echo "==> SKIP_PIN_CHECK=1，跳过 Profile 钉死核对"
+else
+  echo "==> 核对源码版本与本机 Profile 钉死版本…"
+  ROOT="$ROOT" REG_DIR="$REG_DIR" python3 "$ROOT/scripts/internal-market/check-pins.py"
+fi
 
 # dsh-tools 的 scp 是 Cygwin，不认 Git Bash 的 /d/ 路径。目录清单与制品一样走 rsync。
 rsync -az -e "ssh -i $KEY" "$REG_DIR/plugins.json" "$HOST:$REMOTE_ROOT/plugins.json"
