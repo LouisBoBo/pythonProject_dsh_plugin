@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 
 const PLUGIN_ID = '@zhongruan/dsh-esc'
 const SHORT = 'dsh-esc'
-const EXPECT_MARK = 'esc-0.1.93-csrf-url'
+const EXPECT_MARK = 'esc-0.1.94-market-copy'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const pluginRoot = join(__dirname, '..')
 const localAppData = process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')

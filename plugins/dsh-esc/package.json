@@ -1,10 +1,10 @@
 {
   "name": "@zhongruan/dsh-esc",
-  "version": "0.1.93",
-  "description": "DSH 专家·技能·连接器：晨会+设备故障分析双场景",
+  "version": "0.1.94",
+  "description": "专家·技能·连接器：人设、SOP 与工具组合，按场景召唤后对话即用",
   "dshMarket": {
-    "zh": "专家·技能·连接器：设备晨会完整包（OEE+停机+维修+决策）、AntV 出图",
-    "en": "Experts, skills and connectors: full equipment morning pack with real data"
+    "zh": "专家·技能·连接器：专家定岗位人设与边界，技能注入 SOP/手册，连接器对接取数·出图·推送；场景卡组合召唤，覆盖设备/质量/测试/办公等，不限单一行业",
+    "en": "Experts set role boundaries, skills inject SOPs, connectors wire data/charts/notify; summon scene cards for equipment, QA, test, office—and more"
   },
 
   "type": "module",

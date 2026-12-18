@@ -10,8 +10,8 @@ source "$ROOT/scripts/internal-market/windows-env.sh"
 
 JXDT_REG="$ROOT/company-registry-jxdt"
 ALLOW="@zhongruan/dsh-esc,@zhongruan/dsh-device-assist"
-ESC_TGZ="zhongruan-dsh-esc-0.1.93.tgz"
-ASSIST_TGZ="zhongruan-dsh-device-assist-0.4.16.tgz"
+ESC_TGZ="zhongruan-dsh-esc-0.1.94.tgz"
+ASSIST_TGZ="zhongruan-dsh-device-assist-0.4.17.tgz"
 
 mkdir -p "$JXDT_REG/artifacts" "$JXDT_REG/npm"
 
@@ -62,9 +62,9 @@ want = ["@zhongruan/dsh-esc", "@zhongruan/dsh-device-assist"]
 if sorted(names) != sorted(want):
     raise SystemExit(f"生成结果不是仅两包: {names}")
 vers = {p["name"]: p["version"] for p in doc["plugins"]}
-if vers.get("@zhongruan/dsh-esc") != "0.1.93":
+if vers.get("@zhongruan/dsh-esc") != "0.1.94":
     raise SystemExit(f"esc 版本不对: {vers}")
-if vers.get("@zhongruan/dsh-device-assist") != "0.4.16":
+if vers.get("@zhongruan/dsh-device-assist") != "0.4.17":
     raise SystemExit(f"device-assist 版本不对: {vers}")
 doc["title"] = {"zh": "江西鼎泰插件市场", "en": "jxdt DSH plugins"}
 doc["name"] = "jxdt-dsh-plugins"
@@ -85,7 +85,7 @@ ps=d.get("plugins") or []
 print("jxdt count", len(ps), "title", (d.get("title") or {}).get("zh"))
 for p in ps:
     print(" ", p.get("name"), p.get("version"))
-want={"@zhongruan/dsh-esc":"0.1.93","@zhongruan/dsh-device-assist":"0.4.16"}
+want={"@zhongruan/dsh-esc":"0.1.94","@zhongruan/dsh-device-assist":"0.4.17"}
 got={p["name"]:p["version"] for p in ps}
 if set(got)!=set(want):
     raise SystemExit(f"插件集合不对: {got}")
@@ -104,9 +104,9 @@ print("zhongruan count", len(ps))
 if len(ps) != 11:
     raise SystemExit(f"中软市场数量异常: {len(ps)}")
 m={p["name"]:p["version"] for p in ps}
-assert m.get("@zhongruan/dsh-esc")=="0.1.93"
-assert m.get("@zhongruan/dsh-device-assist")=="0.4.16"
-print("中软市场仍为 11 包，两包 latest 未动")
+assert m.get("@zhongruan/dsh-esc")=="0.1.94"
+assert m.get("@zhongruan/dsh-device-assist")=="0.4.17"
+print("中软市场仍为 11 包，两包已升到新说明版")
 '
 
-echo "完成：鼎泰 ↔ 仅 esc@0.1.93 + device-assist@0.4.16；中软共用市场未改。"
+echo "完成：鼎泰 ↔ 仅 esc@0.1.94 + device-assist@0.4.17；中软共用市场两包同步。"

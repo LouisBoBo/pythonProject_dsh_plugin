@@ -1,10 +1,10 @@
 {
   "name": "@zhongruan/dsh-device-assist",
-  "version": "0.4.16",
-  "description": "AI 设备分析助手：晨会+设备故障分析双场景",
+  "version": "0.4.17",
+  "description": "AI 设备分析：总览驾驶舱、故障根因研判、预测性维护、设备问数",
   "dshMarket": {
-    "zh": "AI 设备分析：晨会简报、设备故障分析、驾驶舱、问数真账",
-    "en": "Device analysis: morning brief, fault analysis, cockpit, ask-data"
+    "zh": "AI 设备分析四大模块：总览驾驶舱、故障根因研判、预测性维护、设备问数（MES 只读真账；含晨会简报与故障分析场景）",
+    "en": "Device analysis: cockpit overview, root-cause RCA, predictive maintenance, MES ask-data (read-only; morning brief & fault scenes included)"
   },
   "type": "module",
   "main": "lib/index.js",

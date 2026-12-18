@@ -1,7 +1,7 @@
 /**
  * 左侧栏「专家·技能·连接器」：DSH 0.2.1+ 用 sidebar.panellist（与知识库同槽）；
  * 无 docked panel 时回退 sidebar.footer.action。
- * BUILD_MARK: esc-0.1.93-csrf-url
+ * BUILD_MARK: esc-0.1.94-market-copy
  */
 window.__ModuleLoader__.load({
   id: '@zhongruan/dsh-esc',
